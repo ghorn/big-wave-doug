@@ -1,0 +1,341 @@
+import {solar,daylight,cloudLight,droplets} from './daylight.js';
+// Open water. Geometry samples the same seaHeight used for hull and
+// foil contact. Capillaries, foam, cloud and horizon layers are visual.
+import * as T from './vendor/three.module.min.js';
+import {airVelocity} from './wind-art.js';
+import {activeBreak} from './breaks.js';
+import {seaHeight,seaSample,seaGrid,knot} from './conditions.js';
+import {wasm,begin,end} from './native.js';
+import {oceanNoise} from './sea.js';
+import {paintBay} from './bay-coast.js';
+
+const {cos,sin,max,min,hypot,abs,PI,exp}=Math;
+const sat=x=>max(0,min(1,x));
+const common=/* glsl */`
+varying vec3 wp;
+uniform sampler2D grain,panorama;
+uniform vec2 along,origin;
+uniform float wind,clockT,current,waveHeight;
+uniform vec3 sun;
+uniform float maui,south;
+float sat(float x){return clamp(x,0.,1.);}
+float noiseScreen(){return fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;}
+${daylight}
+vec4 land(vec3 d) {
+  float u=atan(-d.x,d.z)*.159154943+.615;
+  vec2 uv=vec2(u,.094+d.y*2.173);
+  // Longitude wraps at ±π. Differentiate along the short arc so a
+  // two-pixel quad that spans this meridian doesn't sample the last mip.
+  vec2 dx=dFdx(uv),dy=dFdy(uv);
+  dx.x-=floor(dx.x+.5);dy.x-=floor(dy.x+.5);
+  vec4 coast=textureGrad(panorama,uv,dx,dy);
+  return vec4(landLight(coast.rgb,d,sun),coast.a);
+}
+`;
+
+const sky=common+cloudLight+/* glsl */`
+void main(){
+  vec3 v=normalize(wp-cameraPosition);
+  vec2 drift=clockT*along*(.0005+.004*wind);
+  vec3 col=cloudscape(airLight(v,sun),v,sun,grain,drift,wind);
+  // Marine layer across the Golden Gate.
+  float fog=(1.-maui)*(1.-.86*south)*smoothstep(.35,.74,texture2D(grain,v.xz*.38-.3*drift).r);
+  vec3 mist=airLight(normalize(vec3(v.x,.03,v.z)),sun);
+  col=mix(col,mist,.65*fog*(1.-smoothstep(.035,.14,v.y)));
+  vec4 coast=land(v);
+  col=mix(col,mix(coast.rgb,mist,.23*fog),coast.a);
+  col=mix(mist*.62,col,smoothstep(-.025,-.007,v.y));
+  gl_FragColor=vec4(col+.01*noiseScreen(),1.);
+}`;
+
+const ocean=common+/* glsl */`
+varying vec3 slope;
+uniform sampler2D trail;
+uniform vec2 board,direction;
+uniform float clearance,wing;
+void main(){
+  vec3 eye=cameraPosition-wp;
+  float dist=length(eye);
+  vec3 v=eye/dist;
+  float near=1.-smoothstep(10.,35.,dist);
+  vec2 uv=wp.xz+origin-vec2(current*clockT,0.);
+  vec2 across=vec2(-along.y,along.x);
+  vec2 q=vec2(dot(uv,along),dot(uv,across));
+  vec2 field=texture2D(grain,uv*.0037-.001*along*clockT).rg;
+  // Wavelets move against one another. Wind capillaries use a different
+  // phase velocity from the long waves resolved by the physical surface.
+  vec3 a=texture2D(grain,q*vec2(.023,.015)-vec2(clockT*.054,0.)).rgb;
+  vec2 k=q+.67*(a.rg-.5);
+  vec3 b=texture2D(grain,k*vec2(.109,.051)-vec2(.142,.025)*clockT).rgb;
+  vec3 rip=texture2D(grain,(k+.19*(b.rg-.5))*vec2(.235,.133)+vec2(-.246,.068)*clockT).rgb;
+  vec3 fleck=texture2D(grain,(q+.052*rip.xy)*vec2(.387,.276)-vec2(.33,.062)*clockT).rgb;
+  vec2 small=.26*(a.rg-.5)+.31*(b.rg-.5)+.18*(rip.rg-.5)+.12*(fleck.rg-.5);
+  small+=near*.023*vec2(cos(dot(k,vec2(5.07,1.58))-7.32*clockT),cos(dot(k,vec2(8.02,-4.13))-9.67*clockT));
+  small*=mix(.36,1.,near)*(.069+1.03*wind);
+  small+=wind*.065*(a.rg-.5)*(1.-near);
+  vec2 d=wp.xz-board;
+  vec2 wakeUV=.5+d/40.+.006*(rip.xy-.5)+.004*(b.rg-.5);
+  vec3 wake=texture2D(trail,wakeUV).rgb;
+  wake*=1.-smoothstep(.43,.5,max(abs(wakeUV.x-.5),abs(wakeUV.y-.5)));
+  vec3 n=normalize(vec3(slope.x,1.,slope.y));
+  n.xz+=along*small.x+across*small.y*.8+((wake.r+wake.g)*.23)*(fleck.rg-.5);
+  n=normalize(n);
+  vec3 r=reflect(-v,n);
+  float fres=pow(1.-sat(dot(n,v)),3.7);
+  float glint=max(0.,dot(r,sun));
+  float shine=(pow(glint,42.)*.22+pow(glint,330.)*.64+pow(glint,1300.)*1.95)*(.73+.27*wind);
+  vec3 deep=mix(vec3(.015,.169,.247),vec3(.006,.239,.411),maui);
+  vec3 scatter=mix(vec3(.047,.410,.413),vec3(.009,.683,.661),maui);
+  deep=mix(deep,vec3(.062,.224,.263),south*.78);
+  scatter=mix(scatter,vec3(.398,.522,.432),south*.83);
+  float height=wp.y/max(.21,waveHeight);
+  float light=dot(n,sun);
+  float transmission=sat(.23+.52*height+.38*(a.x-.5)+.44*light+.24*(b.x-.5));
+  vec3 color=mix(deep,scatter,transmission);
+  color+=vec3(.035,.13,.11)*maui*smoothstep(.31,.51,a.g)*(.53+.41*height);
+  color+=.12*(field.x-.5)+.053*(field.y-.5);
+  color=mix(color,vec3(.048,.182,.264),.34*smoothstep(12.,66.,dist));
+  vec4 coast=land(r);
+  vec3 reflection=mix(vec3(.08,.27,.38),airLight(r,sun),smoothstep(-.012,.061,r.y));
+  reflection=mix(reflection,coast.rgb,.79*coast.a*smoothstep(-.034,.018,r.y));
+  color=mix(seaLight(color),reflection,.072+.76*fres);
+  color+=shine*lightTint()+lightTint()*.105*pow(glint,19.);
+  color+=.17*(small.x+small.y);
+  // Whitecaps collect at exposed, convex parts of the mesh, with
+  // irregular substructure and stronger coverage under heavier wind.
+  float strain=sat(.48*height+min(.42,3.2*slope.z)+.21*wind);
+  float patches=.37*a.g+.31*b.g+.17*rip.x+.15*fleck.y;
+  float cap=smoothstep(1.055,1.34,strain+patches)*smoothstep(.25,.95,wind);
+  float foam=cap+.82*wake.r+.64*wake.g;
+  float bubbles=.31*rip.x+.49*fleck.g+.20*b.x;
+  foam=smoothstep(.04,.94,foam*(.14+1.93*bubbles));
+  color=mix(color,mistLight(vec3(.896,.985,1.))*(.60+.56*fleck.x+.16*bubbles),.98*foam);
+  // Contact darkening drops away as the board flies. A broader shadow
+  // drifts down-sun as the mast carries more of the board out of water.
+  vec2 crossBoard=vec2(-direction.y,direction.x);
+  vec2 keel=vec2(dot(d,direction),dot(d,crossBoard))*vec2(1.31,3.3);
+  vec2 shadow=d+sun.xz*(clearance+.25);
+  float shade=.30*exp(-dot(keel,keel)-4.*clearance)+.22*exp(-dot(shadow,shadow)*1.11);
+  shadow=d+sun.xz*(clearance+2.05);
+  shade+=.15*wing*exp(-.67*dot(shadow,shadow));
+  color*=1.-shade;
+  color=mix(color,airLight(-v,sun),smoothstep(62.,480.,dist)*.64);
+  gl_FragColor=vec4(color+.014*noiseScreen(),1.);
+}`;
+
+// Concentrate vertices in the manoeuvring area. Diverging intervals
+// outside it stand in for successively longer waves at the horizon.
+function surface(scene,uniforms){
+  const row=wasm.open_init(),len=row*row;
+  const grid=new T.BufferGeometry(),indices=[];
+  const attribute=ptr=>new T.BufferAttribute(new Float32Array(wasm.memory.buffer,ptr,len*3),3)
+    .setUsage(T.DynamicDrawUsage);
+  const pos=attribute(wasm.open_positions());
+  const slope=attribute(wasm.open_slopes());
+  for(let j=0;j<row-1;j++)for(let i=0;i<row-1;i++){
+    const k=j*row+i;
+    indices.push(k,k+row,k+1,k+1,k+row,k+row+1);
+  }
+  grid.setIndex(indices);grid.setAttribute('position',pos);grid.setAttribute('curvature',slope);
+  const mat=new T.ShaderMaterial({uniforms,fragmentShader:ocean,side:T.DoubleSide,vertexShader:`
+    attribute vec3 curvature;
+    varying vec3 wp,slope;
+    void main(){
+      slope=curvature;wp=(modelMatrix*vec4(position,1.)).xyz;
+      gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);
+    }`});
+  const mesh=new T.Mesh(grid,mat);
+  mesh.frustumCulled=false;scene.add(mesh);
+  return (s,p)=>{
+    const weather=s.weather,x=s.position.x+p.x,z=s.position.z+p.z,t=s.elapsed;
+    mesh.position.set(p.x,0,p.z);
+    const start=begin();
+    seaGrid(x,z,t,weather);
+    end('water.openMesh',start);
+    pos.needsUpdate=slope.needsUpdate=true;
+  };
+}
+
+function brush(size){
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=size;
+  const tex=new T.CanvasTexture(canvas);
+  tex.generateMipmaps=false;
+  tex.minFilter=T.LinearFilter;
+  tex.flipY=false;
+  return {canvas,tex,c:canvas.getContext('2d')};
+}
+
+// Deposit wakes in world coordinates. Existing marks drift with the
+// current after a turn. Hull spray drops to a thin mast trail in flight.
+function trail(scene,uniforms) {
+  const {tex,c}=brush(384);
+  uniforms.trail={value:tex};
+  const marks=[],drops=[],air=new T.Vector3();
+  let prev=null,mist=0;
+  let seed=2731;
+  const rnd=()=>((seed=Math.imul(seed,16807)>>>0)/4294967296);
+  const g=new T.BufferGeometry(),n=348;
+  const pos=new T.BufferAttribute(new Float32Array(3*n),3).setUsage(T.DynamicDrawUsage);
+  const energy=new T.BufferAttribute(new Float32Array(2*n),2).setUsage(T.DynamicDrawUsage);
+  const motion=new T.BufferAttribute(new Float32Array(3*n),3).setUsage(T.DynamicDrawUsage);
+  g.setAttribute('position',pos);g.setAttribute('energy',energy);g.setAttribute('motion',motion);
+  const pts=new T.Points(g,new T.ShaderMaterial({
+    transparent:true,depthWrite:false,uniforms:{hour:uniforms.hour},
+    vertexShader:`
+      attribute vec2 energy;
+      attribute vec3 motion;
+      varying vec4 streak;
+      void main(){
+        vec4 eye=modelViewMatrix*vec4(position,1.);
+        gl_Position=projectionMatrix*eye;
+        // A short smear along each drop's projected motion relative
+        // to the rider makes the downwind drift legible at speed.
+        vec3 v=mat3(modelViewMatrix)*motion;
+        vec2 tangent=v.xy+v.z*eye.xy/max(.35,-eye.z);
+        float speed=length(tangent),stretch=1.+min(1.85,speed*.105);
+        vec2 axis=speed<.001?vec2(1.,0.):tangent*vec2(1.,-1.)/speed;
+        gl_PointSize=clamp(energy.y*stretch*projectionMatrix[1][1]/max(.35,-eye.z),1.,50.);
+        streak=vec4(axis,stretch,energy.x);
+      }`,
+    fragmentShader:`
+      ${droplets}
+      varying vec4 streak;
+      void main(){
+        vec2 p=gl_PointCoord-.5;
+        float d=length(vec2(dot(p,streak.xy),dot(p,vec2(-streak.y,streak.x))*streak.z));
+        gl_FragColor=vec4(mistLight(vec3(.91,.99,1.)),streak.w*(1.-smoothstep(.06,.5,d)));
+      }`
+  }));
+  scene.add(pts);pts.frustumCulled=false;
+  return (s,p)=>{
+    const {weather,position,velocity,elapsed:t}=s;
+    const x=position.x+p.x,z=position.z+p.z;
+    const tide=weather.current*knot;
+    airVelocity(weather,air);
+    let dt=prev?t-prev.t:0;
+    if(!prev||prev.s!==s||dt<0||dt>.32){
+      marks.length=drops.length=0;
+      dt=mist=0;
+    }
+    const local=seaSample(x,z,t,weather);
+    const vx=velocity.x-local.u,vz=velocity.z-local.v,speed=hypot(vx,vz);
+    const drift=sat(abs(s.slip||0)/3);
+    const hull=sat(1-(s.gap||0)/.11);
+    const mast=s.foil?sat(s.foilWet??1):0;
+    const wet=sat(hull+.29*mast);
+    const power=wet*sat((speed-.6)/5.5);
+    const dx=cos(s.turn),dz=-sin(s.turn);
+    const wide=hull*(.18+.41*drift);
+    const tail=.33+.48*hull;
+    const acrossX=-dz,acrossZ=dx;
+    const waterX=x-tail*dx,waterZ=z-tail*dz;
+    if(dt&&speed>.5&&wet>.03){
+      if(!marks.length||t-marks.at(-1).t>.028)
+        marks.push({t,x:waterX,z:waterZ,bx:acrossX,bz:acrossZ,power,wide,splay:.75*wide+.028*speed});
+      // The mast still sheds a small fan after the hull clears. Sample
+      // release times between frames rather than spawning a large clump.
+      const flying=mast*(1-hull);
+      mist+=dt*power*(210+450*flying+137*drift+120*sat(-s.normalSpeed/2||0));
+      while(mist>=1&&drops.length<n){
+        mist--;
+        const side=rnd()<.5?1:-1;
+        const kick=side*(1.2+rnd())*speed*(.046+.115*hull);
+        const out=side*wide+(1.4*rnd()-.7)*.09;
+        const age=dt*rnd();
+        const sprayX=waterX+out*acrossX-velocity.x*age,sprayZ=waterZ+out*acrossZ-velocity.z*age;
+        const start=seaHeight(sprayX,sprayZ,t-age,weather);
+        const carried=.19+.34*rnd(),fine=rnd()<.31;
+        drops.push({x:sprayX,z:sprayZ,y:start+.043,
+          u:local.u+vx*carried+kick*acrossX,
+          v:local.v+vz*carried+kick*acrossZ,
+          h:(1.24+.17*speed)*(rnd()+.18)*(.68+.32*hull)+local.dt*.65,
+          t:t-age,drag:fine?6+5*rnd():.55+2.4*rnd(),
+          size:fine?24+31*rnd():5+14*rnd(),alpha:fine?.32:.92});
+      }
+    }
+    prev={s,t};
+    while(marks.length&&t-marks[0].t>3.2)marks.shift();
+    c.setTransform(1,0,0,1,0,0);
+    c.fillStyle='#000';c.fillRect(0,0,384,384);
+    c.setTransform(9.6,0,0,9.6,192,192);
+    c.lineCap='round';
+    for(const side of [-1,0,1]){
+      let last;
+      for(const m of marks){
+        const age=t-m.t,dist=side*(m.wide+age*m.splay);
+        const X=m.x-x+tide*age+dist*m.bx,Z=m.z-z+dist*m.bz;
+        if(last&&m.t-last.t<.26){
+          const bright=sat(m.power*exp(-age*.89)*(side?.78:1.7));
+          c.beginPath();c.moveTo(last.X,last.Z);c.lineTo(X,Z);
+          c.lineWidth=(.09+m.wide*.69+age*.38)*(side?1:1.5);
+          c.strokeStyle=side?'#00ff00':'#ff0000';c.globalAlpha=bright;
+          c.stroke();
+        }
+        last={X,Z,t:m.t};
+      }
+    }
+    c.globalAlpha=1;tex.needsUpdate=true;
+    let count=0;
+    for(const d of drops){
+      // Analytic linear air drag and gravity in the world frame. Only
+      // airborne particles drift with wind. The surface wake uses tide.
+      const age=t-d.t,flight=(1-exp(-age*d.drag))/d.drag,drift=age-flight;
+      const X=d.x+d.u*flight+air.x*drift,Z=d.z+d.v*flight+air.z*drift;
+      const Y=d.y+d.h*flight-9.81*drift/d.drag;
+      if(age>.73||Y<seaHeight(X,Z,t,weather)-.042)continue;
+      pos.setXYZ(count,X-position.x,Y,Z-position.z);
+      const memory=1-flight*d.drag;
+      motion.setXYZ(count,air.x+(d.u-air.x)*memory-velocity.x,d.h*memory-9.81*flight-velocity.y,
+        air.z+(d.v-air.z)*memory-velocity.z);
+      energy.setXY(count,(1-age/.73)*d.alpha,d.size*(1+1.35*age));
+      drops[count++]=d;
+    }
+    drops.length=count;
+    pos.needsUpdate=energy.needsUpdate=motion.needsUpdate=true;g.setDrawRange(0,count);
+  };
+}
+
+export function offshore(scene){
+  const canvas=document.createElement('canvas');
+  canvas.width=8192;canvas.height=600;
+  const panorama=new T.CanvasTexture(canvas);
+  panorama.wrapS=T.RepeatWrapping;
+  let site=null;
+  const uniforms={
+    panorama:{value:panorama},grain:{value:oceanNoise()},
+    along:{value:new T.Vector2()},origin:{value:new T.Vector2()},
+    board:{value:new T.Vector2()},direction:{value:new T.Vector2()},
+    hour:{value:1},sun:{value:new T.Vector3()},clearance:{value:0},wing:{value:0},
+    clockT:{value:0},wind:{value:0},current:{value:0},waveHeight:{value:1},
+    south:{value:0},maui:{value:0}
+  };
+  const dome=new T.Mesh(new T.BoxGeometry(924,924,924),
+    new T.ShaderMaterial({side:T.BackSide,uniforms,depthWrite:false,fragmentShader:sky,vertexShader:`
+      varying vec3 wp;
+      void main(){
+        wp=position+cameraPosition;
+        gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);
+      }`}));
+  dome.frustumCulled=false;dome.renderOrder=-10;scene.add(dome);
+  const wake=trail(scene,uniforms);
+  const water=surface(scene,uniforms);
+  function update(s,p,camera){
+    const {id}=activeBreak(),{weather:w}=s;
+    if(site!==id){
+      site=id;paintBay(canvas.getContext('2d'),id);panorama.needsUpdate=true;
+      uniforms.maui.value=Number(site==='hookipa');
+      uniforms.south.value=Number(site==='third');
+    }
+    uniforms.hour.value=solar(s,uniforms.sun.value);
+    uniforms.origin.value.set(s.position.x,s.position.z);
+    uniforms.along.value.set(cos(w.angle*PI/180),sin(w.angle*PI/180));
+    uniforms.clockT.value=s.elapsed;uniforms.wind.value=sat(w.wind/30);
+    uniforms.waveHeight.value=w.waves;uniforms.current.value=w.current*knot;
+    uniforms.direction.value.set(cos(s.turn),-sin(s.turn));
+    uniforms.board.value.set(p.x,p.z);uniforms.clearance.value=s.gap||0;
+    uniforms.wing.value=Number(!!s.wing);
+    water(s,p);wake(s,p);
+  }
+  return {update};
+}

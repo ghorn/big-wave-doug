@@ -1,0 +1,132 @@
+// Mounted items are extra forces on the same board, in world coordinates.
+// All accelerations are per combined mass. Torque uses the yaw axis at
+// the contact patch. Pitch control is an approximation of a rider trimming
+// incidence. There is no independent foil-height or heading integrator.
+import {Vector3} from './vendor/three.module.min.js';
+import {wasm} from './native.js';
+import {hydro} from './foil.js';
+import {mass} from './draft.js';
+import {smooth,section,runAt,flatWater} from './shape.js';
+import {waveSpeed} from './breaks.js';
+import {swell} from './swell.js';
+import {knot,seaHeight} from './conditions.js';
+const {cos,sin,abs,max,min,exp,PI,hypot}=Math;
+const V=(...a)=>new Vector3(...a);
+const clamp=(x,l,h)=>max(l,min(h,x));
+
+export function controls(s,dt,power,back){
+  if(!s.wing)return;
+  // A recovering arm has to extend between strokes. Pulling a loaded wing
+  // increases its airspeed for the duration of the stroke. No speed bonus.
+  if(s.pullTime>0){
+    back=true;s.pullTime=max(0,s.pullTime-dt);
+  }
+  const holding=s.wantStand&&s.stand>.4;
+  const before=s.sheeting;
+  const target=!holding||power||s.flagged||s.driver?0:back?1:.49;
+  s.sheeting+=(target-s.sheeting)*(1-exp(-dt*(back?8:5)));
+  s.pump=max(0,(s.sheeting-before)/dt)/8;
+  s.pullRate=clamp((s.sheeting-before)/dt,-5,8);
+}
+
+const loadBuffer=new Float64Array(wasm.memory.buffer,wasm.foil_ptr(),32);
+export function aero(s,velocity,nose,across,up){
+  const w=s.weather;
+  velocity.toArray(loadBuffer,0);nose.toArray(loadBuffer,3);
+  across.toArray(loadBuffer,6);up.toArray(loadBuffer,9);
+  wasm.foil_aero(w.angle*PI/180,w.wind*knot,s.board?.kg||mass,s.stand,
+    !!s.flagged,s.pullRate||0,s.sheeting,s.wingSide??0);
+  return {wing:V().fromArray(loadBuffer),wingSide:loadBuffer[3]||s.wingSide,apparent:loadBuffer[4]};
+}
+
+// A tow approaches from the outside shoulder. The run-up clock gives
+// the ski time to establish a line before the crest starts to pitch.
+export function towStart(site){
+  if(site.open)return {a:0,speed:2,turn:-PI/2,x:0,lead:0};
+  if(site.shoreward)return {a:3.03,speed:3.3,turn:-.9,x:-39,lead:4};
+  return {a:site.id==='jaws'?2.46:2.58,speed:3.3,turn:-.96,x:-58,lead:4};
+}
+
+// The skier accelerates along a fixed world course. Integrate a smooth
+// speed ramp analytically. The rider can swing to either side of the
+// wake without moving the ski. Positive Z points toward the beach.
+export function towCourse(s,t=s.elapsed){
+  const d=s.driver;
+  if(!d.duration){
+    const travel=d.speed*t-d.ramp*(1-exp(-t));
+    return {x:d.x+travel*d.dx,z:d.z+travel*d.dz,dx:d.dx,dz:d.dz,speed:d.speed-d.ramp*exp(-t)};
+  }
+  const u=clamp(t/d.duration,0,1);
+  const gain=d.duration*u**3*(1-.5*u)+max(0,t-d.duration);
+  const x=d.x+d.vx*t+d.ax*gain,z=d.z+d.vz*t+d.az*gain;
+  const vx=d.vx+d.ax*smooth(u),vz=d.vz+d.az*smooth(u),speed=hypot(vx,vz);
+  return {x,z,dx:vx/speed,dz:vz/speed,speed};
+}
+function driver(s,t,course=towCourse(s,t)){
+  const {x,z}=course;
+  if(s.open)return V(x,seaHeight(x,z,t,s.weather),z);
+  const clock=t-(s.lead||0);
+  const r=section(0,swell(clock,x),true),run=waveSpeed()*clock-z;
+  if(run<=0)return V(x,flatWater(-run,r),z);
+  let lo=0,hi=PI;
+  for(let i=0;i<(s.driver.duration?20:12);i++){
+    const a=(lo+hi)*.5;
+    if(runAt(a,r)<run)lo=a;else hi=a;
+  }
+  return V(x,r.h*(1-cos((lo+hi)*.5)),z);
+}
+export function hitch(s){
+  const {x,z}=s.position;
+  if(s.legacy||s.lead==null){
+    const d=s.open?0:s.shoreward?.22:.54;
+    const dx=sin(d),dz=cos(d),lead=s.open?12:14;
+    s.driver={x:x+dx*lead,z:z+dz*lead,dx,dz,
+      speed:s.open?10.4:waveSpeed()+6.1,ramp:s.open?6.8:4.8};
+  }else{
+    const start=s.open?[0,3.6]:s.shoreward?[3.7,9]:[3.6,5.6];
+    const finish=s.open?[0,10.4]:s.shoreward?[6.2,21.7]:[14.8,8.6];
+    const [vx,vz]=start;
+    const length=s.open?12:16;
+    const angle=s.open?0:s.shoreward?.34:1.03;
+    s.driver={x:x+length*sin(angle),z:z+length*cos(angle),
+      vx,vz,ax:finish[0]-vx,az:finish[1]-vz,duration:s.open?4.4:3.8};
+  }
+  const offset=driver(s,0).sub(s.position);
+  s.driver.length=offset.length()-.18;
+  s.rope={...offset,tension:0};
+}
+export function releaseTow(s){
+  if(!s.rope)return;
+  if(s.driver&&!s.forecast)s.towExit={...towCourse(s),length:s.driver.length,p:s.position.clone(),v:s.velocity.clone()};
+  s.rope=null;s.releasedAt=s.elapsed;s.driver=null;
+}
+// A unilateral spring and damper with finite grip. Project the velocity
+// difference along the line, including the ski's climb over the swell.
+function towLoad(s,q,pos,velocity){
+  const d=s.driver,t=q.t+(s.lead||0),course=towCourse(s,t);
+  const delta=driver(s,t,course).sub(pos);
+  const length=delta.length(),line=delta.clone().normalize();
+  const {dx,dz,speed}=course;
+  const vy=d.duration?(driver(s,t+.01).y-driver(s,t-.01).y)/.02:0;
+  const rate=speed*(line.x*dx+line.z*dz)+line.y*vy-velocity.dot(line);
+  const tension=length>d.length?clamp(620*(length-d.length)+166*rate,0,670):0;
+  return {rope:{...delta,tension,extension:length-d.length,ahead:delta.x*dx+delta.z*dz},towForce:line.multiplyScalar(tension/(s.board?.kg||mass))};
+}
+
+export function equipment(s,q,b,f,pos,velocity,keel){
+  const nose=f.line.clone().multiplyScalar(cos(q.turn)).addScaledVector(f.up,sin(q.turn));
+  const across=f.up.clone().multiplyScalar(cos(q.turn)).addScaledVector(f.line,-sin(q.turn));
+  const e={nose,across,foil:V(),foilMoment:0,foilWet:0,roll:0,pitchMoment:0,
+    ...s.wing&&!s.driver?aero(s,velocity,nose,across,f.n):{wing:V()},
+    ...s.driver?towLoad(s,q,pos,velocity):{rope:null,towForce:V()}};
+  if(s.foil)Object.assign(e,hydro(s,q,b,f,velocity,keel,nose,across,e));
+  e.force=e.foil.clone().add(e.wing).add(e.towForce);
+  // Move the sail's pressure centre across the mast as the rider banks.
+  const ce=clamp(e.center??-.299,-.35,.28)+.15*s.edge*(e.wingSide||1);
+  e.moment=e.foilMoment+.24*e.towForce.dot(across)+ce*e.wing.dot(across);
+  e.roll-=1.25*e.wing.dot(across)+.89*e.towForce.dot(across);
+  e.pitchMoment+=ce*e.wing.dot(f.n)-1.25*e.wing.dot(nose)+
+    .24*e.towForce.dot(f.n)-.89*e.towForce.dot(nose);
+  e.side=e.force.dot(across);
+  return e;
+}

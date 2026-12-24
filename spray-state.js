@@ -1,0 +1,53 @@
+import {activeBreak} from './breaks.js';
+import {wasm} from './native.js';
+
+// Staged once per breaking-water frame before sampling any section.
+export function sprayState(s){
+  const b=activeBreak();
+  wasm.spray_state(b.index,b.width,b.rz,b.bank,b.bowl,b.pocket,b.focus??0,b.fade??0,
+    s.stage==='preview',s.t,s.travel,s.pocket,s.height,s.developed);
+}
+
+// Render buffers share a staging area, so copy each completed batch before
+// asking the next kernel to write there. Three.js owns the published views.
+const view=(address,n)=>new Float32Array(wasm.memory.buffer,address,n);
+const pos=view(wasm.spray_xyz(),21848*3);
+const fx=view(wasm.spray_fx(),21848*4);
+const bank=view(wasm.spray_plane(),4725*3);
+export function publish(n,xyz,data,plane){
+  if(!n)return;
+  xyz.array.set(pos.subarray(0,n*3));xyz.needsUpdate=true;
+  if(data){data.array.set(fx.subarray(0,n*4));data.needsUpdate=true;}
+  if(plane){plane.array.set(bank.subarray(0,n*3));plane.needsUpdate=true;}
+}
+
+// Keep the most recent 2.3 seconds of launch history (longest parcel
+// lifetime 2.024 s). Solver frames are immutable, including across seeks.
+const stride=2+112*9;
+const history=new Float64Array(wasm.memory.buffer,wasm.spray_history(0,0),48*stride);
+const saved=new Array(48);
+let previous=null;
+export function prepareSources(state){
+  if(previous===state)return;
+  previous=state;
+  const {q,first,ticks}=state;
+  const last=Math.floor(q)+1,lo=Math.max(first,last-47);
+  wasm.spray_history(q,lo);
+  for(let k=lo;k<=last;k++){
+    const frame=ticks[k-first],i=((k%48)+48)%48;
+    if(saved[i]===frame)continue;
+    saved[i]=frame;
+    const {left,sources,spent}=frame;
+    let j=i*stride;
+    history[j++]=left;history[j++]=sources.length;
+    for(let n=0;n<sources.length;n++){
+      const h=sources[n];
+      if(h){
+        history[j++]=h.back;history[j++]=h.z;history[j++]=h.y;
+        history[j++]=h.vn;history[j++]=h.reach;history[j++]=h.up;
+        history[j++]=h.rate;history[j++]=h.energy;
+      }else{history.fill(0,j,j+8);j+=8;}
+      history[j++]=spent[n];
+    }
+  }
+}

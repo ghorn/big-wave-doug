@@ -1,0 +1,177 @@
+import {wasm,begin,end} from './native.js';
+import {publish,prepareSources} from './spray-state.js';
+import * as T from './vendor/three.module.min.js';
+import {droplets} from './daylight.js';
+import {airVelocity} from './wind-art.js';
+import {waveSpeed} from './breaks.js';
+import {plunge} from './plunge.js';
+import {patch} from './foam.js';
+import {makeJets} from './jets.js';
+import {wakeFrame,SPRAY_HZ} from './wake.js';
+
+const {sin,cos,pow,max}=Math;
+const white='vec3(.99,1.,1.)';
+
+function makeSpray(scene,uniforms,count,order,billows=false) {
+  const geometry=new T.BufferGeometry();
+  const xyz=new T.BufferAttribute(new Float32Array(count*3),3);
+  const data=new T.BufferAttribute(new Float32Array(count*4),4);
+  xyz.setUsage(T.DynamicDrawUsage); data.setUsage(T.DynamicDrawUsage);
+  geometry.setAttribute('position',xyz);geometry.setAttribute('fx',data);
+  // Fade the billboards into the local tangent plane, so a large
+  // puff intersecting the face doesn't leave a straight edge.
+  let plane;
+  if(billows){
+    plane=new T.BufferAttribute(new Float32Array(count*3),3);
+    plane.setUsage(T.DynamicDrawUsage);
+    geometry.setAttribute('bank',plane);
+  }
+  const points=new T.Points(geometry,new T.ShaderMaterial({
+    transparent:true,depthWrite:false,uniforms,
+    vertexShader:`
+      uniform float frameHeight;
+      attribute vec4 fx; varying vec4 vfx;
+      ${billows?'attribute vec3 bank; uniform vec3 board; uniform vec4 coastMix; varying vec3 tangent; varying vec4 focus;':''}
+      void main(){
+        vec4 p=modelViewMatrix*vec4(position,1.);
+        gl_Position=projectionMatrix*p;
+        float size=fx.x*frameHeight*projectionMatrix[1][1]*.5/max(.01,-p.z);
+        vfx=vec4(fx.w,fx.y*clamp(size,0.,1.),fx.z,fx.x);
+        gl_PointSize=clamp(size,1.,frameHeight*.52);
+        ${billows?`
+        vec3 face=mat3(viewMatrix)*vec3(0.,bank.xy);
+        tangent=vec3(face.xy*vec2(1.,-1.)*fx.x,bank.z);
+        // Project the front bank of mist to the plane through Doug.
+        // Keep a thin veil in front of him as it passes the camera.
+        vec4 rider=modelViewMatrix*vec4(board+vec3(0.,.38,0.),1.);
+        float ratio=rider.z/min(-.01,p.z);
+        float veil=coastMix.x>.5 ? 1. : smoothstep(-.3,.45,p.z-rider.z);
+        focus=vec4(p.xy*ratio-rider.xy,fx.x*ratio,veil);
+        if(coastMix.x<.5)vfx.y*=smoothstep(.12,1.55,-p.z);
+        `:''}
+      }`,
+    fragmentShader:`
+      ${droplets}
+      uniform sampler2D uNoise;
+      uniform float time;
+      uniform float flipped;
+      varying vec4 vfx;
+      ${billows?'varying vec3 tangent; varying vec4 focus;':''}
+      void main(){
+        vec2 p=gl_PointCoord-.5;
+        float r2=dot(p,p)*4.;
+        vec3 n=texture2D(uNoise,gl_PointCoord*.185+vfx.x).rgb;
+        float alpha=1.-smoothstep(.03,.99,r2);
+        vec3 color=mix(vec3(.557,.783,.87),${white},vfx.z);
+        if(vfx.w>.069){
+          float density=dot(n,vec3(.46,.33,.21));
+          alpha*=smoothstep(.15,.72,density+.08-.25*r2);
+          color+=.19*(density-.47);
+        }
+        ${billows?`
+        // Shape and light the front of the tumbling cloud. The extra
+        // fine mist thins at the fringes of the large rolling eddies.
+        vec2 uv=gl_PointCoord*.073+vec2(vfx.x,vfx.x*.3+time*.016);
+        vec3 roll=texture2D(uNoise,uv+.011*n.rg).rgb;
+        vec3 grains=texture2D(uNoise,uv*4.1-.022*roll.gr).rgb;
+        float vapor=.33*roll.r+.24*roll.g+.22*n.g+.21*grains.r;
+        float contour=r2+.99*(.5-vapor);
+        float cloud=1.-smoothstep(.065,.89,contour);
+        float rim=smoothstep(.18,.68,contour);
+        float key=clamp(.27+.47*vfx.z-.40*p.y-.17*p.x*flipped+.51*(roll.r-.5)+.28*rim,0.,1.);
+        color=mix(vec3(.245,.455,.555),vec3(1.,.991,.943),key);
+        color+=.32*(vapor-.5)+.13*(grains.g-.5);
+        float gap=dot(tangent.xy,p)+tangent.z+.34*(grains.x-.5);
+        alpha=cloud*(1.-smoothstep(.56,.99,r2))*(.51+.49*vapor)*smoothstep(-.15,.68,gap);
+        if(vfx.w<.15){
+          // Pinpricks of specular light on the heavier falling drops.
+          alpha=(1.-smoothstep(.12,1.,r2))*smoothstep(-.02,.10,tangent.z);
+          color=mix(vec3(.81,.93,.99),vec3(1.,1.,.95),vfx.z);
+        }
+        float distanceToRider=length(focus.xy+focus.z*vec2(p.x,-p.y));
+        alpha*=mix(1.,.08+.92*smoothstep(1.28,2.85,distanceToRider),focus.w);
+        `:''}
+        gl_FragColor=vec4(mistLight(color),vfx.y*alpha);
+      }`
+  }));
+  points.frustumCulled=false;
+  points.renderOrder=order;
+  scene.add(points);
+  return {xyz,data,plane,geometry};
+}
+
+export function makeSpraySystem(scene,uniforms) {
+  uniforms.frameHeight={value:innerHeight};
+  const N=2400, L=4400, C=1800;
+  const tails=makeSpray(scene,uniforms,N,5);
+  const spray=makeSpray(scene,uniforms,L,4);
+  const rolling=makeSpray(scene,uniforms,1080,4,true);
+  const curtain=makeSpray(scene,uniforms,C,4);
+  let seed=82781;
+  function rnd(){return (seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296;}
+  const pool=new Float64Array(wasm.memory.buffer,wasm.spray_seed(),L*7);
+  for(let i=0;i<pool.length;i++)pool[i]=rnd();
+  const foam=makeSpray(scene,uniforms,2800,3,true);
+  const jets=makeJets(scene,uniforms);
+  const air=new T.Vector3();
+  function draw(set,count){
+    set.geometry.setDrawRange(0,count);
+    publish(count,set.xyz,set.data,set.plane);
+  }
+  function update(s,h){
+    const start=begin();
+    uniforms.frameHeight.value=h;
+    airVelocity(s.weather,air);
+    // The wake kernel leaves the transported rail releases in Wasm.
+    const {count,length,beam}=wakeFrame(s);
+    wasm.spray_tails(count,SPRAY_HZ,length,beam,air.x,air.z-waveSpeed());
+    draw(tails,N);
+    const sheet=plunge(s),active=sheet&&s.developed>.48;
+    if(active)prepareSources(sheet);
+    draw(rolling,active&&Math.abs(s.pocket+18)<80?wasm.spray_roller():0);
+    const wind=uniforms.surf.value.x,spilling=uniforms.coastMix.value.x>.5;
+    wasm.spray_rim(wind,spilling);
+    draw(spray,L);
+    const water=patch(s);
+    wasm.spray_curtain(spilling,water?.velocityPtr??0,water?.offset??0);
+    draw(curtain,C);
+    if(spilling){
+      wasm.spray_front();
+      draw(foam,1072);
+    }else draw(foam,active?wasm.spray_impacts(wind,!!s.cross):0);
+    end('spray.particles',start);
+    jets(water);
+  }
+  return {update};
+}
+
+// Small gliding seabirds at different distances from the point.
+export function seabirds(scene) {
+  const g=new T.BufferGeometry(), n=6;
+  const pos=new T.BufferAttribute(new Float32Array(n*8*3*3),3);
+  g.setAttribute('position',pos);
+  const birds=new T.Mesh(g,new T.MeshBasicMaterial({color:0x5b4551,side:T.DoubleSide}));
+  birds.renderOrder=3;birds.frustumCulled=false;
+  scene.add(birds);
+  const offsets=[[0,0,1],[3.4,1.55,.75],[4.6,-1.1,.67],[7.6,.5,.53],[-3.8,-.83,.72],[-5.78,.6,.49]];
+  return function draw(t,flip){
+    let j=0;
+    for(let i=0;i<n;i++){
+      const [dx,dy,size]=offsets[i];
+      const x=-flip*86,y=22+dy+1.48*sin(t*.31+i)+cos(t*.09+i),z=5+dx+sin(t*.16)*3.58;
+      const sweep=sin(i*2+t*.45)*.82;
+      const tilt=sin(t*.72+i)*.21;
+      const flap=.21+pow(max(0.,sin(t*1.3+i)),5)*.55*sin(t*5.8+i);
+      for(const sign of [1,-1]){
+        const span=size*sign*1.21;
+        const pitch=flap+tilt*sign;
+        const pts=[[0,-.074],[0,.122],[.5,pitch*.61+.114],[.54,pitch*.61+.245],[1,pitch]];
+        for(let k of [0,1,2,2,3,1,2,3,4,0,2,4]){
+          const [u,v]=pts[k];
+          pos.setXYZ(j++,x+sweep*span*u,y+v*size,z+span*u);
+        }
+      }
+    }
+    pos.needsUpdate=true;
+  };
+}

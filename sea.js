@@ -1,0 +1,591 @@
+import {wasm,begin,end} from './native.js';
+import {sprayState} from './spray-state.js';
+import {solar,daylight,cloudLight} from './daylight.js';
+import * as T from './vendor/three.module.min.js';
+import {makeWhitewater} from './whitewater.js';
+import {extraRows,crestShading} from './crest.js';
+import {plunge,layerWeight,layerZ,baseAngle} from './plunge.js';
+import {flatAngle,profile as baseProfile,section} from './shape.js';
+import {makeSplash} from './splash.js';
+import {makeSpill} from './spill.js';
+import {paintCoast} from './coast.js';
+import {activeBreak} from './breaks.js';
+import {ARC} from './eddies.js';
+import {makeFoam,patch,W,H,SCALE,BASE} from './foam.js';
+import {ACROSS,RANGE,SIZE,wakeMap} from './wake.js';
+
+const {sin,cos,min,max} = Math;
+const clamp = (x,l=0,h=1) => min(h,max(l,x));
+const smooth = v => (v=clamp(v),v*v*(3-2*v));
+const mix=(a,b,t)=>a+(b-a)*t;
+
+// A tile of band-limited value noise. Its channels carry different frequency bands
+// for the long swell, wind ripples and spray. Generated once, without image requests.
+export function oceanNoise() {
+  const n=512, data=new Uint8Array(n*n*4);
+  let seed=546118;
+  function noise(f) {
+    const grid=new Float32Array(f*f), out=new Float32Array(n*n);
+    for(let i=0;i<grid.length;i++) grid[i]=(seed=Math.imul(16807,seed)>>>0)/4294967296;
+    for(let j=0;j<n;j++) {
+      let v=j*f/n,b=Math.floor(v),p=b*f,q=(b+1)%f*f;v=smooth(v-b);
+      for(let i=0;i<n;i++) {
+        let u=i*f/n,a=Math.floor(u),c=(a+1)%f;u=smooth(u-a);
+        out[j*n+i]=mix(mix(grid[p+a],grid[p+c],u),mix(grid[q+a],grid[q+c],u),v);
+      }
+    }
+    return out;
+  }
+  const layers=[8,16,32,64,128,256,512].map(noise);
+  for(let i=0;i<n*n;i++){
+    for(let j=0;j<3;j++){
+      let s=0,a=1,w=0;
+      for(let k=j*2;k<7;k++){s+=layers[k][i]*a;w+=a;a*=.59;}
+      data[i*4+j]=Math.round(255*clamp((s/w-.5)*1.45+.5));
+    }
+    data[i*4+3]=Math.round(255*layers[6][i]);
+  }
+  const tex=new T.DataTexture(data,n,n);
+  tex.generateMipmaps=true;
+  tex.wrapT=tex.wrapS=T.RepeatWrapping;
+  tex.minFilter=T.LinearMipMapLinearFilter;tex.magFilter=T.LinearFilter;
+  tex.needsUpdate=true;
+  return tex;
+}
+
+
+// Render the pressure head on the actual mesh, rig and spray contacts.
+function profile(a,r,s,p,water){
+  baseProfile(a,r,s,p);
+  if(a<1.6&&r.spillAge==null){
+    const field=water||plunge(s);
+    if(field)p.y+=layerWeight(a)*field.height(r.u,layerZ(a,r));
+  }
+  const d=patch(s)?.height(r.d,a)||0;
+  if(d){
+    const angle= Math.max(0,a);
+    p.y+=d*cos(angle);p.z+=d*sin(angle);
+  }
+  return p;
+}
+
+export {profile,section};
+// Used by individual filaments and spray. The indexed water mesh below
+// resolves the contact more precisely against its own triangle edges.
+const receivingPoint={};
+export function receivingHeight(r,s,z){
+  const a=z>=0?flatAngle(z,r):baseAngle(z,r);
+  return profile(a,r,s,receivingPoint).y;
+}
+// The flats stretch to the horizon. Their coarser rows span several metres
+// far out, so sampling the unsimplified chop can put a slow board well
+// above or below the rendered water. Match the mesh between these rows.
+const trough=39, flats=Array.from({length:trough+1},(_,i)=>{
+  const v=(i-trough)/trough;
+  return v*(2.4+47*v**6);
+});
+export function surface(x,a,s) {
+  const r=section(x,s),p=new T.Vector3();
+  if(a>=0||a<=flats[0])return profile(a,r,s,p);
+  const i=flats.findIndex(row=>row>=a),lo=flats[i-1],hi=flats[i];
+  return profile(lo,r,s,p).lerp(profile(hi,r,s,new T.Vector3()),(a-lo)/(hi-lo));
+}
+
+const common = /*glsl*/`
+uniform sampler2D uNoise;
+uniform vec3 uSun;
+uniform float time;
+uniform float travel;
+uniform float lead;
+uniform vec3 skyTint,deepTint,foamTint;
+uniform float haze;
+uniform vec4 coastMix; // Nazaré, Mavericks, The Wedge, Pipeline
+varying vec3 vPos;
+float sat(float v){return clamp(v,0.,1.);}
+float sq(float v){return v*v;}
+float randomScreen(){return fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));}
+${daylight}
+vec3 sky(vec3 d){
+  vec3 hue=airLight(d,uSun);
+  vec3 marine=tint(vec3(.75,.833,.915),vec3(.74,.481,.568),vec3(.726,.687,.814));
+  return mix(hue*skyTint,marine,haze*(.64-.31*max(0.,d.y)));
+}
+`;
+const skyFrag = common + cloudLight + /*glsl*/`
+uniform sampler2D coast;
+uniform float flipped;
+void main() {
+  vec3 d=normalize(vPos-cameraPosition);
+  vec3 color=cloudscape(sky(d),d,uSun,uNoise,vec2(-time*.001,0.),haze*1.44+.11*coastMix.x);
+  color=mix(color,sky(d),.31*coastMix.y);
+  float az=atan(d.z,-d.x*flipped);
+  float a=(az+.094)/1.04;
+  a=1.-abs(1.-a);
+  {
+    vec4 island=texture2D(coast,vec2(max(0.,1.-a),(d.y+.011)/.302));
+    color=mix(color,landLight(island.rgb,d,uSun),island.a*smoothstep(.01,.09,a));
+  }
+  gl_FragColor=vec4(color+.012*(randomScreen()-.5),1.);
+}
+`;
+
+const oceanFrag = common + /*glsl*/`
+varying vec3 vn;
+varying vec4 vField; varying vec2 vCap; varying vec3 vHit;
+uniform vec3 board;
+uniform float wash;
+uniform float formation;
+uniform float advance;
+// Wind chop, spill fraction, nominal scale and lip impact position.
+uniform vec4 surf;
+uniform float boardA,throughJet;
+uniform float kickOut;
+uniform vec2 boardAxis;
+uniform vec3 railWash;
+uniform sampler2D trail;
+uniform sampler2D waterField;
+uniform float fieldLeft;
+// Old bubble rafts collect at boundaries between coalescing patches.
+// The difference of the two shortest distances yields an irregular net.
+// The wave and vortex fields warp the pattern independently of Doug.
+float raftNet(vec2 p){
+  vec2 cell=floor(p),q=fract(p);
+  vec2 closest=vec2(8.);
+  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+    vec2 i=vec2(float(x),float(y));
+    vec3 h=fract((cell+i).xyx*vec3(.137,.142,.109));
+    h+=dot(h,h.yzx+31.32);
+    vec2 at=i-q+.11+.78*fract((h.xx+h.yz)*h.zy);
+    float d=dot(at,at);
+    closest=vec2(min(closest.x,d),min(closest.y,max(closest.x,d)));
+  }
+  return sqrt(closest.y)-sqrt(closest.x);
+}
+void main(){
+  vec3 eye=cameraPosition-vPos;
+  float dist=length(eye);
+  vec3 V=eye/dist;
+  float a=vField.x;
+  float edge=vField.y;
+  float height=vField.z;
+  float depth=vField.w;
+  // During an actual passage through the curtain, dither just the
+  // intervening water. The depth test still covers the rest of the scene.
+  float crossing=a>3.15 ? max(throughJet,smoothstep(.26,.59,-boardA)) : 0.;
+  // Briefly soften only the water between the camera and an emerging rider.
+  if(a>1.7)crossing=max(crossing,kickOut);
+  if(crossing>0.){
+    vec3 ray=board+vec3(0.,.74,0.)-cameraPosition;
+    float fraction=dot(-eye,ray)/dot(ray,ray);
+    float overlap=length(eye+fraction*ray)/max(.0001,fraction);
+    float fade=(1.-smoothstep(.62,1.42,overlap))*(1.-smoothstep(.97+.08*throughJet,1.10+.09*throughJet,fraction));
+    if(randomScreen()<fade*crossing*.94)discard;
+  }
+  float x=vPos.x+travel;
+  float z=vPos.z;
+  float d=lead+vPos.x;
+  float face=smoothstep(-.3,.87,a);
+  float cover=smoothstep(2.,3.5,a);
+  float wall=smoothstep(.05,1.6,a)*(1.-smoothstep(1.65,3.45,a));
+  float offshore=1.-smoothstep(-1.3,.08,a);
+  vec2 coord=(vec2(d-fieldLeft,a*${ARC.toFixed(1)}+${BASE.toFixed(1)})*${SCALE.toFixed(1)}+.5)/vec2(${W.toFixed(1)},${H.toFixed(1)});
+  vec4 dye=texture2D(waterField,coord);
+  vec2 drift=(dye.rg*255.-128.)/78.;
+  float eddy=dye.b;
+  float head=(dye.a*255.-128.)/550.;
+  // A material coordinate compresses in the fast return flow at the
+  // trough and stretches at the lip. Vortex tracers fold both axes.
+  float arc=a*${ARC.toFixed(1)};
+  float rise=arc-.625*min(0.,arc)-2.5*(1.-exp(-.25*max(0.,arc)));
+  rise-=.47*max(0.,arc-17.)+.29*max(0.,arc-23.);
+  // Keep the wavelets in metre scale over the unusually long run
+  // of a large swell. Blend across the trough with the flat-water UV.
+  rise+=max(0.,arc)*(.26+.75*surf.y+.33*max(0.,surf.z-1.));
+  float s=rise-1.65*time;
+  // The front travels toward +Z. Leave the old foam in shore
+  // coordinates on the flats. Extend its approximate arc length up
+  // the face without stretching the trough into a horizontal seam.
+  if(coastMix.x>.5){
+    float front=smoothstep(-.15,.32,a);
+    s=mix(surf.w-z,22.*a+3.*sin(a),front)-advance*time;
+  }
+  vec2 uv=vec2(x,s)-drift*.83;
+  vec3 broad=texture2D(uNoise,uv*.019+vec2(.004,-.002)*time).rgb;
+  vec2 bend=broad.xy-.5;
+  vec2 warped=uv+.61*bend;
+  vec3 chop=texture2D(uNoise,warped*vec2(.062,.044)+vec2(.012,.004)*time).rgb;
+  vec2 folded=warped+.17*(chop.rg-.5);
+  vec3 ripple=texture2D(uNoise,folded*vec2(.159,.14)-vec2(.055,.022)*time).rgb;
+  vec3 silk=texture2D(uNoise,folded*vec2(.118,.018)+.015*ripple.xy).rgb;
+  vec3 fleck=texture2D(uNoise,uv*vec2(.28,.19)+.008*chop.gr).rgb;
+  vec3 grain=texture2D(uNoise,vec2(.44*uv.x+.063*uv.y,.37*uv.y)+vec2(.011,-.023)*time).rgb;
+  float wind=dot(chop-vec3(.5),vec3(.62,.51,.37))+.25*(ripple.y-.5);
+  float streak=dot(silk-vec3(.5),vec3(.6,.47,.28));
+  float surface=mix(wind,streak,.26*wall);
+  float detail=1.-smoothstep(13.,48.,dist);
+  float perturb=(.65+offshore*1.07+.68*eddy+.49*surf.x)*(.46+.54*detail);
+  perturb*=1.-.38*coastMix.x-.22*coastMix.w;
+  vec3 N=normalize(vn);
+  vec3 T=normalize(cross(N,vec3(1.,0.,0.)));
+  vec3 B=cross(T,N);
+  // Shorter wind ripples cross the larger waves resolved on the mesh.
+  vec2 waves=vec2(.86,.37)*cos(dot(uv,vec2(5.32,2.20))-7.51*time)
+            +vec2(-.38,.74)*cos(dot(uv,vec2(-3.86,7.51))-9.10*time)
+            +vec2(.53,-.65)*cos(dot(uv,vec2(9.81,-12.2))-12.39*time);
+  vec2 slope=vec2(.176*surface+.085*(ripple.x-.5),.19*(chop.g-.5)+.16*(ripple.r-.5))
+    +.134*(fleck.rg-.5)+.035*waves+.15*(grain.gb-.5);
+  vec2 wakeUV=.5+vec2(vPos.x,(a-boardA)*${ACROSS.toFixed(1)})/${(2*RANGE).toFixed(1)};
+  vec4 track=texture2D(trail,wakeUV+.0044*(chop.rg-.5)+.0025*(ripple.rg-.5));
+  vec2 crestSlope=(track.ba*255.-128.)/82.;
+  float wakeEnergy=max(track.r,track.g);
+  N=normalize(N-.27*(B*crestSlope.x+T*crestSlope.y));
+  N=normalize(N+perturb*(B*slope.x+T*slope.y));
+  if (!gl_FrontFacing) N=-N;
+  vec3 R=reflect(-V,N);
+  float facing=sat(dot(N,V));
+  float fresnel=pow(1.-facing,3.1);
+  float spark=max(0.,dot(R,uSun));
+  float facingSun=max(0.,dot(-V,uSun));
+
+  // Transmitted light through a thin crest and reflected sky over a
+  // deeper, shadowed trough. The overhang screens the warm key light.
+  float lit=mix(smoothstep(-5.,20.,d),.69-.53*depth,coastMix.x);
+  float over=depth*formation;
+  float barrel=over*wall;
+  float silver=smoothstep(.62,1.05,height+.09*wind);
+  float shafts=texture2D(uNoise,vec2(.061*uv.x+.009*uv.y,.011*uv.y)+bend*.009).r;
+  float blue=.08+wall*.15+.14*lit+.33*height+.09*surface+.13*bend.x;
+  float jade=smoothstep(.21,1.,height+.06*wind+.075*bend.x);
+  vec3 water=mix(vec3(.007,.07,.182),vec3(.002,.45,.56),sat(blue));
+  water=mix(water,vec3(.009,.673,.656),sat(jade*.92+.11*lit));
+  float light=.34+.48*shafts+.48*max(0.,N.z)+.14*N.y;
+  water*=mix(1.,light,wall*.82);
+  water*=1.-.43*barrel-.13*cover*over;
+  water+=vec3(.11,.28,.22)*silver*(.20+shafts*.79);
+  water+=vec3(.03,.13,.10)*jade*max(0.,2.*shafts-1.);
+  water+=vec3(.078,.126,.109)*streak+.031*wind;
+  water=mix(water,vec3(.023,.235,.34)+wind*.11,offshore*.79);
+  water+=vec3(.02,.15,.128)*sat(eddy*1.7+head*1.1);
+  // Long, refracted bands of light run down the face under the lip.
+  // Keep the optical depth separate from the small advected ripples.
+  vec2 beamUV=vec2(.093*x+.012*vPos.y-.018*z,.008*vPos.y+.021*z);
+  vec3 beam=texture2D(uNoise,beamUV+.014*bend+vec2(.012,.007)*time).rgb;
+  float streaks=smoothstep(.28,.85,.53*beam.x+.23*beam.g+.24*silk.r);
+  float scatter=(.3+silver*.51+streaks*.23)*(.78+.36*lit)*(1.-.39*over);
+  water*=1.-wall*(.19+.12*surf.x)*(1.-streaks)-.09*surf.x*(1.-jade);
+  water+=vec3(.079,.23,.175)*streaks*scatter*wall;
+  water+=vec3(.19,.09,.045)*surf.y*smoothstep(.14,.98,height)*(.26+.51*beam.x);
+  water=seaLight(water);
+  vec3 skyR=sky(R);
+  float horizon=smoothstep(-.07,.22,R.y);
+  vec3 reflection=mix(vec3(.019,.205,.31)+.061*wind,skyR,horizon);
+  float skyVisible=smoothstep(-.38,.34,R.z+.32*lit-.37*cover-.30*over);
+  vec3 opposite=mix(vec3(.008,.105,.185),vec3(.10,.58,.60),smoothstep(-.38,.96,R.y+wind*.08));
+  reflection=mix(opposite,reflection,.15+.85*skyVisible);
+  water=mix(water,reflection,(.06+.78*fresnel)*(.68+.32*skyVisible));
+  water+=lightTint()*(.18*pow(spark,24.)+.61*pow(spark,142.)+2.6*pow(spark,1200.))*skyVisible*(1.-.70*wall);
+  float sheen=max(0.,dot(R,normalize(vec3(.27,.65,.5))));
+  water+=vec3(.73,1.,1.)*(.11*pow(sheen,32.)+.34*pow(sheen,410.))*(1.-.58*over);
+  // Stretch bubble filaments with the resolved currents. Persistent
+  // tracer density determines where the fine white foam collects.
+  vec3 lace=texture2D(uNoise,folded*vec2(.082,.067)+.023*ripple.gr).rgb;
+  float veins=1.-smoothstep(.006,.105,abs(lace.x-.5)+.015*fleck.g);
+  float threads=smoothstep(.18,.47,streak+.11*wind);
+  float broken=smoothstep(.39,.77,broad.r*.58+chop.r*.42+.38*eddy);
+  float filament=veins*(.36*ripple.x+.8*fleck.r)*smoothstep(.23,.61,silk.g);
+  water+=vec3(.43,.86,.76)*wall*((.28*threads+.21*filament)*(.3+broken)+.16*eddy);
+  // Mottled silver air pockets in the moving green water.
+  float glints=smoothstep(.58,.84,grain.g*.40+fleck.g*.32+ripple.g*.28);
+  float froth=smoothstep(.32,.79,broad.r+.20*wind+.66*eddy);
+  float threadLight=smoothstep(.45,.74,silk.g*.56+ripple.y*.44);
+  water+=vec3(.34,.63,.62)*(.14*threadLight+glints*(.28+.41*froth)+.10*(grain.g-.5))*face;
+  // Differing suspended load and transmission. Contrast is strongest
+  // where the lip shields the pocket, weakest in flat reflected light.
+  if(dot(coastMix,vec4(1.))>.5){
+    float gleam=dot(water,vec3(.22,.63,.15));
+    float flush=smoothstep(.3,.96,height+.16*streak-.18*(1.-shafts));
+    float sunlight=sat(.40*lit+.38*streaks+.22*shafts-.42*barrel);
+    float sand=smoothstep(-.54,.75,.5-a+1.65*bend.y+.31*wind);
+    float trough=1.-smoothstep(.02,.83,a);
+    vec3 atlantic=mix(vec3(.012,.078,.164),vec3(.014,.274,.367),sunlight+.2*flush);
+    vec3 cold=mix(vec3(.067,.081,.091),vec3(.345,.401,.414),sunlight);
+    vec3 wedge=mix(vec3(.018,.184,.209),vec3(.115,.432,.322),sunlight+.34*flush);
+    wedge=mix(wedge,vec3(.376,.305,.249)+.21*shafts,.56*sand);
+    vec3 pipe=mix(vec3(.014,.096,.232),vec3(.013,.346,.473),sunlight);
+    pipe=mix(pipe,vec3(.38,.825,.793),flush*(.6+.32*shafts));
+    vec3 localWater=atlantic*coastMix.x+cold*coastMix.y+wedge*coastMix.z+pipe*coastMix.w;
+    float heavy=dot(coastMix,vec4(.76,.82,.70,.76));
+    localWater*=1.-.32*barrel-.09*over;
+    localWater+=dot(coastMix,vec4(.32,.36,.48,.47))*(gleam-.39);
+    float reflected=sat(.46*fresnel+.24*offshore+.47*trough);
+    localWater=mix(seaLight(localWater),skyR,.41*reflected);
+    water=mix(water,localWater,heavy);
+    water+=lightTint()*.42*pow(spark,170.)*skyVisible;
+    water+=.18*max(0.,gleam-.68);
+    water+=.084*vec3(.78,.93,1.)*streaks*streaks*wall;
+  }
+  float foot=smoothstep(-2.5,.0,a)*(1.-smoothstep(-.06,.58,a));
+
+  // vHit carries transported air and free-surface displacement.
+  float breakers=vHit.x*(.22+.33*grain.g+.36*lace.g);
+  float boiling=vHit.x;
+  float border=1.-smoothstep(.01,1.7,edge+wind*1.68+streak*1.59-.75*eddy);
+  float churn=border*(.17+.86*formation)+.17*cover*formation+breakers*formation
+        +boiling*.37*(1.-smoothstep(13.,22.,z))+foot*(.02+.24*(1.-lit))+.64*eddy;
+  // The heavily aerated water behind a breaker drains across the
+  // trough, thinning into broken chains of bubble rafts.
+  float washline=1.-smoothstep(.19,1.04,abs(a+.07+wind*.28+streak*.18));
+  float plume=vHit.x;
+  // On the two peeling shoulders the wash follows the local fall of
+  // the lip. Use the same breaking field as the airborne foam.
+  if(coastMix.x>.5){
+    plume=depth*smoothstep(.24,.98,depth);
+    boiling=plume;
+    churn=border*(.02+.95*depth)+.22*cover*depth+.54*eddy;
+    churn+=.12*plume*washline;
+  }
+  float ribbons=smoothstep(.37,.73,.45*lace.g+.22*broad.g+.33*chop.x);
+  churn+=(1.-.53*coastMix.x)*washline*plume*(.16+.27*ribbons+.30*veins)+.17*surf.x*wind*wind;
+  // Remnants of entrained air run ahead of the rolling mass, leaving
+  // a thinning fringe in contact with the underlying moving surface.
+  float curtain=surf.y*smoothstep(.04,.52,depth)*smoothstep(-.27,.16,a-vCap.y+.20*wind+.21*streak);
+  float runout=surf.y*plume*smoothstep(vCap.y-.43,vCap.y+.07,a);
+  churn=churn*(1.-surf.y*.40*washline)+runout*(.15+.28*ribbons)+.09*wind+curtain*(.29+.21*lace.g);
+  float aeration=churn+.28*lace.r+.30*chop.g+.135*fleck.r+.17*filament+.28*surface;
+  // Fracture the white sheet into channels and let the dark water
+  // show through the residual foam washing out on the flats.
+  aeration-=.29*offshore*boiling;
+  float foam=smoothstep(.76,.98,aeration)+.34*pow(max(0.,1.-edge*.18),2.)*threads;
+  foam+=filament*sat(.72*eddy+.58*churn);
+  foam+=froth*sat(.10+eddy*1.3+.37*silver)*(filament+.48*glints)*face;
+  vec3 white=mix(vec3(.29,.61,.71),vec3(1.,.99,.938),
+     sat(.28+.21*lit+.155*border+.20*N.y+.27*chop.x+.29*facingSun-.18*barrel));
+  white+=.14*(fleck.r-.5)+.15*(ripple.b-.5);
+  white*=.91+.17*chop.g+.06*wind-.17*over*(.7+wind);
+  if(dot(coastMix,vec4(1.))>.5){
+    // Oblique, broken lines of spent foam. A broad sand backwash runs
+    // through the lower Wedge. The large Atlantic peak has isolated belts.
+    vec2 ink=uv+1.84*bend+.45*(chop.gr-.5)+.14*(ripple.xy-.5)+.07*(fleck.gr-.5);
+    vec2 p=vec2(ink.x+.34*ink.y,.96*ink.y-.36*ink.x);
+    float band=texture2D(uNoise,p*vec2(.009,.028)+.015*bend).r;
+    float patches=smoothstep(.36,.68,band+.13*wind);
+    float toeWash=1.-smoothstep(.08,1.28,a+.4*bend.x);
+    float old=.93*coastMix.z*sat(.29+.98*toeWash+.22*plume+.38*bend.y)
+      +(.39+.26*toeWash)*coastMix.x*smoothstep(.52,.81,band+.16*chop.r)
+      +.43*coastMix.y*sat(.14+.68*toeWash+.39*plume)+.27*coastMix.w*toeWash;
+    float width=.036+.089*patches+.13*toeWash*coastMix.z;
+    // Resolve bubble channels near the rider and fade their edges with distance.
+    float network=raftNet(p*vec2(.32,.39));
+    float net=(1.-smoothstep(.002,width+.05*grain.g,network+.083*(ripple.g-.52)))*(1.-smoothstep(38.,82.,dist*(1.-.75*coastMix.x)));
+    float suds=sat(net*(.7+.48*fleck.y)+.46*patches*veins+.62*smoothstep(.68,.82,band+.2*wind));
+    float foamLine=old*suds*(.29+.78*patches)*(1.-smoothstep(2.51,3.08,a));
+    foam+=foamLine*(.78+.36*lace.g);
+    // Runout from the pitching lip. Keep a ragged edge on the flats,
+    // with more area and darker water between rafts at Mavericks.
+    float advancing=smoothstep(.04,.74,vHit.x+.33*vHit.y+.18*wind+.21*bend.x);
+    float spent=plume*(1.-coastMix.x);
+    float gaps=sat(.35+.47*suds+.37*ribbons+.28*wind+.20*lace.y);
+    foam+=spent*advancing*gaps;
+    foam+=coastMix.y*plume*(.37+.52*lace.y+.17*fleck.y)*sat(.11+washline);
+    white=mix(white,vec3(.77,.793,.831)+.27*(ripple.y-.43)+.09*wind,.64*coastMix.y);
+    white=mix(white,vec3(.907,.838,.743)+.32*(grain.y-.51)+.11*streak,.49*coastMix.z);
+    white*=1.-spent*sat(.97-gaps)*.81;
+  }
+  // Expose the cavities and raised leading rims of the impact wave.
+  float bore=smoothstep(.014,.46,vHit.y+.13*wind)*sat(1.6*vHit.x+.3);
+  // Wind-stretched foam rafts break up in the returning current.
+  vec2 driftUV=vec2(x,z+2.7*time)-.73*drift+.58*vec2(vHit.y,-vHit.y);
+  vec3 cells=texture2D(uNoise,.058*driftUV+.028*chop.rg).rgb;
+  vec3 bubbles=texture2D(uNoise,.27*driftUV+.056*cells.rg).rgb;
+  float frothEdge=.45*cells.r+.23*cells.g+.22*bubbles.r+.1*bubbles.g;
+  float headroom=sat(.79*vHit.x+.63*bore);
+  float holes=smoothstep(.27,.68,frothEdge+.12*headroom-.04);
+  foam+=bore*(.29+.36*ribbons+.21*filament)+.27*vHit.x;
+  foam*=1.-headroom*(1.-holes)*.91;
+  white=mix(white,vec3(.16,.405,.46)+vec3(.89,.69,.62)*holes
+    +.24*(bubbles.g-.5)+.21*(cells.g-.5),headroom);
+  water*=1.-.18*sat(-4.*vHit.y);
+  // Foam remains as the hollow section closes into a turbulent bore.
+  float collapseFoam=smoothstep(.035,.8,vHit.z+.34*(cells.x-.5)+.23*(bubbles.r-.5));
+  foam+=collapseFoam*(.55+.42*holes+.38*bubbles.g+.16*filament);
+  white=mix(white,vec3(.73,.87,.90)+.26*(cells.r-.4)+.22*(bubbles.g-.45),collapseFoam*.73);
+  white=mistLight(white);
+  water=mix(water,white,sat(foam)*(1.-.12*offshore));
+  water=mix(water,vec3(.006,.244,.345)+.10*wind+.50*skyR*fresnel,smoothstep(4.9,7.5,a)*.78);
+  ${crestShading}
+  // Upwind spray seeds a ragged line just below the broad Atlantic crown.
+  if(coastMix.x>.5){
+    float fray=smoothstep(.92,1.014,height+.06*wind+.058*bend.x);
+    float patches=smoothstep(.34,.78,wind+.75*streak+.65*lace.r+.19*chop.y);
+    water=mix(water,white,fray*(.14+.86*depth)*(.25+.55*patches)*(.33+.67*silver));
+  }
+  // A low sheet of foam in the spent section catches backlight,
+  // while slanting light barely reaches under the pitching lip.
+  float residue=(1.-.58*coastMix.x)*plume*washline*sat(.59*ribbons+.37*threads+.54*veins+.23*fleck.r);
+  water=mix(water,white,sat(.55*residue+.39*curtain*(.52+.45*filament)));
+  float subsurface=barrel*(1.-smoothstep(2.03,2.90,a));
+  water*=1.-.22*subsurface*(.62+.51*beam.x)*(1.-sat(foam));
+  // Distant spray merges with its own shadow before disappearing
+  // into the atmospheric haze. Avoid a solid pale band to the horizon.
+  float veil=surf.y*plume*smoothstep(85.,230.,dist);
+  water=mix(water,vec3(.21,.405,.478)+vec3(.23,.26,.23)*height+.16*wind,.51*veil);
+  float lightness=dot(water,vec3(.21,.63,.16));
+  water*=mix(deepTint,foamTint,smoothstep(.32,.89,lightness)*smoothstep(.12,.76,water.r));
+  water=mix(water,vec3(.072,.156,.196)+.74*lightness,.41*haze);
+  if(wakeEnergy>.001){
+    // The air left by a rail stretches and breaks into lace as the
+    // packet travels. Quieter water inside the two ridges stays blue.
+    float bubbles=sat(.39*grain.g+.31*ripple.x+.30*fleck.b);
+    float density=.70*track.r+.76*track.g;
+    float frothCover=smoothstep(.64,1.1,density+.56*bubbles+.36*veins+.32*wind);
+    vec3 silvery=mix(vec3(.31,.74,.81),vec3(.96,1.,.98),sat(.62+bubbles*.65+.18*wind-.19*barrel));
+    water=mix(water,vec3(.09,.61,.67),.38*sat(track.r+track.g));
+    water=mix(water,mistLight(silvery),sat((.52+.81*frothCover)*density*(.42+.93*bubbles+.18*filament)));
+    water+=vec3(.17,.42,.48)*wakeEnergy*filament;
+  }
+  vec2 dx=vec2(vPos.x, (board.z-vPos.z)*.87+(vPos.y-board.y)*.73);
+  dx=vec2(dot(dx,boardAxis),dot(dx,vec2(-boardAxis.y,boardAxis.x)));
+  float shade=exp(-sq(dx.x*.94)-sq(dx.y*2.8));
+  water*=1.-.56*shade;
+  water+=vec3(.17,.062,.011)*exp(-sq(dx.x*2.+surface)-sq((dx.y+.51)*.92))*(1.-foam);
+  // Short ripples at the wet rails as the long spray trail dies away.
+  if(railWash.z>0. && shade>.01){
+    float along=dx.x/railWash.x;
+    float band=abs(dx.y)-railWash.y+.08*along*along+.07*wind;
+    float rim=exp(-sq(band*10.))*(1.-smoothstep(.56,1.,abs(along)));
+    water=mix(water,white,railWash.z*rim*(.14+.53*smoothstep(.32,.71,fleck.y)));
+  }
+  // Retain the contrast of the face across the long shore lens.
+  float airDistance=dist*(1.-.82*coastMix.x);
+  float fog=1.-exp(-max(airDistance-15.,0.)*(.006+.003*surf.x));
+  water=mix(water,sky(-V),fog*.77);
+  water=mix(water,seaLight(vec3(.62,.704,.78)),haze*smoothstep(12.,120.,airDistance));
+  gl_FragColor=vec4(water+.014*(randomScreen()-.5),1.);
+}
+`;
+
+export function makeSea(scene,land){
+  const {prepare,region}=makeFoam();
+  const waterField=new T.DataTexture(new Uint8Array(region.pixels.buffer),W,H);
+  waterField.magFilter=waterField.minFilter=T.LinearFilter;
+  const map=new T.CanvasTexture(land);
+  const path=wakeMap();
+  const trail=new T.DataTexture(path.data,SIZE,SIZE,T.RGBAFormat);
+  trail.magFilter=T.LinearFilter;trail.minFilter=T.LinearFilter;
+  let site=activeBreak().id;
+  const uniforms={
+    coastMix:{value:new T.Vector4()},advance:{value:0},
+    surf:{value:new T.Vector4()},
+    hour:{value:1},skyTint:{value:new T.Vector3(1,1,1)},haze:{value:0},
+    deepTint:{value:new T.Vector3(1,1,1)},foamTint:{value:new T.Vector3(1,1,1)},
+    waterField:{value:waterField},fieldLeft:{value:0},
+    time:{value:0},travel:{value:0},lead:{value:0},board:{value:new T.Vector3()},
+    trail:{value:trail},boardA:{value:0},throughJet:{value:0},frameHeight:{value:720},kickOut:{value:0},boardAxis:{value:new T.Vector2()},wash:{value:0},formation:{value:1},
+    railWash:{value:new T.Vector3()},
+    uNoise:{value:oceanNoise()}, uSun:{value:new T.Vector3(-1,.17,.06).normalize()},
+    coast:{value:map},flipped:{value:1}
+  };
+  const sky=new T.Mesh(new T.SphereGeometry(720,32,20),new T.ShaderMaterial({
+    uniforms,side:T.BackSide,depthWrite:false,vertexShader:`
+      varying vec3 vPos;
+      void main(){vPos=position;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}
+    `,fragmentShader:skyFrag}));
+  sky.renderOrder=2;
+  scene.add(sky);
+
+  const NX=230,NY=122;
+  const geom=new T.PlaneGeometry(1,1,NX,NY+extraRows);
+  // One breaking sea, one fixed Wasm allocation. Three reads the same
+  // arrays after the batch, without an intermediate copy or per-point calls.
+  const vertices=geom.attributes.position.count;
+  const buffers=[];
+  for(const [name,ptr,width] of [
+    ['position',wasm.sea_xyz(),3],['normal',wasm.sea_normals(),3],
+    ['field',wasm.sea_field(),4],['cap',wasm.sea_cap(),2],['hit',wasm.sea_hit(),3]
+  ]){
+    const attribute=new T.BufferAttribute(new Float32Array(wasm.memory.buffer,ptr,vertices*width),width);
+    geom.setAttribute(name,attribute);
+    buffers.push(attribute);
+  }
+  const material=new T.ShaderMaterial({uniforms,side:T.DoubleSide,
+    vertexShader:`
+      attribute vec4 field; attribute vec2 cap; attribute vec3 hit;
+      varying vec3 vn; varying vec4 vField; varying vec2 vCap; varying vec3 vHit; varying vec3 vPos;
+      void main(){
+        vn=normal;
+        vPos=position;
+        vField=field;vCap=cap;vHit=hit;
+        gl_Position=projectionMatrix*viewMatrix*vec4(vPos,1.);
+      }`,
+    fragmentShader:oceanFrag
+  });
+  const mesh=new T.Mesh(geom,material);
+  mesh.renderOrder=-2; // Supply water depth to the submerged hull pass.
+  mesh.frustumCulled=false;
+  scene.add(mesh);
+  const waterAt=wasm.water_at;
+  const splash=makeSplash(scene,uniforms);
+  const whitewater=makeWhitewater(scene,uniforms);
+  const spill=makeSpill(scene,uniforms);
+  // Art direction for each break, independent of the solver.
+  const styles={
+    jaws:[[.94,1.012,1.075],[.74,.96,1.08],.046,.82,0],
+    blacks:[[1.046,.989,.962],[.72,.85,.81],.12,.48,0],
+    teahupoo:[[.97,1.035,1.06],[.65,.91,1.06],.045,.28,0],
+    swamis:[[1.065,1.013,.947],[.68,.85,.86],.14,.21,0],
+    nazare:[[.96,.985,1.052],[.71,.71,.89],.21,1.23,1],
+    mavericks:[[.97,.99,1.04],[.83,.73,.71],.63,1.31,0],
+    wedge:[[1.055,.972,.934],[1.07,.879,.799],.12,.69,0],
+    pipeline:[[.96,1.03,1.05],[.71,.87,1.013],.019,.30,0]
+  };
+  function update(s,board,flip,hull){
+    const id=activeBreak().id;
+    if(id!==site){
+      if(land.getContext)paintCoast(land.getContext('2d'));
+      map.needsUpdate=true;site=id;
+    }
+    const [sky,water,haze,wind,spillFraction]=styles[id];
+    const breaker=section(-s.pocket,s);
+    const waterState=plunge(s);
+    uniforms.surf.value.set(wind,spillFraction,s.height/12,breaker.rz);
+    uniforms.coastMix.value.set(+(id==='nazare'),+(id==='mavericks'),+(id==='wedge'),+(id==='pipeline'||id==='teahupoo'));
+    uniforms.advance.value=activeBreak().advance||0;
+    uniforms.skyTint.value.set(...sky);
+    uniforms.deepTint.value.set(...water);
+    uniforms.foamTint.value.set(...sky);
+    uniforms.haze.value=haze;
+    prepare(s);
+    uniforms.fieldLeft.value=region.offset;
+    waterField.needsUpdate=true;
+    const time=s.t;
+    uniforms.time.value=time;
+    uniforms.wash.value=s.wash;uniforms.formation.value=s.developed;
+    uniforms.travel.value=s.travel;
+    uniforms.lead.value=s.pocket;
+    uniforms.board.value.copy(board);
+    uniforms.boardA.value=s.a;
+    uniforms.throughJet.value=smooth(max(s.sheet||0,s.splash||0)/.036);
+    uniforms.kickOut.value=s.kick?smooth((s.elapsed-s.kick.elapsed)/.09):0;
+    uniforms.boardAxis.value.set(cos(s.turn),sin(s.turn));
+    if(hull){
+      const depth=(s.sink||0)/hull.thickness;
+      const awash=smooth((depth-.3)/.7)*(1-smooth(depth-1));
+      uniforms.railWash.value.set(hull.half,hull.beam,awash*clamp((s.wet||0)/2));
+    }else uniforms.railWash.value.z=0;
+    uniforms.flipped.value=flip;
+    uniforms.hour.value=solar(s,uniforms.uSun.value);
+    path.paint(s);
+    trail.needsUpdate=true;
+    const start=begin();
+    sprayState(s);
+    const layers=waterState?.mesh;
+    const count=wasm.sea_build(time,s.developed,spillFraction,region.meshPtr,region.offset,
+      layers?.a||0,layers?.b||0,layers?.leftA||0,layers?.leftB||0,layers?.nx||0,layers?.f||0);
+    for(const attribute of buffers)attribute.needsUpdate=true;
+    end('water.mesh',start);
+    spill(s);
+    whitewater(s,waterState);
+    splash(s,waterState,count);
+  }
+  return {update,uniforms,mesh,prepare,waterAt};
+}

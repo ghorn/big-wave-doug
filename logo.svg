@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="397" height="263" viewBox="-15 8 397 263">
+ <defs>
+  <linearGradient id="gold" x1=".1" x2=".16" y1="0" y2="1" gradientUnits="objectBoundingBox">
+   <stop stop-color="#ffde5b"/><stop offset="1" stop-color="#ff9a28"/>
+  </linearGradient>
+  <g id="word" fill-rule="evenodd">
+   <g transform="translate(57 17)">
+    <path d="M0 0h26q16 0 16 15v3q0 10-8 13 9 2 9 13v5q0 17-18 17H0ZM16 12v14h5q5 0 5-6v-2q0-6-5-6Zm0 26v15h5q6 0 6-6v-3q0-6-6-6Z"/>
+    <path d="M46 0h17v66H46zM111 22H94v-4q0-6-5-6t-5 6v29q0 7 5 7 6 0 6-7v-6h-7V29h23v37h-10l-2-6q-5 8-14 8-18 0-18-22V22Q67-1 89-1t22 21Z"/>
+    <path d="M126 0h17l2 41 7-41h17l4 41 5-41h16l-13 66h-19l-3-36-7 36h-20Z"/>
+    <path d="M201 0h23l11 66h-17l-1-11h-11l-2 11h-17Zm7 42h7l-3-27Z"/>
+    <path d="M228 0h18l5 46 7-46h17l-14 66h-21Z"/>
+    <path d="M276 0h37v14h-20v12h17v13h-17v13h21v14h-38Z"/>
+   </g>
+   <g transform="translate(50 89)">
+    <path d="M0 0h38q37 0 37 36v30q0 36-37 36H0Zm28 22v59h8q11 0 11-14V35q0-13-11-13Z"/>
+    <path d="M80 35q0-37 38-37t38 37v32q0 37-38 37T80 67Zm28-2v36q0 13 10 13t10-13V33q0-13-10-13t-10 13Z"/>
+    <path d="M161 0h28v70q0 12 10 12t10-12V0h27v68q0 36-38 36t-37-36Z"/>
+    <path d="M316 35h-28v-6q0-9-9-9-10 0-10 13v37q0 13 10 13 11 0 11-13v-6h-13V45h39v57h-17l-3-9q-8 11-23 11-32 0-32-36V34Q241-2 279-2q37 0 37 33Z"/>
+   </g>
+  </g>
+ </defs>
+ <g transform="translate(13 17) rotate(-5 200 118) skewX(-10)">
+  <use href="#word" fill="#002f45" transform="translate(0 9)"/>
+  <use href="#word" fill="#082b46" transform="translate(0 5)"/>
+  <use href="#word" fill="#fffae8"/>
+  <svg y="86" height="110" width="390" viewBox="0 86 390 110" overflow="hidden">
+   <use href="#word" fill="url(#gold)"/>
+  </svg>
+  <path d="M13 224q72-29 248-27 66-1 114 12l-19 0 24 5q-70-7-139-6l54 4q-124-8-254 16l27-7q-32 4-55 9l19-7Z" fill="#ffae28"/>
+ </g>
+</svg>

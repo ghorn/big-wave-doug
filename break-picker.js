@@ -1,0 +1,404 @@
+import {makeLineup,locals} from './lineup.js';
+import {getSetup,setSetup,presets,defaultSetup,fixedLaunch} from './conditions.js';
+import {breaks,activeBreak,setBreak,courseLength} from './breaks.js';
+const $=id=>document.getElementById(id);
+const feet=site=>Math.round(3.28084*site.meters)+' ft';
+
+// Small, original surf travel posters in the same palette as the lineup.
+const palm='<path d="M4 69Q12 29 0 0Q17 32 9 69M0 0Q-23 -16 -34 7Q-18 -4 0 0Q-13 0 -14 22Q-7 7 0 0Q-8 -19 -30 -17Q-12 -9 0 0Q8 -24 26 -16Q10 -10 0 0Q22 -12 27 6Q14 -1 0 0Q18 7 18 22Q13 11 0 0"/>';
+const bay='M0 93Q28 85 61 94T119 91Q159 85 200 97';
+const rider='<g transform="translate(117 54) rotate(-8 21 31)"><path d="M-1 19Q15-13 40 11L42 19Q24 6 2 28Z" fill="#f68736" stroke="#fff3c0" stroke-width="2"/><path d="M1 20Q20 0 41 12" fill="none" stroke="#7f3244" stroke-width="3"/><circle cx="15" cy="20" r="3.2" fill="#062b40"/><path d="M17 23L20 34 14 38 17 43M20 34L26 36 27 42M16 23L26 13M16 24L20 15M7 44L32 42 36 40M19 44V52" fill="none" stroke="#062b40" stroke-width="3"/></g>';
+const views={
+  jaws:{sky:'#f08d5a',sun:126,ink:'#35596a',
+    land:'<path d="M0 22L37 37L59 48L73 42L96 53L121 64L168 57L200 42V88H0Z"/><path fill="#286660" d="M0 39L30 52L50 47L66 53L90 74L131 88H0Z"/><path fill="#153951" d="M0 43L34 55L46 66L85 77L102 88H0Z"/>',
+    swell:'M0 37Q65 28 96 50C164 102 155 100 200 105V150H0Z',
+    foam:'M0 37Q65 28 96 50C164 102 155 100 200 105',
+    front:'<path d="M4 49Q58 36 105 68Q56 46 4 49M5 53Q64 52 110 79Q69 57 5 53" fill="#e1fff8" opacity=".6"/><path d="M47 47Q80 60 109 96" stroke="#fff" stroke-width="1.4"/><path d="M103 94L114 100M108 95L105 91 110 87 108 83" stroke="#112947" stroke-width="2"/>'},
+  crissy:{sky:'#8f93b7',sun:108,ink:'#554c75',
+    land:'<path d="M0 48L18 41L65 66L123 80L168 48L200 49V89H0Z"/><path d="M0 57L16 53L31 60L42 55L57 63L98 79L150 72L194 65L200 70V88H0Z" fill="#263953"/><path d="M0 69H200M57 24V82M65 24V81M155 24V82M163 24V81" stroke="#c74431" stroke-width="4"/><path d="M0 51Q20 49 57 26H65Q105 86 155 26H163L200 52M57 34H65M57 46H65M57 58H65M155 34H163M155 46H163M155 58H163" fill="none" stroke="#bf372a" stroke-width="2"/><path d="M27 45V68M41 36V68M80 45V68M95 54V68M110 57V68M125 54V68M140 44V68M178 38V68M193 48V68" stroke="#b1372c"/>',
+    swell:bay+'V152H0Z',foam:bay,front:rider},
+  third:{sky:'#db8073',sun:72,ink:'#755073',
+    land:'<path d="M0 64L20 59L42 68L74 53L94 63L111 58L154 39L185 52L200 46V80H0Z"/><path d="M0 74L43 73L71 68L99 71L149 53L182 61L200 53V83H0Z" fill="#45425d"/><path d="M0 66L25 65Q54 64 77 55L89 49Q106 40 131 46L178 61H200M16 66V81M37 64V81M56 61V81M74 57V81M92 49V81M118 45V81M143 50V81M162 56V81M183 61V81" stroke="#272f4f" stroke-width="3" fill="none"/><path d="M0 63L25 62Q54 61 77 52L89 46Q106 37 131 43L178 58H200" stroke="#fff1cd" stroke-width="2" fill="none"/>',
+    swell:bay+'V152H0Z',foam:bay,front:rider},
+  hookipa:{sky:'#4fb9cf',sun:153,ink:'#287374',
+    land:'<path d="M0 32L25 42L36 38L59 51L90 47L142 71L175 65L200 68V84H0Z"/><path d="M0 42L25 54L38 45L60 64L94 54L138 77L172 70L200 74V84H0Z" fill="#83ad67"/><path d="M0 50L65 75L110 79L153 85H0Z" fill="#184255"/><g transform="translate(41 29) scale(.72 .64)">'+palm+'</g><g transform="translate(67 48) scale(-.52 .43)">'+palm+'</g>',
+    swell:'M0 98Q30 76 69 95T135 95Q175 79 200 96V152H0Z',foam:'M0 98Q30 76 69 95T135 95Q175 79 200 96',front:rider},
+  blacks:{sky:'#e77856',sun:153,ink:'#7f425b',
+    land:'<path d="M0 81V22L29 26L45 44L60 42L78 53L102 51L111 65L143 73L157 84Z"/><path d="M0 26L27 29L16 60L38 40L43 50L31 75L61 45L69 54L61 66L82 56L95 56L84 79L109 68L141 78L147 84L0 85Z" fill="#f39451"/><path d="M0 63L42 55L34 66L88 61L74 74L138 77L144 85L0 81Z" fill="#ffc577"/><g fill="#273658" transform="translate(81 19) rotate(-14)"><path d="M0 0Q17 -12 34 1Q17 -3 0 0M14 12l3 -3 5 1 -2 3 -6 1Z"/><path stroke="#273658" stroke-width=".8" fill="none" d="M1 0L17 12L33 1"/></g>',
+    swell:'M0 108Q54 111 86 80C108 52 144 72 200 95V152H0Z',foam:'M0 108Q54 111 86 80C108 52 144 72 200 95'},
+  swamis:{sky:'#ed9160',sun:140,ink:'#364458',
+    land:'<path d="M0 55L31 53L48 57L84 55L96 62L101 75L139 81H0Z"/><path fill="#cf7952" d="M0 65L39 57L87 64L99 78H0Z"/><path fill="#f5bc7f" d="M0 69L47 66L90 71L113 81H0Z"/><g transform="translate(21 8) scale(.69)">'+palm+'</g><g transform="translate(74 20) scale(.55)">'+palm+'</g><g transform="translate(101 13) scale(-.58 .68)">'+palm+'</g><path fill="none" stroke="#43364a" stroke-width="2" d="M97 58L72 68H68L51 78H43V82M83 64V82M64 71V82"/><path d="M30 45H57V55H30Z" fill="#fffae2"/><path d="M39 45Q33 39 43 33Q53 39 47 45Z" fill="#edab26"/>',
+    swell:'M0 79Q54 68 103 94T200 103V151H0Z',foam:'M0 79Q54 68 103 94T200 103'},
+  teahupoo:{sky:'#6bafca',sun:119,ink:'#22526a',
+    land:'<path d="M0 37L18 48L34 24L44 35L51 29L74 55L95 39L107 57L149 79L181 59L200 62V86H0Z"/><path fill="#549988" d="M34 25L41 55L24 74L51 30L58 61L88 81H0Z"/><path fill="#18445a" d="M0 53L16 44L50 70L68 49L99 76L123 81H0Z"/><g transform="translate(17 50) scale(.53)">'+palm+'</g><g transform="translate(33 58) scale(-.36 .4)">'+palm+'</g>',
+    swell:'M0 107Q66 109 95 98C138 81 95 52 74 80C83 45 141 49 200 47V151H0Z',foam:'M0 107Q66 109 95 98C138 81 95 52 74 80C83 45 141 49 200 47',
+    front:'<path fill="#63e5dba8" d="M106 57Q136 61 181 57L200 55V77Q178 68 137 76Q125 61 106 57Z"/><path d="M107 55Q135 63 200 55" fill="none" stroke="#cfefeb" stroke-width="1.8"/>'},
+  nazare:{sky:'#e48455',sun:73,ink:'#663e37',
+    land:'<path d="M124 88L130 80L137 65L134 58L155 49L200 51V88ZM142 56V39H194V57Z"/><path fill="#fff4ce" d="M161 40V21H172V40ZM149 45H152V50H149ZM159 45H162V50H159ZM169 45H172V50H169Z"/><path fill="#c64128" d="M158 26V23H160V17L166 13L173 17V23H175V26Z"/>',
+    swell:'M0 48Q34 37 67 80Q109 127 200 94V152H0Z',foam:'M0 48Q34 37 67 80Q109 127 200 94'},
+  mavericks:{sky:'#7296b3',sun:116,ink:'#464f64',
+    land:'<path d="M0 86V38L23 42L28 55L57 63L67 80H119L127 76L133 56L145 45L150 57L153 65L162 68L170 81L188 65L200 70V90Z"/><path fill="#fff7e0" opacity=".52" d="M0 45Q25 36 43 47Q58 41 121 53H0ZM88 26Q143 16 167 21L200 13V31Z"/>',
+    swell:'M0 101Q19 119 60 83C101 51 128 111 200 92V152H0Z',foam:'M0 101Q19 119 60 83C101 51 128 111 200 92'},
+  wedge:{sky:'#f1746b',sun:114,ink:'#623853',
+    land:'<path d="M0 81V68L25 60L40 70L63 67L94 81L119 78L138 68L188 69L200 56V84Z"/><g transform="translate(166 30) scale(.7)">'+palm+'</g><g transform="translate(145 42) scale(.5)">'+palm+'</g>',
+    swell:'M0 87Q40 102 99 66Q157 112 200 95V152H0Z',foam:'M0 87Q40 102 99 66Q157 112 200 95',
+    front:'<path fill="#213156" d="M0 109L11 102L20 102L31 97L41 102L47 99L57 104L62 100L80 108L119 111L0 116Z"/>'},
+  pipeline:{sky:'#59cfc7',sun:58,ink:'#185855',
+    land:'<path d="M0 51Q23 58 30 70Q51 66 78 81L200 85V94H0Z"/><g transform="translate(32 18) scale(-.96 .96)">'+palm+'</g>',
+    swell:'M0 100Q86 118 106 89C125 62 89 54 81 75C86 40 149 41 200 51V152H0Z',
+    foam:'M0 100Q86 118 106 89C125 62 89 54 81 75C86 40 149 41 200 51'}
+};
+function poster({id,color}){
+  const {sky,sun,ink,land,swell,foam,front=''}=views[id]||views.blacks;
+  return `<svg viewBox="0 0 200 140" aria-hidden="true" preserveAspectRatio="xMidYMid slice" stroke="none">
+    <defs>
+      <linearGradient id="sky-${id}" x2="0" y2="1"><stop stop-color="${sky}"/><stop offset="1" stop-color="#ffe794"/></linearGradient>
+      <linearGradient id="sea-${id}" x2="0" y2="1"><stop stop-color="${color}"/><stop offset="1" stop-color="#08406a"/></linearGradient>
+    </defs>
+    <rect width="200" height="95" fill="url(#sky-${id})"/>
+    <circle cx="${sun}" cy="58" r="20" fill="#fff9c8"/>
+    <g fill="${ink}">${land}</g>
+    <path fill="#398299" d="M0 81H200V141H0Z"/>
+    <path fill="#fff0b7" opacity=".85" transform="translate(${sun} 81)" d="M-19 0H17L3 2H-19ZM-7 4H25L1 6H-12ZM-28 8H20L-7 11H-24Z"/>
+    <path d="${swell}" fill="url(#sea-${id})"/>
+    <path d="${foam}" fill="none" stroke="#edfff0" stroke-width="5"/>
+    <path d="${foam}" transform="translate(0 10)" fill="none" stroke="#d3ffff" opacity=".4" stroke-width="2"/>
+    <path d="M0 120Q29 129 88 114T200 113V140H0" fill="#043e5e" opacity=".65"/>
+    <path d="M-4 115Q39 130 106 108Q41 132 -4 117M112 128Q144 110 210 119Q141 116 112 128" fill="#feffed"/>
+    ${front}
+  </svg>`;
+}
+
+// Import only known Heave records when following an old local bookmark.
+// A repeat visit can improve a score, never erase one or change Classic.
+function importHeaveScores(url){
+  const prefix='#heave-scores:';
+  if(!url.hash.startsWith(prefix))return;
+  const records=new URLSearchParams(url.hash.slice(prefix.length));
+  url.hash='';
+  try{
+    for(const [stat,value] of records){
+      if(!/^(best|time)(?:\.nazare\.(?:210|shore)|\.mavericks(?:\.160)?|\.wedge(?:\.60)?|\.pipeline(?:\.100)?)?$/.test(stat))continue;
+      const key='doug.heave.'+stat,prior=Number(localStorage.getItem(key)),next=Number(value);
+      if(!(next>0&&Number.isFinite(next)))continue;
+      if(!prior||(stat.startsWith('time')?next<prior:next>prior))localStorage.setItem(key,String(next));
+    }
+  }catch{}
+}
+
+const gearNames={body:'Bodysurf',boogie:'Boogie board',float:'Pool float',surf:'Surfboard',foil:'Hydrofoil',wing:'Wingfoil'};
+const launchNames={swim:'Swim in',paddle:'Paddle in',sail:'Wing start',tow:'Tow in'};
+const launchLabel=(gear,launch)=>gear==='float'?'Kick in':launchNames[launch];
+const sliders=[
+  ['wind','Wind',0,40,1,n=>n+' kt'],
+  ['angle','Blows toward',-180,180,1,n=>['←','↖','↑','↗','→','↘','↓','↙'][(Math.round(n/45)+8)%8]+' '+n+'°'],
+  ['waves','Swell',0,4,.05,n=>n+' m'],
+  ['period','Period',4,15,1,n=>n+' s'],
+  ['current','Current',-4,4,.1,n=>(n>0?'← ':n<0?'→ ':'')+Math.abs(n).toFixed(1)+' kt']
+];
+function sameWeather(a,b){
+  return sliders.every(([key])=>a[key]===b[key]);
+}
+function updateGear(site){
+  const {gear,launch,weather}=getSetup();
+  const body=gear==='body',boogie=gear==='boogie',floating=gear==='float',fixed=!!fixedLaunch(gear);
+  const wing=gear==='wing',tow=launch==='tow',paddle=launch==='paddle';
+  const touch=matchMedia('(pointer:coarse)').matches;
+  for(const id of ['rigIcon','rideRigIcon'])$(id).setAttribute('href',floating?'#i-float':'#i-board');
+  $('rigName').textContent=$('rideGear').textContent=gearNames[gear];
+  $('launchName').textContent=$('rideLaunch').textContent=launchLabel(gear,launch);
+  $('scene').setAttribute('aria-label','3D view of '+gearNames[gear].toLowerCase()+' riding at '+site.name);
+  if(site.open){
+    $('waveSize').textContent=weather.wind+' kt';
+    $('startDistance').textContent=weather.waves+' m swell';
+  }
+  $('bodyHelp').hidden=!body;
+  $('boogieHelp').hidden=!boogie;
+  $('floatHelp').hidden=!floating;
+  $('stance').classList.toggle('floating',floating);
+  $('floatKick').textContent=touch?'Kick':'↑';
+  $('floatBrake').textContent=touch?'Brake':'↓';
+  $('floatSip').textContent=touch?'Sip':'Space';
+  $('kickKey').textContent=touch?'Kick':'↑';
+  $('kickTiming').hidden=!!site.open;
+  $('trimKey').textContent=touch?'Back':'↓';
+  $('gripKey').textContent=touch?'Grip':'Space';
+  $('stanceInfo').parentElement.hidden=$('railHint').hidden=$('guideStance').parentElement.hidden=fixed;
+  $('towKey').textContent=touch?'Release tow':'Space';
+  $('flagKey').textContent=touch?'Flag':'G';
+  $('openHint').hidden=!site.open;
+  $('sheetKey').textContent=touch?'Sheet in':'↓';
+  $('easeKey').textContent=touch?'Ease':'↑';
+  $('guideBack').textContent=touch?'Back':'↓';
+  $('cueHint').textContent=site.open?' to carve left.':' at the cue. Release just before you reach your line.';
+  $('draftHint').hidden=$('splitHint').hidden=fixed||!!site.open;
+  $('towHelp').hidden=!tow;
+  $('wingHelp').hidden=!wing;
+  $('foilHelp').hidden=gear!=='foil'&&!wing;
+  for(const id of ['guidePower','guideBack','guideDrop','guideCarve'])$(id).parentElement.hidden=wing||fixed;
+  $('guidePower').textContent=touch?(paddle?'Paddle':'Forward'):'↑';
+  $('guideStance').textContent=touch?(paddle?'Stand':'Get down'):'Space';
+  $('powerHint').innerHTML=(paddle?'<strong>Hold to paddle</strong> for about 4–7 seconds until the wave picks you up. Once standing, hold to ':'Hold to ')+
+    '<strong>lean forward</strong>. Release to center your weight.';
+  $('stanceHint').innerHTML='Tap to <strong>stand</strong> or <strong>get down</strong>. '+
+    (paddle?'Standing early ends your strokes. ':'')+(site.open?'':'Tap in the air to grab. ')+'<strong>Hold to bail.</strong>';
+  if(site.open){
+    $('stanceInfo').textContent='In the weather settings, ↑ is straight ahead at launch.';
+    $('guideTip').textContent=' to carve right.';
+  }
+  if(wing)$('stanceInfo').textContent='Face the wing. Your feet switch after the turn settles on the new tack.';
+}
+
+export function makeBreakPicker({current,audition,onChange,temporaryRider=false}){
+  const dialog=$('breaks'),confirm=$('confirmBreak'),close=$('cancelBreak');
+  const preset=$('weatherPreset');
+  const gears=[...dialog.querySelectorAll('[data-gear]')],launches=[...dialog.querySelectorAll('[data-launch]')];
+  // Hold a draft for each spot during browsing. Cancel and Escape never
+  // change the active ride, settings or persistent records.
+  const drafts=new Map();
+  let selected,midRide,draft,weatherList=[];
+  const times=[...dialog.querySelectorAll('[data-time]')];
+  const lineup=makeLineup($('lineup'),i=>{audition(i);refresh()});
+  // Special riders bring their own gear. Keep the underlying rig in
+  // the draft so switching back to another rider restores it immediately.
+  function fixedRig(index){
+    const rider=locals[index];
+    const gear=rider.float?'float':rider.bodyboard?'boogie':rider.body?'body':null;
+    if(gear)return {gear,launch:fixedLaunch(gear)};
+  }
+  function withRider(setup,index){
+    return {...setup,...fixedRig(index)};
+  }
+  function changes(){
+    const live=getSetup(),rider=current()!==lineup.index;
+    const base=getSetup(activeBreak(),true);
+    const options=selected!==activeBreak().index||live.time!==draft.time||
+      (!fixedRig(lineup.index)&&(base.gear!==draft.gear||base.launch!==draft.launch))||
+      (activeBreak().open&&!sameWeather(live.weather,draft.weather));
+    return {rider,options,any:rider||options};
+  }
+  const cards=breaks.map(site=>{
+    const button=document.createElement('button');
+    button.className='breakCard';
+    button.dataset.site=site.id;
+    const tag=site.open?presets(site)[0].weather.wind+' kt':feet(site);
+    button.innerHTML='<div class="vista">'+poster(site)+'<b>'+tag+'</b><span class="check" aria-hidden="true">✓</span></div>'+
+      '<div class="locale"><span>'+site.place+'</span><strong>'+site.name+'</strong><small>'+site.tag+' · <span class="courseMeters"></span></small></div>';
+    button.onclick=()=>select(site.index);
+    $(site.open?'openWater':'destinations').append(button);
+    return button;
+  });
+
+  function refresh(){
+    const site=breaks[selected],rider=locals[lineup.index];
+    const fixed=fixedRig(lineup.index);
+    const {gear,launch,weather,time}={...draft,...fixed};
+    const wing=gear==='wing',tow=launch==='tow',body=gear==='body',right=site.hand<0;
+    const change=changes();
+    const verb=midRide?(!change.any?'Keep this ride':change.options?'End ride and switch':'Restart as '+rider.name):
+      (change.rider||dialog.dataset.focus==='surfer')&&!change.options?'Select '+rider.name:'Apply setup';
+    $('rideName').textContent=verb;
+    $('summaryPair').textContent=rider.name+' · '+site.name;
+    $('summaryRig').textContent=[gearNames[gear],launchLabel(gear,launch),time[0].toUpperCase()+time.slice(1)].join(' · ');
+    $('riderMeta').textContent=rider.spot+' · '+(wing||gear==='foil'?'1.95 m foil board':rider.board);
+    $('riderQuip').textContent=rider.quip;
+    $('setupSpot').textContent=site.name;
+    $('setupPlace').textContent=site.place;
+    $('gearPanel').classList.toggle('atSea',!!site.open);
+    $('fixedKit').hidden=!fixed;
+    for(const b of times)b.setAttribute('aria-pressed',String(b.dataset.time===time));
+    for(const b of gears){
+      b.hidden=fixed?b.dataset.gear!==gear:!!fixedLaunch(b.dataset.gear);
+      b.setAttribute('aria-pressed',String(b.dataset.gear===gear));
+    }
+    const allowed=fixed?[launch]:wing?['sail','tow']:site.open?['tow']:['paddle','tow'];
+    for(const b of launches){
+      if(b.dataset.launch==='paddle')b.textContent=launchLabel(gear,b.dataset.launch);
+      b.setAttribute('aria-pressed',String(b.dataset.launch===launch));
+      b.hidden=!allowed.includes(b.dataset.launch);
+    }
+    $('setAdvice').hidden=!!site.open;
+    $('setupLabel').textContent=rider.float?'Pool float':body?'Bodysurfing':rider.bodyboard?'Boogie boarding':wing?'Wing in waves · Experimental':gear==='foil'?'Foil surfing':site.tag;
+    const touch=matchMedia('(pointer:coarse)').matches;
+    $('startKeys').hidden=touch;
+    $('startTaps').hidden=!touch;
+    $('paddleHint').hidden=launch!=='paddle'||!!fixed;
+    $('rigHint').hidden=!$('paddleHint').hidden;
+    $('lineKey').textContent=site.shoreward?'← / →':right?'→':'←';
+    $('lineStart').textContent=site.shoreward?'Pick a shoulder. Hold':'On the drop, hold';
+    $('lineVerb').textContent=site.shoreward?'to angle':'to carve';
+    $('lineTurn').textContent=site.shoreward?'out':right?'right':'left';
+    $('rigHint').textContent=rider.float?(touch?'Kick to move or Brake to drag your feet. Both trigger a sip. Steer left or right. Hold Sip to bail.':
+      '↑ kicks and ↓ drags your feet. Both trigger a sip. Steer with ← →. Tap Space to sip or hold to bail.'):
+      body?(touch?'Hold Swim to swim, then glide at speed.':'Hold ↑ to swim. Keep holding to glide at speed. No Space needed.') :
+      rider.bodyboard?'Hold '+(touch?'Kick':'↑')+' for about 4–7 seconds. Tap '+(touch?'Grip':'Space')+' to grab the rails. Tap again to loosen your grip. Hold to bail.':
+      (tow?'Let the ski build speed. '+(touch?'Tap Release tow. ':'Tap Space to release. '):'')+
+      (wing?(touch?'Tap Sheet in to pump. Flag the wing to surf.':'Hold ↓ for power. Use ↑ to ease and G to flag.'):
+        'Turn '+(right?'right':'left')+' down the line.');
+    $('setupGuide').textContent=gear==='foil'?'Build speed for lift. Ease into turns to keep flying.':
+      site.shoreward?'Your split is measured toward shore.':'';
+    $('weatherBlock').hidden=!site.open;
+    if(site.open){
+      preset.value=String(weatherList.findIndex(p=>sameWeather(p.weather,weather)));
+      for(const [key,,,,,format] of sliders){
+        const input=$('weather-'+key),value=format(weather[key]);
+        input.value=weather[key];
+        input.setAttribute('aria-valuetext',value);
+        $('reading-'+key).textContent=value;
+      }
+      cards[selected].querySelector('.vista b').textContent=weather.wind+' kt';
+    }
+  }
+  function select(i){
+    selected=(i+cards.length)%cards.length;
+    const site=breaks[selected];
+    draft=drafts.get(selected);
+    if(site.open){
+      weatherList=presets(site);
+      const custom=new Option('Custom','-1');custom.disabled=true;
+      preset.replaceChildren(...weatherList.map((p,i)=>new Option(p.name,String(i))),custom);
+    }
+    cards.forEach((button,n)=>{
+      button.setAttribute('aria-pressed',String(n===selected));
+      const spot=breaks[n];
+      button.querySelector('.courseMeters').textContent=spot.open?'Free ride':courseLength(spot)+' m';
+      if(spot.open)button.querySelector('.vista b').textContent=drafts.get(n).weather.wind+' kt';
+    });
+    refresh();
+  }
+  for(const [key,label,min,max,step] of sliders){
+    const row=document.createElement('label');
+    row.htmlFor='weather-'+key;
+    row.innerHTML='<span>'+label+'</span><input type="range" id="weather-'+key+'" min="'+min+'" max="'+max+'" step="'+step+'"><span id="reading-'+key+'"></span>';
+    row.querySelector('input').oninput=e=>{draft.weather[key]=e.target.valueAsNumber;refresh()};
+    $('weatherControls').append(row);
+  }
+  preset.onchange=()=>{draft.weather={...weatherList[+preset.value].weather};refresh()};
+  for(const b of gears)b.onclick=()=>{
+    if(fixedRig(lineup.index)||draft.gear===b.dataset.gear)return;
+    draft.gear=b.dataset.gear;
+    if(draft.gear==='wing')draft.launch='sail';
+    else if(breaks[selected].open)draft.launch='tow';
+    else if(draft.launch==='sail')draft.launch=defaultSetup(breaks[selected]).launch;
+    refresh();
+  };
+  for(const b of launches)b.onclick=()=>{if(!fixedRig(lineup.index)){draft.launch=b.dataset.launch;refresh()}};
+  function update(site){
+    const right=site.hand<0;
+    $('guideTip').textContent=site.shoreward?' toward either open shoulder. Distance counts toward shore.':' to drop for speed or correct the turn.';
+    $('lineTurn').textContent=right?'right':'left';
+    $('guideCarve').textContent=$('lineKey').textContent=right?'→':'←';
+    $('guideDrop').textContent=right?'←':'→';
+    $('guideFirst').textContent='Weight the '+(right?'right':'left')+' rail';
+    $('guideOther').textContent='Weight the '+(right?'left':'right')+' rail';
+    $('stanceInfo').textContent=right?'Goofy, backside.':'Goofy, frontside.';
+    $('lineStart').textContent=site.shoreward?'Pick a shoulder. Hold':'On the drop, hold';
+    $('lineVerb').textContent=site.shoreward?'to angle':'to carve';
+    if(site.shoreward){
+      $('lineKey').textContent=$('guideCarve').textContent='← / →';
+      $('lineTurn').textContent='out';
+      $('guideDrop').textContent='↑';
+      $('guideFirst').textContent='Hold either rail';
+      $('guideOther').textContent='Lean forward';
+      $('stanceInfo').textContent='Goofy, shoreward drop.';
+    }
+    if(site.id==='wedge')$('stanceInfo').textContent='Goofy, frontside. Lean back and turn up the face to kick out before the closeout.';
+    if(!site.open)$('startDistance').textContent=courseLength()+' m · '+(site.shoreward?'Shoreward':right?'Right':'Left');
+    $('rideGoal').textContent=courseLength()??'';
+    document.title='Big Wave Doug • '+site.name;
+    $('breakName').textContent=site.name;
+    $('waveSize').textContent=feet(site);
+    updateGear(site);
+    $('openSetup').title='Set up your ride · '+site.name+' · '+site.place;
+  }
+  for(const b of times)b.onclick=()=>{draft.time=b.dataset.time;refresh()};
+  function show(duringRide=false,focus='setup'){
+    if(document.activeElement===document.body)$('start').focus({preventScroll:true});
+    drafts.clear();
+    for(const site of breaks)drafts.set(site.index,{time:'sunset',...getSetup(site,true)});
+    midRide=duringRide;
+    dialog.dataset.focus=focus;
+    lineup.prepare(current());
+    select(activeBreak().index);
+    dialog.showModal();
+    dialog.querySelector('.setupGrid').scrollTop=0;
+    // The B shortcut goes straight to the selected spot. Opening setup
+    // normally leaves the whole roster visible at the top on phones.
+    const control=focus==='break'?cards[selected]:lineup.card;
+    control.focus({preventScroll:true});
+    if(focus==='break')control.scrollIntoView({block:'nearest'});
+  }
+  function apply(paddle=false){
+    const change=changes();
+    dialog.close();
+    if(!change.any&&!paddle){
+      if(document.body.dataset.mode==='ready')$('start').focus({preventScroll:true});
+      return;
+    }
+    const site=setBreak(selected);
+    setSetup(withRider(draft,lineup.index));
+    try{localStorage.setItem('doug.break',site.id)}catch{}
+    update(site);
+    const restart=paddle||midRide&&change.rider&&!change.options;
+    onChange(lineup.index,restart,paddle);
+  }
+  close.onclick=()=>dialog.close();
+  confirm.onclick=()=>apply();
+  // Keyboard selection is local to the focused group. Native ranges, the
+  // conditions menu and dialog cancellation retain their keys.
+  dialog.onkeydown=e=>{
+    e.stopPropagation();
+    if(e.altKey||e.ctrlKey||e.metaKey)return;
+    const key=e.code,enter=e.key==='Enter'||key==='NumpadEnter';
+    const target=e.target;
+    if(target.matches('select')||(!enter&&target.matches('input[type=range]'))||target===close)return;
+    const rider=target.closest('.rider'),group=target.closest('.segment');
+    const dir=({ArrowLeft:-1,KeyA:-1,ArrowRight:1,KeyD:1,ArrowUp:-1,ArrowDown:1})[key];
+    if(rider&&key==='ArrowUp'){
+      e.preventDefault();
+      if(!e.repeat){
+        if(!rider.matches('[aria-pressed=true]'))rider.click();
+        apply(true);
+      }
+    }else if(dir){
+      e.preventDefault();
+      if(group){
+        const choices=[...group.querySelectorAll('button:not([hidden])')];
+        const i=(choices.indexOf(target)+dir+choices.length)%choices.length;
+        choices[i].focus();choices[i].click();
+      }else if(rider){
+        lineup.move(dir);lineup.card.focus();
+      }else{
+        select(selected+dir);cards[selected].focus();
+      }
+    }else if(enter){
+      if(group&&!target.matches('[aria-pressed=true]'))return;
+      e.preventDefault();
+      if(e.repeat)return;
+      target.closest('.rider[aria-pressed=false],.breakCard[aria-pressed=false]')?.click();
+      apply();
+    }
+  };
+  let saved;
+  try{saved=localStorage.getItem('doug.break')}catch{}
+  // Old bookmarks may include a physics selector and a one-time record export.
+  const url=new URL(location.href);
+  if(url.searchParams.has('physics')||url.hash.startsWith('#heave-scores:')){
+    importHeaveScores(url);
+    url.searchParams.delete('physics');
+    history.replaceState(history.state,'',url);
+  }
+  // A shared spot link opens the requested location once. Keep the
+  // visitor's gear, weather, scores and last manual selection intact.
+  const linked=url.searchParams.get('spot');
+  if(breaks.some(site=>site.id===linked)){
+    saved=linked;
+    url.searchParams.delete('spot');
+    history.replaceState(history.state,'',url);
+  }
+  const site=setBreak(breaks.findIndex(site=>site.id===saved));
+  const setup=withRider(getSetup(site,true),current());
+  if(getSetup(site).gear!==setup.gear)setSetup(setup,temporaryRider);
+  update(site);
+  return {show,get open(){return dialog.open}};
+}
