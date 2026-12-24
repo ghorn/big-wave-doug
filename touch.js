@@ -109,6 +109,9 @@ export function screenMode(touch,button,menuButton,announce,onExit){
   touch.addEventListener('change',update);
   update();
   return {
+    setup(){
+      if(!playing&&touch.matches&&!fullscreen())request(true);
+    },
     play(){
       if(!playing&&touch.matches)request(true);
       playing=true;

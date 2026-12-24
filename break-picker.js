@@ -159,7 +159,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
   const drafts=new Map();
   let selected,midRide,draft,weatherList=[];
   const times=[...dialog.querySelectorAll('[data-time]')];
-  const lineup=makeLineup($('lineup'),i=>{audition(i);refresh()});
+  const lineup=makeLineup($('lineup'),i=>{audition(i);showRider();refresh()});
   // Special riders bring their own gear. Keep the underlying rig in
   // the draft so switching back to another rider restores it immediately.
   function fixedRig(index){
@@ -190,6 +190,56 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     return button;
   });
 
+  // Changing a page never commits an unseen rider or break. Keep the
+  // current pick visible on entry, with the keyboard or after rotation.
+  const tabs=[...dialog.querySelectorAll('[role=tab]')];
+  const cast=[...dialog.querySelectorAll('.rider')];
+  const surf=cards.filter((_,i)=>!breaks[i].open);
+  const compact=matchMedia('(max-width:699px), (max-height:579px)');
+  const size=()=>compact.matches?4:8;
+  function paginate(name,items){
+    let page=0;
+    const prev=$(name+'Prev'),next=$(name+'Next'),readout=$(name+'Page');
+    function show(n,enabled=true){
+      const count=Math.ceil(items.length/size());
+      page=(n+count)%count;
+      items.forEach((card,i)=>{card.hidden=Math.floor(i/size())!==page});
+      prev.hidden=next.hidden=readout.hidden=!enabled||count===1;
+      readout.textContent=(page+1)+' / '+count;
+    }
+    prev.onclick=()=>show(page-1);
+    next.onclick=()=>show(page+1);
+    return (item,enabled)=>show(Math.floor(Math.max(0,items.indexOf(item))/size()),enabled);
+  }
+  const showCast=paginate('cast',cast),showSurf=paginate('surf',surf);
+  function showRider(){showCast(lineup.card)}
+  function showSpots(open=!!breaks[selected].open){
+    $('surfChoice').setAttribute('aria-pressed',String(!open));
+    $('openChoice').setAttribute('aria-pressed',String(open));
+    $('destinations').hidden=open;
+    $('openWater').hidden=!open;
+    showSurf(cards[selected],!open);
+  }
+  $('surfChoice').onclick=()=>showSpots(false);
+  $('openChoice').onclick=()=>showSpots(true);
+  function panel(tab){
+    for(const b of tabs){
+      const active=tab===b;
+      b.setAttribute('aria-selected',String(active));
+      b.tabIndex=active?0:-1;
+      $(b.getAttribute('aria-controls')).hidden=!active;
+    }
+    if(tab===$('surferTab'))showRider();
+    if(tab===$('breakTab'))showSpots();
+  }
+  for(const b of tabs)b.onclick=()=>panel(b);
+  compact.addEventListener('change',()=>{
+    if(!dialog.open)return;
+    const focused=document.activeElement;
+    showRider();showSpots(!$('openWater').hidden);
+    if(focused.hidden)dialog.querySelector('[role=tab][aria-selected=true]').focus();
+  });
+
   function refresh(){
     const site=breaks[selected],rider=locals[lineup.index];
     const fixed=fixedRig(lineup.index);
@@ -199,6 +249,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     const verb=midRide?(!change.any?'Keep this ride':change.options?'End ride and switch':'Restart as '+rider.name):
       (change.rider||dialog.dataset.focus==='surfer')&&!change.options?'Select '+rider.name:'Apply setup';
     $('rideName').textContent=verb;
+    confirm.hidden=!change.any;
     $('summaryPair').textContent=rider.name+' · '+site.name;
     $('summaryRig').textContent=[gearNames[gear],launchLabel(gear,launch),time[0].toUpperCase()+time.slice(1)].join(' · ');
     $('riderMeta').textContent=rider.spot+' · '+(wing||gear==='foil'?'1.95 m foil board':rider.board);
@@ -207,12 +258,15 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     $('setupPlace').textContent=site.place;
     $('gearPanel').classList.toggle('atSea',!!site.open);
     $('fixedKit').hidden=!fixed;
+    $('fixedKit').textContent=fixed?gearNames[gear]+' · '+launchLabel(gear,launch)+'. Change surfer for other gear.':'';
+    $('gearSet').hidden=!!fixed;
     for(const b of times)b.setAttribute('aria-pressed',String(b.dataset.time===time));
     for(const b of gears){
       b.hidden=fixed?b.dataset.gear!==gear:!!fixedLaunch(b.dataset.gear);
       b.setAttribute('aria-pressed',String(b.dataset.gear===gear));
     }
     const allowed=fixed?[launch]:wing?['sail','tow']:site.open?['tow']:['paddle','tow'];
+    $('launchBlock').hidden=allowed.length===1;
     for(const b of launches){
       if(b.dataset.launch==='paddle')b.textContent=launchLabel(gear,b.dataset.launch);
       b.setAttribute('aria-pressed',String(b.dataset.launch===launch));
@@ -229,8 +283,8 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     $('lineStart').textContent=site.shoreward?'Pick a shoulder. Hold':'On the drop, hold';
     $('lineVerb').textContent=site.shoreward?'to angle':'to carve';
     $('lineTurn').textContent=site.shoreward?'out':right?'right':'left';
-    $('rigHint').textContent=rider.float?(touch?'Push up to kick or down to brake. Both trigger a sip. Steer left or right. Hold Sip to bail.':
-      '↑ kicks and ↓ drags your feet. Both trigger a sip. Steer with ← →. Tap Space to sip or hold to bail.'):
+    $('rigHint').textContent=rider.float?(touch?'Push up to kick and paddle or down to brake. Both trigger a sip. Steer left or right. Hold Sip to bail.':
+      '↑ kicks and paddles. ↓ drags your feet. Both trigger a sip. Steer with ← →. Tap Space to sip or hold to bail.'):
       body?(touch?'Push up to swim. Keep holding to glide at speed.':'Hold ↑ to swim. Keep holding to glide at speed. No Space needed.') :
       rider.bodyboard?'Hold '+(touch?'Kick':'↑')+' for about 4–7 seconds. Tap '+(touch?'Grip':'Space')+' to grab the rails. Tap again to loosen your grip. Hold to bail.':
       (tow?'Let the ski build speed. '+(touch?'Tap Release tow. ':'Tap Space to release. '):'')+
@@ -238,7 +292,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
         'Turn '+(right?'right':'left')+' down the line.');
     $('setupGuide').textContent=gear==='foil'?'Build speed for lift. Ease into turns to keep flying.':
       site.shoreward?'Your split is measured toward shore.':'';
-    $('weatherBlock').hidden=!site.open;
+    $('weatherTab').hidden=!site.open;
     if(site.open){
       preset.value=String(weatherList.findIndex(p=>sameWeather(p.weather,weather)));
       for(const [key,,,,,format] of sliders){
@@ -265,6 +319,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       button.querySelector('.courseMeters').textContent=spot.open?'Free ride':courseLength(spot)+' m';
       if(spot.open)button.querySelector('.vista b').textContent=drafts.get(n).weather.wind+' kt';
     });
+    showSpots();
     refresh();
   }
   for(const [key,label,min,max,step] of sliders){
@@ -321,13 +376,9 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     dialog.dataset.focus=focus;
     lineup.prepare(current());
     select(activeBreak().index);
+    panel($(focus==='break'?'breakTab':'surferTab'));
     dialog.showModal();
-    dialog.querySelector('.setupGrid').scrollTop=0;
-    // The B shortcut goes straight to the selected spot. Opening setup
-    // normally leaves the whole roster visible at the top on phones.
-    const control=focus==='break'?cards[selected]:lineup.card;
-    control.focus({preventScroll:true});
-    if(focus==='break')control.scrollIntoView({block:'nearest'});
+    (focus==='break'?cards[selected]:lineup.card).focus({preventScroll:true});
   }
   function apply(paddle=false){
     const change=changes();
@@ -352,9 +403,26 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     if(e.altKey||e.ctrlKey||e.metaKey)return;
     const key=e.code,enter=e.key==='Enter'||key==='NumpadEnter';
     const target=e.target;
-    if(target.matches('select')||(!enter&&target.matches('input[type=range]'))||target===close)return;
+    if(target.matches('select')||(!enter&&target.matches('input[type=range]')))return;
+    if(key==='KeyB'||key==='KeyS'){
+      e.preventDefault();
+      panel($(key==='KeyB'?'breakTab':'surferTab'));
+      (key==='KeyB'?cards[selected]:lineup.card).focus();
+      return;
+    }
+    if(target===close||target===confirm||target.matches('.pageArrow'))return;
     const rider=target.closest('.rider'),group=target.closest('.segment');
     const dir=({ArrowLeft:-1,KeyA:-1,ArrowRight:1,KeyD:1,ArrowUp:-1,ArrowDown:1})[key];
+    const buttons=target.closest('.setupTabs,.waters');
+    if(buttons){
+      if(dir||key==='Home'||key==='End'){
+        e.preventDefault();
+        const list=[...buttons.querySelectorAll('button:not([hidden])')];
+        const i=key==='Home'?0:key==='End'?list.length-1:(list.indexOf(target)+dir+list.length)%list.length;
+        list[i].click();list[i].focus();
+      }
+      return;
+    }
     if(rider&&key==='ArrowUp'){
       e.preventDefault();
       if(!e.repeat){

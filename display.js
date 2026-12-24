@@ -166,7 +166,7 @@ export function display(canvas) {
     if(!hull)lineup(s,p,camera,canvas.height);
   }
   const follow=ridingCamera(camera);
-  function draw(s,mode,dt) {
+  function draw(s,mode,dt,title=null) {
     const front=mode!==1;
     // Convert the wave-local view to shore coordinates once. This
     // also covers spray, the loose board and the underwater camera.
@@ -178,15 +178,13 @@ export function display(canvas) {
     const p=poseRider(s,doug,stance);
     ocean(s,p,front?1:-1,doug.rig.hull);
     gear.update(s,doug,stance);
-    follow(s,mode,dt,p,stance?.side);
+    if(title)title.frame(camera,s,mode,dt,doug,stance?.side);
+    else{
+      if(camera.view?.enabled)camera.clearViewOffset();
+      follow(s,mode,dt,p,stance?.side);
+      if(s.end==='rest'||s.end==='late')frameResult(camera,s.handedness);
+    }
     if(!s.open)lineup(s,p,camera,canvas.height);
-    // Keep Doug above the title controls on a short portrait screen.
-    // Only the preview gets a lens offset, never a riding camera.
-    const lift=s.stage==='preview'&&camera.aspect<1?Math.max(0,203-.20*innerHeight):0;
-    const offset=s.stage==='preview'&&camera.aspect>=1?s.handedness*Math.min(.17*innerWidth,Math.max(0,182-.16*innerWidth)):0;
-    if(s.end==='rest'||s.end==='late')frameResult(camera,s.handedness);
-    else if(lift||offset)camera.setViewOffset(innerWidth,innerHeight,offset,lift,innerWidth,innerHeight);
-    else if(camera.view?.enabled)camera.clearViewOffset();
     const submit=begin();
     renderer.render(scene,camera);
     end('three.submit',submit);

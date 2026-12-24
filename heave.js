@@ -209,9 +209,15 @@ function integrate(s,start,dt){
     s.fin+=e.fin||0;
     if(s.foil){
       s.airNose=e.nose;s.airAcross=e.across;
-      s.foilPitch=e.pitch;s.foilSections=e.sections;s.leeway=e.leeway;
+      const rate=s.foilPitchRate||0;
+      s.foilPitchRate=rate+e.accel*dt;
+      s.foilAttitude=(s.foilAttitude??e.slope)+.5*dt*(rate+s.foilPitchRate);
+      s.foilPitch=s.foilAttitude-e.slope;
+      s.ventilation=(s.ventilation||0)+dt*e.airRate;
+      s.foilForward=e.forward;s.foilStall=e.stall;
+      s.foilSections=e.sections;s.leeway=e.leeway;
       s.foilMoment=e.foilMoment;s.pitchMoment=e.pitchMoment;s.rollMoment=e.roll;
-      s.trimSolution=equilibrium(e,f.n,w.force,gravity);
+      s.trimSolution=equilibrium(e,f.n,w.force,gravity,s,dt);
     }
   }
   s.rawLoad=max(0,normal+(e?e.foil.dot(f.n):0));s.load+=(s.rawLoad-s.load)*(1-exp(-dt/.11));

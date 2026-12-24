@@ -131,7 +131,7 @@ function foilBoard(){
   b.grid(40,16,(u,v)=>V(-.317-.056*cos(2*PI*v)-.015*u,-.045-.875*u,.014*sin(2*PI*v)),
     (u,v)=>u<.04||u>.95?slate:u>.72&&u<.79?mint:u>.66&&u<.70?sun:v<.18?slate:carbon);
   b.rod(V(-.84,bottom,0),V(.105,bottom,0),.022,carbon);
-  blade(-.013,bottom,.95,.238,.079,-.074,false);
+  blade(-.013,bottom,.95,.186,.062,-.074,false);
   blade(-.77,bottom,.43,.10,.055,.047,true);
   const board=b.mesh({roughness:.35});
   board.name='Foil board · 85 cm mast';
@@ -215,7 +215,7 @@ function windWing(scene){
   const sail=cloth.mesh(),spars=frame.mesh(),windows=film.mesh({transparent:true,opacity:.28,depthWrite:false});
   sightline(sail,focus);sightline(spars,focus);
   wing.add(sail,spars,windows);
-  return {wing,focus,marks:windMarks(scene,roots)};
+  return {wing,focus,marks:windMarks(scene,roots),up:V(),correction:new T.Quaternion()};
 }
 
 // Solve a single common bar position within both shoulders' reach, then
@@ -275,6 +275,7 @@ function grip(rig,center,axis,pull,spacing,swap,yaw,only=0,free=0){
   return center.add(rig.body.position);
 }
 
+const wingNeutral=new T.Quaternion();
 function flyWing(s,rig,cloth,tack,flag,hand,vane){
   const {wing,focus}=cloth;
   const sheet=unit(s.sheeting??.5),pump=s.pump||0;
@@ -288,10 +289,22 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane){
   // Carry the wing higher until the hull lifts clear. The arms also
   // counter some of the deck bank. This is pose, not a tip collision.
   const low=1-blend((s.gap||0)/.4);
-  const level=s.foilWet?.92*s.foilBank*group.scale.z:0;
+  const level=!s.open&&s.foilWet?.92*s.foilBank*group.scale.z:0;
   const roll=level+tack*((1-held)*(.32+(.46-.14*low)*sheet+.05*pump)+.155*held);
   wing.scale.set(1,1,1);
   wing.rotation.set(roll,yaw,pitch,'YZX');
+  if(s.open){
+    // The hands can level the canopy independently of the foil. Express
+    // world up in the reflected deck coordinates, then compensate the
+    // actual heel and pitch together, before computing the grips. Leave
+    // a little deck motion and limit the arms' correction to 30 degrees.
+    const {up,correction}=cloth;
+    up.copy(Y).applyQuaternion(correction.copy(group.quaternion).invert()).multiply(group.scale);
+    correction.setFromUnitVectors(Y,up);
+    const tilt=2*Math.acos(min(1,correction.w));
+    correction.slerp(wingNeutral,1-min(.91,(PI/6)/max(tilt,1e-6)));
+    wing.quaternion.premultiply(correction);
+  }
   const feather=blend((flag-.13)/.87);
   if(feather){
     // In one hand the canopy streams out leech first. Build its

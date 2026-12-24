@@ -10,13 +10,14 @@ function day(name,wind,waves,current,period,angle=0){
 export function presets(site){
   const third=site.id==='third',maui=site.id==='hookipa';
   return [
-    third?day('Channel reach',22,.85,-.8,5,8):maui?day('Trade winds',24,1.8,-.5,10,12):
-      day('Gate reach',23,1.15,-1.6,6,6),
+    third?day('Channel reach',22,1.3,-.8,4,8):maui?day('Trade winds',24,2.4,-.5,8,12):
+      day('Gate reach',23,1.65,-1.6,5,6),
     day('Flat water',14,.1,0,6),
-    maui?day('North swell',31,3.4,-1,13,22):third?day('Big ebb swell',30,2.1,-2,6,12):
-      day('Wind against ebb',29,1.95,-3,7,10),
+    maui?day('North swell',31,3.9,-1,10,22):third?day('Big ebb swell',30,2.5,-2,5,12):
+      day('Wind against ebb',29,2.55,-3,6,10),
     day('Glass',0,0,0,6),
-    day('Light breeze',9,.35,.5,5,-8)
+    day('Light breeze',9,.55,.5,4,-8),
+    day('Rolling swell',18,maui?2.9:1.85,-.6,maui?7:5,15)
   ];
 }
 export function defaultSetup(site=activeBreak()){
@@ -50,6 +51,17 @@ export function getSetup(site=activeBreak(),preferBoard=false){
   if(!settings.has(site.id)){
     let saved;
     try{saved=JSON.parse(localStorage.getItem('doug.setup.'+site.id))}catch{}
+    // Migrate exact matches to the old presets once. Leave sliders that
+    // the player customized, including their wind direction, alone.
+    if(saved?.weather&&site.open&&!saved.seaVersion){
+      const old={third:[[22,.85,-.8,5,8],[30,2.1,-2,6,12]],
+        crissy:[[23,1.15,-1.6,6,6],[29,1.95,-3,7,10]],
+        hookipa:[[24,1.8,-.5,10,12],[31,3.4,-1,13,22]]};
+      const rows=old[site.id];
+      const match=[rows[0],rows[1],[9,.35,.5,5,-8]].findIndex(row=>
+        ['wind','waves','current','period','angle'].every((k,i)=>saved.weather[k]===row[i]));
+      if(match>=0)saved.weather=presets(site)[[0,2,4][match]].weather;
+    }
     settings.set(site.id,clean(site,saved));
   }
   const preview=previews.get(site.id);
@@ -72,7 +84,7 @@ export function setSetup(entry,temporary=false){
     try{localStorage.setItem('doug.rig.'+site.id,JSON.stringify(prior))}catch{}
   }
   settings.set(site.id,config);
-  try{localStorage.setItem('doug.setup.'+site.id,JSON.stringify(config))}catch{}
+  try{localStorage.setItem('doug.setup.'+site.id,JSON.stringify({...config,seaVersion:2}))}catch{}
 }
 export function recordSuffix(){
   const {gear,launch,weather:w}=getSetup();
@@ -80,8 +92,9 @@ export function recordSuffix(){
   return '.'+[gear,launch,...(activeBreak().open?[w.wind,w.waves,w.period,w.angle,w.current]:[])].join('_');
 }
 
-// A sum of freely propagating components in a translating current. Intrinsic
-// deep-water dispersion. No breaking, refraction or tidal depth prediction.
+// Long swell plus a crossing wind sea in a translating current. The Rust
+// sampler adds a bound harmonic and a local spilling-crest approximation.
+// Intrinsic deep-water dispersion, no shoaling or tidal depth prediction.
 // Heights, orbital motion, mesh normals and the board use the same phases.
 const spectra=new WeakMap();
 function spectrum(weather){
@@ -94,19 +107,27 @@ function spectrum(weather){
     const x=cos(b),z=sin(b),kx=k*x,kz=k*z;
     terms.push({a:amplitude,kx,kz,x,z,omega,w:omega+current*knot*kx,phase});
   }
-  component(waves*.41,period,angle+9,.32);
-  component(waves*.135,period*.78,angle-22,2.47);
-  component(waves*.076,period*.63,angle+38,4.3);
+  // The short train arrives obliquely so a board matching the long
+  // crests still encounters other rideable faces. Limit the steepness
+  // of individual short components at extreme custom slider settings.
+  const steep=(a,p,limit)=>min(a,limit*9.81*(p/(2*PI))**2);
+  const groundswell=min(1,max(0,(period-6)*.5));
+  const mix=(a,b)=>a+(b-a)*groundswell;
+  const windSea=min(.80*period,4.3);
+  const cross=min(.61*period,3.35);
+  component(waves*mix(.384,.41),period,angle+9,.32);
+  component(steep(waves*.23,windSea,mix(.13,.105)),windSea,angle-mix(66,33),2.47);
+  component(steep(waves*.11,cross,mix(.09,.085)),cross,angle+mix(18,54),4.3);
   const chop=min(1,wind/24)*min(1,waves*1.8);
-  component(chop*.055,2.08,angle-9,.75);
-  component(chop*.032,1.49,angle+44,3.1);
+  component(chop*.057,2.08,angle-9,.75);
+  component(chop*.03,1.49,angle+44,3.1);
   spectra.set(weather,terms);
   return terms;
 }
 // Keep setup and the bird model's primary-swell description in JS. Only
 // stage the five terms when changing weather or switching between replays.
 const termsView=new Float64Array(wasm.memory.buffer,wasm.open_spectrum(),5*8);
-const sampleView=new Float64Array(wasm.memory.buffer,wasm.open_result(),7);
+const sampleView=new Float64Array(wasm.memory.buffer,wasm.open_result(),12);
 let staged;
 function stageSpectrum(weather){
   if(staged===weather)return;
@@ -117,6 +138,9 @@ function stageSpectrum(weather){
     termsView[i++]=c.x;termsView[i++]=c.z;termsView[i++]=c.omega;
     termsView[i++]=c.w;termsView[i++]=c.phase;
   }
+  // Wind and opposing current make it easier for a steep crest to spill.
+  const opposition=max(0,-weather.current*terms[0].x);
+  wasm.open_weather(.235-.045*min(1,weather.wind/28)-.011*opposition);
   staged=weather;
 }
 export function seaHeight(x,z,t,weather){
@@ -127,7 +151,13 @@ export function seaSample(x,z,t,weather,vx=0,vz=0){
   stageSpectrum(weather);
   wasm.open_sample(x,z,t,vx,vz,weather.current*knot);
   return {y:sampleView[0],dx:sampleView[1],dz:sampleView[2],dt:sampleView[3],
-    u:sampleView[4],v:sampleView[5],bias:sampleView[6]};
+    u:sampleView[4],v:sampleView[5],bias:sampleView[6],spill:sampleView[7]};
+}
+export function foilFlow(x,z,t,weather,depth,relative){
+  stageSpectrum(weather);
+  wasm.open_flow(x,z,t,depth,weather.current*knot);
+  relative.x-=sampleView[8];relative.y-=sampleView[9];relative.z-=sampleView[10];
+  return sampleView[11];
 }
 export function seaGrid(x,z,t,weather){
   stageSpectrum(weather);

@@ -11,6 +11,7 @@ export function sample(s,steer,power,toggle=false,back=false){
   return {t,stage,end,hand,body:s.body,bodyboard:s.bodyboard,float:!!s.float,sip:s.sip||0,glass:s.glass?Array.from(s.glass):undefined,brake:s.brake||0,lead:s.lead,timeOfDay:s.timeOfDay,open:s.open,foil:s.foil,wing:s.wing,tow:s.tow,rope:s.rope?{...s.rope}:null,
     sheeting:s.sheeting,pump:s.pump,foilWet:s.foilWet,foilDepth:s.foilDepth,foilLift:s.foilLift,foilBank:s.foilBank,
     impact:s.impact?{...s.impact}:null,flagged:s.flagged,air:s.apparentVector.toArray(),leeway:s.leeway,foilPitch:s.foilPitch,sections:s.foilSections,
+    foilForward:s.foilForward,foilStall:s.foilStall,ventilation:s.ventilation,foilPitchRate:s.foilPitchRate,
     foilMoment:s.foilMoment,pitchMoment:s.pitchMoment,rollMoment:s.rollMoment,solution:s.trimSolution,
     apparent:s.apparent,wingForce:s.wingForce,aoa:s.aoa,releasedAt:s.releasedAt,heave:s.heave,exit:s.exit,launch:s.launch,landedAt:s.landedAt,backside:!!s.backside,
     effort:s.effort,gliding:!!s.gliding,downhill:s.downhill,catchNeed:s.catchNeed,run:s.run,tailDrag:s.tailDrag||0,limbDrag:s.limbDrag||0,

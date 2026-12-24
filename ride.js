@@ -56,7 +56,7 @@ export function makeRide(preview=false,board={turn:1,drag:1,paddle:1},launchStat
     sink:0,sinkRate:0,displacement:0,buoyancy:0,planing:0,thickness,freeboard:thickness,
     rollError:0,rollRate:0,stability:1,gap:0,plane:1,minimum:0,foam:0,wipe:0,end:'',cause:null,message:'',stand:+preview,effort:0,stroke:0,run:0,closing:0,catchNeed:4,wash:+preview,
     stage:preview?'preview':'paddle',caughtAt:0,lowest:a,entry:0,turnAt:0,catchX:0,edge:0,edgeRate:0,hand:0,forward:0,grip:0,fin:0,slip:0,edgeMoment:0,plow:0};
-  Object.assign(s,{open,gear,launchMode:launch,foil,wing,tow,weather,sheeting:wing?.49:0,pump:0,wingSide:1,flagged:false,
+  Object.assign(s,{open,gear,launchMode:launch,foil,wing,tow,weather,sheeting:wing?.29:0,pump:0,wingSide:1,flagged:false,
     apparentVector:new Vector3(),
     foilWet:0,foilLift:0,foilBank:0,rope:null,driver:null});
   if(open){

@@ -31,7 +31,10 @@ export function lineup(id,seed,tow=false){
     const flank=i%2?1:-1,row=i%4>1;
     const x=flank*(3.71+(i<2?1.2:1.39)*r()+row*1.63+Math.floor(i/4)*4.46);
     const z=(row?-5.65:.96)+(row||i>1?3.3:2.21)*(r()-.5);
-    people.push({kind:'surfer',x,z,angle:PI*(.084+.804*r()),phase:r()*6.28,
+    // +X is the model nose. World forward is (cos a, 0, -sin a).
+    // Line up for the shoreward drop (+Z), fanning toward the shoulders.
+    const facing=-PI/2+.18*flank+.78*(2*r()-1);
+    people.push({kind:'surfer',x,z,angle:facing,phase:r()*6.28,
       seated:i===0||r()<.61,scale:.94+.14*r(),seed:r()*4294967296});
   }
   // Leave the outermost board room for its length, the ski and its
@@ -297,7 +300,7 @@ export function traffic(scene,mesh){
     }
     key=s.wake;
     const site=activeBreak();
-    fleet=s.stage==='preview'?[]:lineup(site.id,Math.random()*4294967296,s.tow);
+    fleet=s.title||s.stage==='preview'?[]:lineup(site.id,Math.random()*4294967296,s.tow);
     const r=section(0,s,true);
     // Anchor the waiting group to the launch, not the first drawn
     // frame. Tow starts offshore of the normal waiting position.

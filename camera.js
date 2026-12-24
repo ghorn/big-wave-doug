@@ -1,6 +1,7 @@
 import * as T from './vendor/three.module.min.js';
 import {clamp,mix} from './ride.js';
 import {activeBreak} from './breaks.js';
+import {seaHeight} from './conditions.js';
 import {smooth,section,slopeAt,reflectionX,runAt} from './shape.js';
 
 // A spring for each boom coordinate. Solve a critically damped step
@@ -41,8 +42,10 @@ export function ridingCamera(camera){
       // Look over the windward shoulder so the rider stays between
       // the lens and the hand wing. Ease across the tail on a jibe.
       const course=yaw(s.turn,dt,cut);
-      const side=s.wing?shoulder((windSide||1)*(mode===2?1.3:mode===1?.29:.56),dt,cut):
-        mode===2?1.3:mode===1?.17:.39;
+      const low=s.foil&&!preview;
+      const angle=mode===2?1.3:mode===1?.46:.76;
+      const side=s.wing?shoulder((windSide||1)*angle,dt,cut):
+        low?angle:mode===2?1.3:mode===1?.17:.39;
       // The float sits low. The shoulder view looks back over the
       // drink side to show her expression and the sip.
       const portrait=s.float&&mode===2&&!preview;
@@ -50,9 +53,26 @@ export function ridingCamera(camera){
       const bearing=course+(portrait?-s.handedness*2.28:side+(preview?3.5:0));
       const y=pitch(p.y,dt,cut);
       camera.position.set(-range*Math.cos(bearing),y+range*(preview?.28:mode===1?.32:.41),range*Math.sin(bearing));
-      const look=preview||portrait?0:1.1;
-      camera.fov=51+10*narrow;
-      camera.lookAt(look*Math.cos(course),y+(portrait?.52:preview?1.24:1.03),-look*Math.sin(course));
+      if(low){
+        // Sight along the foil board instead of down through its deck.
+        // Use the same boom afloat or flying, with no switch at takeoff.
+        const eye=camera.position;
+        const raised=y+range*(mode===0?.15:mode===1?.098:.085);
+        // A crest between us and the board needs a steeper sightline.
+        // Project its height back up the ray to the lens. The clearance
+        // allowance tapers down to zero at the board, not at the eye.
+        let floor=-Infinity;
+        for(let i=2;i<=10;i++){
+          const u=i/10;
+          const h=seaHeight(s.position.x+eye.x*u,s.position.z+eye.z*u,s.elapsed,s.weather);
+          floor=Math.max(floor,p.y+(h-p.y)/u+.34);
+        }
+        eye.y=.5*(raised+floor+Math.hypot(raised-floor,.18));
+      }
+      const look=preview||portrait?0:low?.8:1.1;
+      // Include the overhead wing without lifting the lens off the mast.
+      camera.fov=51+10*narrow+(low&&s.wing&&mode!==0?5:0);
+      camera.lookAt(look*Math.cos(course),y+(portrait?.52:preview?1.24:low?(s.wing?.99:.77):1.03),-look*Math.sin(course));
       camera.updateProjectionMatrix();
       return;
     }
@@ -280,6 +300,13 @@ export function ridingCamera(camera){
       camera.position.lerp(inside.set(23*range,anchor.y+7*range,anchor.z+4*range),strength);
       aim.lerp(inside.set(4,anchor.y+Math.min(-1.45,(s.rope?.y??-6)*.47),anchor.z+6),strength);
       camera.fov=mix(camera.fov,58+portrait*12,strength);
+    }
+    // Keep the existing high-angle drop, tow and tube-clearance geometry.
+    // Only relax the close views toward the mast on the open lower face.
+    if(s.foil&&!wide&&!s.kick&&!s.backside){
+      const low=smooth((1.1-s.a)/.9)*(1-clearance)*s.stand;
+      camera.position.y-=.44*low;
+      aim.y-=.15*low;
     }
     priorMode=mode;
     camera.updateProjectionMatrix();

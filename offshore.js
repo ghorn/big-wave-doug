@@ -101,11 +101,14 @@ void main(){
   color=mix(seaLight(color),reflection,.072+.76*fres);
   color+=shine*lightTint()+lightTint()*.105*pow(glint,19.);
   color+=.17*(small.x+small.y);
-  // Whitecaps collect at exposed, convex parts of the mesh, with
-  // irregular substructure and stronger coverage under heavier wind.
-  float strain=sat(.48*height+min(.42,3.2*slope.z)+.21*wind);
+  // The same local breaking fraction drives the water velocity and
+  // this foam. Tear the front edge into streaks running down the face.
+  float spill=slope.z;
   float patches=.37*a.g+.31*b.g+.17*rip.x+.15*fleck.y;
-  float cap=smoothstep(1.055,1.34,strain+patches)*smoothstep(.25,.95,wind);
+  float lace=texture2D(grain,q*vec2(.14,.042)-vec2(.31,.012)*clockT+.025*b.rg).g;
+  float fringe=smoothstep(.13,.92,spill+.35*(patches-.5)+.27*(lace-.44));
+  float cap=fringe*(.6+.55*lace)+.34*spill+.15*wind*smoothstep(.55,.76,patches)*sat(height);
+  color+=vec3(.08,.19,.21)*spill;
   float foam=cap+.82*wake.r+.64*wake.g;
   float bubbles=.31*rip.x+.49*fleck.g+.20*b.x;
   foam=smoothstep(.04,.94,foam*(.14+1.93*bubbles));

@@ -131,12 +131,22 @@ export function lounge({V,X,Y,Z,rotation,boneBetween,smooth},rig,t,stroke,effort
     }else{
       const scull=Math.abs(turn);
       wrist.set(.078+.066*turn*sin(5*t),.123-.083*scull,-.403-.079*scull);
-      boneBetween(hand,wrist,wrist.clone().add(V(.07,-.15*scull,-.155)),X);
+      // Pull toward the head through the water, then return above the
+      // outer tube. Match the 25.5 cm stroke radius used by the solver.
+      const pull=sin(stroke),reach=cos(stroke);
+      const paddle=V(-.217+.255*reach,.144-.138*pull,-.498+.028*reach-.049*scull);
+      wrist.lerp(paddle,effort);
+      const blade=V(.07,-.15*scull,-.155).lerp(
+        V(.097*reach,-.084-.096*pull,-.078+.047*pull),effort);
+      // Keep the palm facing aft on the pull. Using the span of the
+      // fingers as a reference avoids a wrist flip as they lift outward.
+      const span=V(0,-blade.z,blade.y).normalize();
+      boneBetween(hand,wrist,wrist.clone().add(blade),X.clone().lerp(span,effort));
     }
     const axis=wrist.clone().sub(shoulder).clampLength(.045,.573),d=axis.length();
     wrist.copy(shoulder).add(axis);
     axis.normalize();
-    const bend=s<0?V(.07,-.55,1):V(-.71,-.8,-.05);
+    const bend=s<0?V(.07,-.55,1):V(-.71,-.8,-.05).lerp(V(-.56,.08,-.93),effort);
     bend.addScaledVector(axis,-bend.dot(axis)).normalize();
     const along=(d*d+.308**2-.266**2)/(2*d);
     const elbow=shoulder.clone().addScaledVector(axis,along)

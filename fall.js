@@ -104,7 +104,19 @@ export function wipeout(view,s,front,trace=null) {
   }
   function advance(dt){
     timer+=dt;
-    while(timer>=1/120&&!complete()){step(1/120);timer-=1/120}
+    // Spend more wall time on the separation, splash and bottom strike.
+    // Keep the same fixed physics steps, trajectory and impact velocities.
+    // This clock starts only after the simulation commits a real fall.
+    while(!complete()){
+      const entry=smooth((age-.58)/.66);
+      const splashTime=contact?smooth((age-contact-.16)/.48):1;
+      const bottom=hit?smooth((age-hit-.16)/.41):1;
+      const speed=.38+.62*Math.min(entry,splashTime,bottom);
+      const frame=1/(120*speed);
+      if(timer<frame)break;
+      timer-=frame;
+      step(1/120);
+    }
   }
   function draw() {
     const narrow=clamp((1.1-camera.aspect)*1.3);

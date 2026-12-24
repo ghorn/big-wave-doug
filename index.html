@@ -17,9 +17,9 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/svg+xml" href="./logo.svg">
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./setup.css?v=9ac0832c20">
+  <link rel="stylesheet" href="./setup.css?v=690d16efb1">
   <link rel="stylesheet" href="./gps.css">
-  <link rel="stylesheet" href="./mobile.css?v=a01304a7fe">
+  <link rel="stylesheet" href="./mobile.css?v=319a0ecb0c">
   <link rel="manifest" href="./app.webmanifest">
   <link rel="apple-touch-icon" href="./icon-180.png">
   <meta name="mobile-web-app-capable" content="yes">
@@ -69,7 +69,7 @@
   <nav aria-label="Game options">
     <button class="round" id="sound" data-tip="Sound · M" aria-label="Enable sound" aria-pressed="false"><svg><use href="#i-off"/></svg></button>
     <button class="round" id="camera" data-tip="Camera · C" aria-label="Change camera"><svg><use href="#i-camera"/></svg></button>
-    <button class="round" id="full" data-tip="Full screen · F" aria-label="Full screen"><svg><use href="#i-expand"/></svg></button>
+    <button class="round" id="full" data-tip="Full screen" aria-label="Full screen"><svg><use href="#i-expand"/></svg></button>
     <button class="round" id="help" data-tip="How to play · H" aria-label="How to play"><svg><use href="#i-help"/></svg></button>
     <button class="round playing" id="pause" data-tip="Pause · P" aria-label="Pause ride"><svg><use href="#i-pause"/></svg></button>
   </nav>
@@ -93,7 +93,7 @@
         <span><svg aria-hidden="true"><use id="rideRigIcon" href="#i-board"/></svg><span id="rideGear"></span></span>
         <span><svg aria-hidden="true"><use href="#i-launch"/></svg><span id="rideLaunch"></span></span>
       </button>
-      <div class="metric"><span>Speed</span><strong id="speed">29</strong> mph</div>
+      <div class="metric"><span id="speedLabel">Speed</span><strong id="speed">29</strong> mph</div>
       <div class="metric"><span id="waterLabel">Wave</span><strong id="height">40</strong> <b id="waterUnit">ft</b></div>
       <div class="metric">
         <span id="distanceLabel">Distance</span>
@@ -101,6 +101,14 @@
         <strong id="distance">0</strong><b id="goalRatio"> / <b id="rideGoal">105</b></b> m
       </div>
       <div class="metric" id="vmg" hidden><span id="vmgLabel">Crosswind</span><strong id="vmgSpeed">0</strong> kt</div>
+      <div id="foilGauge" role="group" aria-label="Forward speed through water and estimated foil stall speed" hidden>
+        <div class="foilLabels">
+          <span class="foilFlow"><span class="foilLong">Forward</span><span class="foilShort">Fwd</span> <b id="foilSpeed">—</b> kt</span>
+          <span id="foilFlight" title="Height above water"></span>
+          <span class="foilEstimate">Foil stall ≈ <b id="foilStall">—</b> kt</span>
+        </div>
+        <div class="foilTrack" aria-hidden="true"><i id="foilFill"></i><i id="foilMark" hidden></i></div>
+      </div>
       <div class="progress"><div id="progress"></div></div>
     </section>
     <div id="readout">
@@ -188,7 +196,7 @@
         <p>Eleanor rides prone on her boogie board. Pick a different surfer for other gear.</p>
       </div>
       <div id="floatHelp" hidden>
-        <div class="row"><kbd id="floatKick">↑</kbd><span>Hold to <strong>kick</strong> the lounge float forward.</span></div>
+        <div class="row"><kbd id="floatKick">↑</kbd><span>Hold to <strong>kick and paddle</strong> with your free hand.</span></div>
         <div class="row"><kbd>← →</kbd><span><strong>Turn</strong> left or right.</span></div>
         <div class="row"><kbd id="floatBrake">↓</kbd><span><strong>Brake</strong> by dragging your feet.</span></div>
         <div class="row"><kbd id="floatSip">Space</kbd><span>Tap to <strong>sip</strong> your lime margarita. <strong>Hold to bail.</strong></span></div>
@@ -201,7 +209,7 @@
         <div class="row"><kbd>← →</kbd><span><strong>Carve</strong> across the wind to build speed. Turn gradually to stay on foil.</span></div>
         <p>The <strong>WIND</strong> arrow on the map points downwind. The yarn streams with the <strong>apparent wind</strong> Doug feels as he moves. It droops in a lull.</p>
       </div>
-      <div id="foilHelp" hidden><p>Speed through the water gives the foil lift. Slow down and the board settles back onto the surface.</p></div>
+      <div id="foilHelp" hidden><p>The aqua bar shows forward speed through water in knots. The gold mark estimates <strong>foil stall speed</strong>. Crossing the mark alone won’t cause a fall.</p></div>
       <div class="row"><kbd id="guidePower">↑</kbd><span id="powerHint"></span></div>
       <div class="row"><kbd id="guideStance">Space</kbd><span id="stanceHint">Tap to <strong>stand</strong> or <strong>get down</strong>. Tap in the air to grab the board. <strong>Hold to bail</strong> and let go of the board.</span></div>
       <div class="row"><kbd id="guideCarve">←</kbd><span><strong id="guideFirst">Weight the left rail</strong><span id="cueHint"> at the cue. Release just before you reach your line.</span></span></div>
@@ -213,7 +221,8 @@
       <p id="openHint" hidden>Watch <strong>Upwind</strong> and <strong>Downwind</strong> to see your progress along the wind in knots. In calm air, the same display shows current.</p>
       <p>Your GPS track shows speed over the ground by color. The white arrow shows your heading. The ring marks where you started.</p>
       <p id="splitHint">Cross the timed split and keep riding. To finish safely, lie down clear of the wave for three seconds.</p>
-      <p class="keys">A / D also steer · C camera · P pause · R restart<br>M sound · F full screen · H help · B breaks · S surfers</p>
+      <p id="orbitHelp"><strong>Title camera</strong> · Drag to look around. Pinch or scroll to zoom. Move two fingers together or Shift-drag to pan. Double-tap or double-click to reset.</p>
+      <p class="keys">A / D also steer · C camera · P pause · R restart<br>M sound · H help · B breaks · S surfers</p>
       <p class="fine">Made for Uncle Doug. The swell, board dynamics, falls and reef impacts are approximations. The physics have not been validated.</p>
     </div>
     <div id="result" hidden>
@@ -222,6 +231,11 @@
       <div><span>Ride time</span><b id="endTime"></b></div>
     </div>
     <p id="record" hidden></p>
+    <div id="infoPages" hidden>
+      <button id="infoPrev" aria-label="Previous page"><svg><use href="#i-left"/></svg>Back</button>
+      <span id="infoNumber" aria-live="polite"></span>
+      <button id="infoNext" aria-label="Next page">Next<svg class="right"><use href="#i-left"/></svg></button>
+    </div>
     </div>
     <div class="sheetActions">
       <button class="cta" id="continue"><svg><use href="#i-play"/></svg><span>Resume</span></button>
@@ -234,25 +248,38 @@
   <dialog id="breaks" aria-labelledby="breakTitle">
     <header class="setupHeader">
       <h2 id="breakTitle">Set up your ride</h2>
-      <button class="round" id="cancelBreak" aria-label="Cancel setup"><svg><use href="#i-close"/></svg></button>
+      <div class="setupTabs" role="tablist" aria-label="Ride setup">
+        <button role="tab" id="surferTab" aria-controls="lineup"><svg aria-hidden="true"><use href="#i-surfer"/></svg>Surfer</button>
+        <button role="tab" id="breakTab" aria-controls="spots"><svg aria-hidden="true"><use href="#i-wave"/></svg>Break</button>
+        <button role="tab" id="gearTab" aria-controls="gearPanel"><svg aria-hidden="true"><use href="#i-board"/></svg>Gear</button>
+        <button role="tab" id="weatherTab" aria-controls="weatherBlock" hidden><svg aria-hidden="true"><use href="#i-sun"/></svg>Weather</button>
+      </div>
+      <button class="round" id="cancelBreak" aria-label="Cancel setup"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
     </header>
     <div class="setupGrid">
-      <div class="spotLists">
-        <section id="lineup" aria-labelledby="lineup-title">
-          <h3 id="lineup-title"><svg aria-hidden="true"><use href="#i-surfer"/></svg>Surfer</h3>
-          <div class="cast"></div>
-          <div class="riderBio"><strong id="riderMeta"></strong><span id="riderQuip"></span></div>
-        </section>
-        <section id="breakList" aria-labelledby="breakHeading">
-          <h3 id="breakHeading"><svg aria-hidden="true"><use href="#i-wave"/></svg>Breaking waves</h3>
-          <div id="destinations"></div>
-        </section>
-        <section id="openList" aria-labelledby="openHeading">
-          <h3 id="openHeading"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 9h10a3 3 0 1 0-3-3M2 13h17a3 3 0 1 0-3-3M2 17h10a3 3 0 1 1-3 3"/></svg>Open water <small>Free ride · Custom weather</small></h3>
-          <div id="openWater"></div>
-        </section>
-      </div>
-      <section id="gearPanel" aria-label="Ride settings">
+      <section id="lineup" role="tabpanel" aria-labelledby="surferTab">
+        <div class="pageTools">
+          <button id="castPrev" class="pageArrow" aria-label="Previous surfers"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
+          <div class="riderBio" aria-live="polite"><strong id="riderMeta"></strong><span id="riderQuip"></span></div>
+          <span id="castPage" class="pageReadout" aria-live="polite"></span>
+          <button id="castNext" class="pageArrow" aria-label="Next surfers"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
+        </div>
+        <div class="cast"></div>
+      </section>
+      <section id="spots" role="tabpanel" aria-labelledby="breakTab" hidden>
+        <div class="pageTools">
+          <button id="surfPrev" class="pageArrow" aria-label="Previous breaks"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
+          <div class="waters" role="group" aria-label="Water type">
+            <button id="surfChoice" aria-controls="destinations">Breaking waves</button>
+            <button id="openChoice" aria-controls="openWater">Open water</button>
+          </div>
+          <span id="surfPage" class="pageReadout" aria-live="polite"></span>
+          <button id="surfNext" class="pageArrow" aria-label="Next breaks"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
+        </div>
+        <div id="destinations" role="group" aria-labelledby="surfChoice"></div>
+        <div id="openWater" role="group" aria-labelledby="openChoice"></div>
+      </section>
+      <section id="gearPanel" role="tabpanel" aria-labelledby="gearTab" hidden>
         <div id="localSpot"><strong id="setupSpot"></strong><span id="setupPlace"></span></div>
         <div id="gearBlock">
           <h3 id="gearTitle">Gear <small id="fixedKit" hidden>Change surfer for other gear</small></h3>
@@ -293,16 +320,18 @@
             <button data-time="sunset"><i aria-hidden="true"></i>Sunset</button>
           </div>
         </div>
-        <div id="weatherBlock" hidden>
-          <label for="weatherPreset">Conditions</label>
-          <select id="weatherPreset"></select>
-          <div id="weatherControls"></div>
-        </div>
         <div id="setAdvice">
           <strong id="setupLabel"></strong>
           <div class="choicehint"><span id="rigHint" hidden></span><span id="paddleHint"><span id="startKeys">Hold <strong class="command">↑</strong> to paddle for about 4–7 seconds. Tap <strong class="standCommand">Space</strong> to stand.</span><span id="startTaps">Push the stick up for 4–7 seconds. Tap Stand with your left thumb.</span> <span id="lineStart">On the drop, hold</span> <strong id="lineKey">←</strong> <span id="lineVerb">to carve</span> <span id="lineTurn">left</span>.</span></div>
           <p id="setupGuide"></p>
         </div>
+      </section>
+      <section id="weatherBlock" role="tabpanel" aria-labelledby="weatherTab" hidden>
+        <div class="weatherHeader">
+          <label for="weatherPreset">Conditions</label>
+          <select id="weatherPreset"></select>
+        </div>
+        <div id="weatherControls"></div>
       </section>
     </div>
     <footer class="setupFooter">
@@ -315,6 +344,7 @@
   <div id="loading"><svg><use href="#i-wave"/></svg><div>Setting up the wave…</div></div>
 </main>
 <script src="./sound.js"></script>
-<script type="module" src="./game.js?v=fd0df87c79"></script>
+<script type="importmap">{"imports":{"./bail.js":"./bail.js?v=145030be8b","./balance.js":"./balance.js?v=bc402ba507","./bathymetry.js":"./bathymetry.js?v=3d40b86f5e","./bay-coast.js":"./bay-coast.js?v=9247764de1","./break-picker.js":"./break-picker.js?v=bb4f019651","./breaks.js":"./breaks.js?v=97a17e10f5","./camera.js":"./camera.js?v=6b6f111942","./cause.js":"./cause.js?v=298201affc","./coast.js":"./coast.js?v=75db480c25","./conditions.js":"./conditions.js?v=e1bacd41bd","./crest.js":"./crest.js?v=852718db18","./daylight.js":"./daylight.js?v=d7358cfd9c","./display.js":"./display.js?v=9d285e7ebc","./draft.js":"./draft.js?v=43b80d3987","./dynamics.js":"./dynamics.js?v=d769066e38","./eddies.js":"./eddies.js?v=3852ae5484","./equipment.js":"./equipment.js?v=fc7c422cf4","./fall.js":"./fall.js?v=e9bad441fd","./flock.js":"./flock.js?v=e7c83bc32e","./foam.js":"./foam.js?v=a19969487f","./foil.js":"./foil.js?v=3d8982ab56","./gear-art.js":"./gear-art.js?v=1378e2fe21","./gps.js":"./gps.js?v=8971af76a7","./heave.js":"./heave.js?v=500f5beab7","./hull.js":"./hull.js?v=85b2688c65","./impact.js":"./impact.js?v=44a4ba0eaf","./jets.js":"./jets.js?v=1b5c3c7be2","./lineup.js":"./lineup.js?v=40e7b838a4","./loose-board.js":"./loose-board.js?v=70c6fb548a","./native.js":"./native.js?v=c40de3d763","./offshore.js":"./offshore.js?v=57398ebf38","./pilot.js":"./pilot.js?v=cd5e5cb09e","./plunge.js":"./plunge.js?v=800d4bc4d7","./poolside.js":"./poolside.js?v=f68fddc05f","./ragdoll.js":"./ragdoll.js?v=6b9891dd78","./rear.js":"./rear.js?v=9c2dde3ae7","./reef.js":"./reef.js?v=414a97a646","./refreshment.js":"./refreshment.js?v=ed9f6e34b7","./ride.js":"./ride.js?v=9e06ed61a4","./sea.js":"./sea.js?v=6d5243c8d9","./shape.js":"./shape.js?v=5c1b84269f","./sheet-pages.js":"./sheet-pages.js?v=1de4c7f1e4","./spill.js":"./spill.js?v=851910623f","./splash.js":"./splash.js?v=9dd9a80e7f","./spray-state.js":"./spray-state.js?v=1096bba1a9","./spray.js":"./spray.js?v=69990dae67","./steering.js":"./steering.js?v=fde071c4d3","./surfer.js":"./surfer.js?v=aec9b515db","./swell.js":"./swell.js?v=72d8c0b895","./swimmer.js":"./swimmer.js?v=a6052d5094","./title-camera.js":"./title-camera.js?v=4354758dbb","./touch.js":"./touch.js?v=95301e56ce","./trace.js":"./trace.js?v=f57c0a71a6","./traffic.js":"./traffic.js?v=1d666c461f","./wake.js":"./wake.js?v=74af8b5e1c","./wash.js":"./wash.js?v=e1e9d445ba","./whitewater.js":"./whitewater.js?v=ee2eb3c3d9","./wind-art.js":"./wind-art.js?v=db96528279"}}</script>
+<script type="module" src="./game.js?v=814c288996"></script>
 </body>
 </html>

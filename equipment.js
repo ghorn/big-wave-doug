@@ -23,7 +23,7 @@ export function controls(s,dt,power,back){
   }
   const holding=s.wantStand&&s.stand>.4;
   const before=s.sheeting;
-  const target=!holding||power||s.flagged||s.driver?0:back?1:.49;
+  const target=!holding||power||s.flagged||s.driver?0:back?1:.29;
   s.sheeting+=(target-s.sheeting)*(1-exp(-dt*(back?8:5)));
   s.pump=max(0,(s.sheeting-before)/dt)/8;
   s.pullRate=clamp((s.sheeting-before)/dt,-5,8);

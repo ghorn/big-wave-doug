@@ -5,8 +5,11 @@ import {knot,getSetup,recordSuffix} from './conditions.js';
 import {releaseTow} from './equipment.js';
 import {locals} from './lineup.js';
 import {assistedRail,softRail} from './steering.js';
+import {sheetPages} from './sheet-pages.js';
+import {titleCamera} from './title-camera.js';
 import {display} from './display.js';
-import {makeRide,preview,ride,clamp} from './ride.js';
+import {makePilotRide,autopilot,shouldReset} from './pilot.js';
+import {makeRide,ride,clamp} from './ride.js';
 import {bail,holdTicks} from './bail.js';
 import {wipeout} from './fall.js';
 import {sample} from './trace.js';
@@ -18,6 +21,7 @@ const trace=new URLSearchParams(location.search).has('trace')?(window.dougTrace=
 const fallTrace=trace?(window.dougFallTrace=[]):null;
 const $=id=>document.getElementById(id);
 const canvas=$('scene'),sheet=$('sheet'),sound=window.surfAudio;
+const pages=sheetPages(sheet);
 const options={front:0,audio:false,preview:1};
 const keymap={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ArrowUp:'forward',ArrowDown:'back'};
 const gps=makeGPS(),inputs=new Map();
@@ -28,6 +32,7 @@ const touchControls=matchMedia('(pointer: coarse)');
 const stick=makeStick($('stick'),{press,release,enabled:()=>touchControls.matches&&mode==='play'&&!sheet.open&&!destinations.open});
 const screenView=screenMode(touchControls,$('full'),$('screenMode'),announce,away);
 function clearInputs(){
+  title.cancel();
   stick.clear();
   inputs.clear();pendingKick=pendingBrake=false;stanceTaps=stanceTicks=0;
   s.bailHold=0;s.pullTime=0;
@@ -81,9 +86,11 @@ function showSurfer(){
 }
 showSurfer();
 if(surfer!==3)view.select(surfer);
-let s=makeRide(true,locals[surfer]),mode='ready',last=performance.now(),clock=0;
-let fall,dialog='',notice=0,dirty=true;
+let s=makePilotRide(locals[surfer]),mode='ready',last=performance.now(),clock=0;
+const title=titleCamera(canvas,()=>mode==='ready'&&!sheet.open&&!destinations.open);
+let fall,dialog='',returnTo='',notice=0,dirty=true;
 function openSetup(group,event){
+  if(mode==='ready')screenView.setup();
   if(event?.currentTarget?.closest('.rideIdentity')){
     if(mode!=='play')return;
     // After pointer cancellation, Space must still control the rider.
@@ -130,12 +137,13 @@ function set(m){
   }
 }
 function reset(home=false){
+  title.reset();
   if(!home)screenView.play();
   showSurfer();splitBest=false;
   if(trace){trace.length=0;fallTrace.length=0}
   if(fall)fall.clear();
   gps.reset();
-  fall=null;s=makeRide(home,locals[surfer]);view.select(surfer);clock=0;
+  fall=null;s=home?makePilotRide(locals[surfer]):makeRide(false,locals[surfer]);view.select(surfer);clock=0;
   if(sheet.open)sheet.close();
   $('rideBreak').textContent=activeBreak().name;
   $('ridePlace').textContent=activeBreak().place;
@@ -170,6 +178,7 @@ function award(){
 }
 function show(type){
   clearInputs();
+  returnTo=type==='help'&&sheet.open?dialog:'';
   dialog=type;
   const info=type==='help',end=type==='end';
   const cause=end&&s.cause?explain(s):null;
@@ -190,6 +199,11 @@ function show(type){
   const landing=kicked&&s.end!=='rest'?'You cleared the lip and landed out back. ':'';
   $('summary').textContent=info?intro:split+landing+(!end?(s.open?'Your ride is paused.':'The wave is paused.'):cause?.summary||'You’re clear of the wave.');
   $('guide').hidden=!info;
+  // Help has one way back. Pause and results already have explicit
+  // Resume / Quit actions, so an extra close button would duplicate one.
+  $('close').hidden=!info;
+  $('summary').hidden=!info&&!end&&!split;
+  document.querySelector('.sheetActions').hidden=info;
   $('result').hidden=info;
   $('record').hidden=!end||best<1;
   $('record').textContent=record;
@@ -209,7 +223,7 @@ function show(type){
   $('changeSetup').hidden=info;
   $('spot').textContent=locals[surfer].name+' · '+activeBreak().name+' · '+activeBreak().place;
   if(!sheet.open)sheet.showModal();
-  sheet.scrollTop=0;
+  pages.open(type);
   $('heading').focus({preventScroll:true});
   sound.update({paused:true,t:s.t});
 }
@@ -218,12 +232,13 @@ function closeSheet(){
   if(mode==='play')canvas.focus({preventScroll:true});
 }
 function dismiss(){
-  if(dialog==='help'&&mode==='end')return show('end');
+  if(dialog==='help'&&returnTo)return show(returnTo);
   if(mode==='end')quitRide();
   else closeSheet();
   dirty=true;
 }
 function resume(){
+  if(dialog==='help')return dismiss();
   if(mode==='ready'||mode==='end')reset();
   else closeSheet();
 }
@@ -243,6 +258,7 @@ function announce(message){
 }
 $('camera').onclick=()=>{
   if(mode==='fall')return;
+  if(mode==='ready')title.reset();
   const cameraMode=mode==='ready'?'preview':'front';
   options[cameraMode]=(options[cameraMode]+1)%3;dirty=true;
   announce(["Wide view","Chase view","View from the shoulder"][options[cameraMode]]);
@@ -314,7 +330,6 @@ window.addEventListener('keydown',e=>{
   if(code==='KeyG'&&s.wing)$('flag').click();
   if(code==='KeyC')$('camera').click();
   if(code==='KeyM')$('sound').click();
-  if(code==='KeyF')$('full').click();
   if(code==='KeyH'&&mode!=='fall')show('help');
   if((code==='KeyP'||code==='Escape')&&mode!=='ready')show('pause');
 });
@@ -406,6 +421,23 @@ function hud(){
   // Suppress HUD flicker on brief skips over chop.
   const flying=s.foil&&s.gap>.015&&s.foilWet>.05;
   const airborne=!!s.kick||s.airTime>.08&&!flying;
+  const gauge=$('foilGauge');
+  write('speedLabel',s.foil?'Ground':'Speed');
+  gauge.hidden=!s.foil||mode!=='play';
+  if(!gauge.hidden){
+    // These are instrument readings only. Compare axial water speed with
+    // the estimated support speed, independently of GPS speed and leeway.
+    const forward=s.foilForward/knot,stall=s.foilStall/knot;
+    const known=Number.isFinite(forward),estimated=Number.isFinite(stall)&&stall>0;
+    write('foilSpeed',known?(Math.round(forward*10)/10).toFixed(1):'—');
+    write('foilStall',estimated?stall.toFixed(1):'—');
+    write('foilFlight',flying?'↑'+Math.round(100*s.gap)+' cm':'');
+    const speed=known?Math.max(0,forward):0;
+    const range=Math.max(30,1.08*speed,estimated?1.15*stall:0);
+    $('foilFill').style.transform='scaleX('+(speed/range).toFixed(4)+')';
+    $('foilMark').hidden=!estimated;
+    if(estimated)$('foilMark').style.left=(100*stall/range).toFixed(2)+'%';
+  }
   const moving=!airborne&&Math.hypot(s.forward,s.slip)>.05;
   $('course').style.display=moving?'':'none';
   if(moving){
@@ -465,7 +497,7 @@ function hud(){
   const draft=s.sink<.005?'<1':Math.round(s.sink*100);
   let target='Water '+mph(s.wet)+' mph · Draft '+draft+' cm';
   if(s.rope)target=Math.round(s.rope.tension)+' N · '+(flying?'On foil':'Tension');
-  else if(s.foil&&s.stand&&!airborne)target='Water '+(s.wet*1.94384).toFixed(1)+' kt · '+(flying?'Flying '+Math.round(100*s.gap)+' cm':'Draft '+draft+' cm');
+  else if(s.foil&&s.stand&&!airborne)target='Water '+(s.wet/knot).toFixed(1)+' kt'+(flying?'':' · Draft '+draft+' cm');
   else if(airborne)target='Off the water';
   else if(paddle&&!s.outside)target='Downhill · '+mph(s.downhill)+' / '+mph(s.catchNeed)+' mph';
   write('speedTarget',target);
@@ -478,7 +510,16 @@ function frame(now){
     const frameStart=begin();
     const tick=sheet.open?0:dt;
     let wet=false;
-    if(mode==='ready')preview(s,tick);
+    if(mode==='ready'){
+      const step=begin();
+      clock+=tick;
+      while(clock>=1/120){
+        autopilot(s,1/120);
+        if(shouldReset(s))s=makePilotRide(locals[surfer]);
+        clock-=1/120;
+      }
+      finishTiming('simulation.pilot',step);
+    }
     if(mode==='play'){
       const physical=begin();
       clock+=tick;
@@ -515,7 +556,7 @@ function frame(now){
       if(fx.done&&mode==='fall'){set('end');show('end')}
     }else{
       const drawStart=begin();
-      view.draw(s,mode==='ready'?options.preview:options.front,tick);
+      view.draw(s,mode==='ready'?options.preview:options.front,tick,mode==='ready'?title:null);
       finishTiming('scene.draw',drawStart);
       hud();
       if(mode==='play')gps.draw(s);
