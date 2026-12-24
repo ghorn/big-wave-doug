@@ -7,7 +7,7 @@ import {g} from './draft.js';
 export const holdTicks=48; // 400 ms at the fixed 120 Hz control rate
 
 export function bail(s){
-  if(s.end)return;
+  if(s.end||s.float||s.body||s.bodyboard)return;
   const feet=smooth((s.stand-.25)/.65);
   // An airborne board can recoil but supplies no water reaction. Use
   // filtered support to avoid giving a brief impact a giant spring.
@@ -27,7 +27,7 @@ export function bail(s){
 // Resolve the push in the actual deck frame, including the leveled
 // board in flight. The normal push accelerates some entrained water
 // as well as the board. In air the two impulses are equal and opposite.
-export function separate(cause,doll,board,stance){
+export function separate(cause,doll,board,stance,reach=0){
   const {feet,support}=cause;
   const deck=(x,y,z)=>new Vector3(x,y,z).applyQuaternion(board.rotation);
   const normal=deck(0,1,0);
@@ -48,6 +48,16 @@ export function separate(cause,doll,board,stance){
   // point for both bodies to conserve angular momentum on a free kick.
   const contact=board.position.clone().add(board.float?deck(.06,.08,.37*side):deck(
     .29*(1-feet)-feet*(.08+.23*(1-support)),.035,.016*side));
+  // A coordinated standing dive pushes more through the trailing
+  // foot. Move pressure between the real ankle stations, never add
+  // torque in free flight. The same lever acts on sea and board.
+  if(feet*support*reach>0){
+    const nose=deck(1,0,0);
+    const ankles=doll.chains.filter(c=>c.leg).map(c=>nose.dot(c.end.p)-nose.dot(board.position));
+    const heel=Math.min(...ankles),toe=Math.max(...ankles);
+    const bias=(.75*heel+.25*toe)-(nose.dot(contact)-nose.dot(board.position));
+    contact.addScaledVector(nose,bias*feet*support*reach);
+  }
   doll.impulseAt(impulse,contact);
   board.impulseAt(recoil,contact);
   return {rider:impulse.toArray(),board:recoil.toArray(),water:reaction.toArray(),

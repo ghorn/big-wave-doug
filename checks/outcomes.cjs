@@ -38,9 +38,25 @@ const {chromium}=require(process.env.PW||'playwright-core'),assert=require('node
  assert.equal(finish.completedAt,split.completedAt);
  assert.equal(finish.cause.kind,mode==='clear'?'impact':mode);
  if(mode==='closeout')assert(!finish.win);else assert.equal(finish.win.kind,mode==='clear'?'launch':'bail');
+ const elapsed=await page.evaluate(()=>{
+   const t=dougFallTrace.at(-1).age;
+   step(12);
+   return dougFallTrace.at(-1).age-t;
+ });
+ assert(Math.abs(elapsed-.1)<1e-6,'Entry should run at normal speed');
  await page.evaluate(()=>{for(let i=0;i<200&&document.body.dataset.mode==='fall';i++)step(24)});
- const title=await page.textContent('#heading');console.log(title,await page.textContent('#reading'));
- assert.match(title,mode==='closeout'?/closeout/i:/beat The Wedge/i);
+ const result=await page.evaluate(()=>({
+   title:heading.textContent,reason:reading.textContent,events:aftermath.textContent,
+   entry:dougFallTrace.at(-1).entry,spray:Math.max(...dougFallTrace.map(f=>f.spray)),
+   time:dougFallTrace.at(-1).age,mode:document.body.dataset.mode,
+   above:dougFallTrace.some(f=>!f.under&&f.spray>0)
+ }));
+ console.log(result);
+ assert.equal(result.mode,'end');
+ assert.equal(result.title,mode==='bail'?'Bailed out':'Wipeout');
+ assert.match(result.reason,mode==='closeout'?/closeout/i:mode==='clear'?/hard landing/i:/jumped clear/i);
+ assert.equal(/beat The Wedge/i.test(result.events),mode!=='closeout');
+ if(mode==='bail')assert(result.above&&result.entry&&result.spray>0);
  assert.deepEqual(errors,[]);await page.close();
  }
  }finally{await browser.close()}

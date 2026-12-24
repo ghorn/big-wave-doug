@@ -1,5 +1,5 @@
 // Nose, outer skin and rounded back rows from native/src/sea.rs.
-export const extraRows=6+20+35;
+export const rearRows=35,extraRows=6+20+rearRows;
 
 // Both sides of the plunging jet share the same Lagrangian label.
 // Free fall stretches the parcels and the bubbles born inside them.

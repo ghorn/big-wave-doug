@@ -264,7 +264,7 @@ export function step(q,dt,loads,point=surface){
   const next=advance(q,rates(mid,m,terms.force),dt,mid.angular,terms.alpha);
   return {next,f,m,terms,mid};
 }
-export const energy=(p,v,s)=>g*p.y+.5*v.lengthSq()+(s ? .5*inertia(s.board)*s.angular**2 : 0);
+export const energy=(p,v,s)=>g*p.y+.5*v.lengthSq()+(s ? .5*inertia(s.board)*s.angular**2+(s.twistEnergy||0) : 0);
 
 // Ballistic motion when water would have to pull the board. Track the
 // nearby foot of the normal for re-entry, including on the overhang.

@@ -132,8 +132,6 @@
   #bearing .rail{height:3px;margin:3px auto 1px}
   #gps{top:calc(var(--ts) + 51px);right:calc(var(--rs) + 87px);height:115px;width:126px}
   #gps[aria-expanded=false]{width:60px;height:41px;top:var(--ts);right:calc(var(--rs) + 197px);font-size:11px}
-  .face{width:50px;left:calc(var(--ls) - 7px);top:calc(var(--ts) + 134px);font-size:9px;pointer-events:none}
-  .face .level{margin:5px auto;width:6px;height:clamp(21px,calc(100dvh - var(--action) - 250px),111px)}
   #easing{top:35%;left:auto;right:calc(100% + 5px);transform:none}
 }
 @media(pointer:coarse) and (orientation:landscape) and (max-height:440px){
@@ -154,7 +152,6 @@
   #sheet .secondary:has(#screenMode[hidden]) #instructions{flex:1.35}
 }
 @media(pointer:coarse) and (orientation:landscape) and (max-height:365px){
-  .face{display:none}
   :root{--dial:138px;--action:94px;--bs:max(9px,env(safe-area-inset-bottom))}
   #gps{height:96px;right:calc(var(--rs) + 67px)}
   #warning{max-width:33vw;padding:6px 9px;font-size:12px}
@@ -172,7 +169,6 @@
   #gps[aria-expanded=false]{top:var(--ts)}
   #warning{bottom:calc(max(5dvh,var(--bs)) + var(--dial) + 9px);max-width:86vw}
   #status{top:35dvh;max-width:80vw}
-  .face{top:calc(33dvh + 40px)}
 }
 @media(pointer:coarse) and (max-width:365px){
   :root{--ls:max(9px,env(safe-area-inset-left));--rs:max(9px,env(safe-area-inset-right))}
@@ -300,68 +296,75 @@ body[data-mode=ready] #status{top:var(--ts,4vh);bottom:auto;max-width:36vw;font-
   body[data-mode=end] #sheet[open][data-card=end] #heading{font-size:19px;margin-top:3px}
 }
 
-/* The foil compares two through-water readings. Keep the existing mph
-   ground speed and apparent-wind dial separate from the water scale. */
-#foilGauge{
+/* One shared water-speed tape. Distinct marker geometry keeps the two
+   support estimates legible even when they cross. */
+#waterGauge{
   grid-column:1/-1;min-width:0;font-size:14px;font-variant-numeric:tabular-nums;
-  padding-bottom:4px;line-height:1.25;white-space:nowrap
+  padding-bottom:5px;line-height:1.25;white-space:nowrap;--water:#82fff0;--gold:#ffd26e;
 }
-.foilLabels{display:flex;justify-content:space-between;align-items:baseline;gap:3px}
-.foilFlow{color:#85fff1}
-.foilEstimate{color:#ffcf6d}
-.foilLabels b{font-size:1.08em;font-weight:800}
-.foilTrack{position:relative;height:6px;border-radius:6px;background:#021931a8;margin-top:5px;box-shadow:inset 0 0 0 1px #aff3ff45}
-#foilFill{display:block;height:100%;background:linear-gradient(90deg,#28b8c8,#82fff0);border-radius:6px;transform-origin:left;transform:scaleX(0)}
-#foilMark{position:absolute;top:-3px;bottom:-3px;width:3px;transform:translateX(-50%);border-radius:2px;background:#ffc453;box-shadow:0 0 0 1px #523712}
-.foilShort,#foilFlight:empty{display:none}
+.waterLabels{display:flex;justify-content:space-between;align-items:baseline;gap:4px}
+.waterFlow{color:var(--water)}
+.waterLabels b{font-size:1.08em;font-weight:800}
+#foilEstimate,#planeEstimate{text-transform:uppercase;font-size:.91em;letter-spacing:.3px}
+#foilEstimate{color:var(--gold)}
+#planeEstimate::before,#foilEstimate::before,.waterTrack i:not(#waterFill){
+  content:"";display:inline-block;width:7px;height:7px;border-radius:1px;background:currentColor;
+  outline:1.5px solid #07314a;transform:rotate(45deg);margin:0 6px 1px 2px
+}
+#foilEstimate::before,.waterTrack i#foilMark{border-radius:100%;width:8px;height:8px}
+.waterTrack{position:relative;height:7px;border-radius:6px;background:#021931a8;margin-top:5px;box-shadow:inset 0 0 0 1px #aff3ff45}
+#waterFill{display:block;height:100%;background:linear-gradient(90deg,#28b8c8,var(--water));border-radius:6px;transform-origin:left;transform:scaleX(0)}
+.waterTrack i:not(#waterFill){margin:0;position:absolute;top:50%;transform:translate(-50%,-50%) rotate(45deg);width:8px;height:8px}
+.waterTrack i#foilMark{color:var(--gold)}
+#speedTarget{font-variant-numeric:tabular-nums}
+#foilDepth{white-space:nowrap}
+#foilDepth #depthLabel{text-transform:lowercase}
+#foilDepth b{color:#92ffff}
+#contactReading:not([hidden])+#foilDepth{margin-left:5px;padding-left:8px;border-left:1px solid #ceffff55}
+
+.ridePanel:has(#waterGauge:not([hidden])){grid-template-columns:max-content 1fr}
+.ridePanel:has(#waterGauge:not([hidden])) :is(.stats,#trimPanel){grid-column:1/-1}
+.ridePanel:has(#waterGauge:not([hidden])) #speedTarget{align-self:center}
 @media(pointer:coarse),(max-width:780px),(max-height:550px){
-  #foilGauge{font-size:12px;margin-top:1px}
-  .foilTrack{height:5px;margin-top:3px}
-  #foilMark{top:-2px;bottom:-2px}
-}
-@media(pointer:coarse) and (max-width:655px){
-  #foilGauge{font-size:11px}
+  #waterGauge{font-size:12px;margin-top:1px}
+  .waterTrack{height:5px;margin-top:4px}
+  #foilEstimate,#planeEstimate{letter-spacing:0}
+  .waterTrack i:not(#waterFill){width:7px;height:7px}
+  #planeEstimate::before,#foilEstimate::before{margin-right:4px;width:6px;height:6px}
 }
 @media(pointer:coarse) and (orientation:landscape) and (max-height:365px){
-  #foilGauge{margin-top:0;padding-bottom:3px}
+  #waterGauge{margin-top:0;padding-bottom:3px}
 }
-
 @media(pointer:coarse) and (orientation:landscape) and (max-height:310px){
-  body[data-mode=play]:has(#trimPanel:not([hidden])) .controls #stance{bottom:var(--bs);width:84px;height:84px}
+  body[data-mode=play] .controls #stance{bottom:var(--bs);width:84px;height:84px}
 }
-
-.ridePanel:has(#foilGauge:not([hidden])){grid-template-columns:max-content 1fr}
-.ridePanel:has(#foilGauge:not([hidden])) :is(.stats,#trimPanel){grid-column:1/-1}
-.ridePanel:has(#foilGauge:not([hidden])) #speedTarget{align-self:center}
-@media(pointer:coarse){
-  body:has(#foilGauge:not([hidden])) .face{top:calc(var(--ts) + 152px)}
+@media(max-width:730px){
+  .stats .metric span{letter-spacing:1px}
+  #waterGauge{font-size:11px}
+  #foilEstimate>span,#planeEstimate>span{display:none}
 }
-@media(pointer:coarse) and (orientation:portrait){
-  body:has(#foilGauge:not([hidden])) .face{top:max(calc(var(--ts) + 200px),calc(33dvh + 40px))}
-  body:has(#foilGauge:not([hidden])) .face .level{height:clamp(21px,calc(100dvh - 440px),111px)}
+@media(pointer:coarse) and (max-width:655px){
+  body[data-mode=play] .stats{padding-inline:7px}
+  #waterGauge{font-size:10px}
+  #planeEstimate,#foilEstimate{font-size:.89em}
+  #rideSetup{margin-inline:-4px}
 }
-@media(pointer:coarse) and (max-width:730px){
-  .stats:has(#foilGauge:not([hidden])) .metric span{letter-spacing:1px}
-  .foilLong{display:none}
-  .foilShort{display:inline}
-}
-@media(pointer:coarse) and (max-width:535px) and (orientation:landscape){
-  body[data-mode=play] .stats:has(#foilGauge:not([hidden])){padding-inline:6px}
-  #foilGauge{font-size:10px}
+@media(pointer:coarse) and (orientation:landscape) and (max-height:345px){
+  #speedTarget:has(#foilDepth:not([hidden])){display:block}
 }
 /* The expanded chart sits below the foil readings on narrow phones. */
 @media(pointer:coarse) and (orientation:portrait) and (max-width:460px){
-  body:has(#foilGauge:not([hidden])) #gps[aria-expanded=true]{top:calc(var(--ts) + 196px)}
+  body:has(#waterGauge:not([hidden])) #gps[aria-expanded=true]{top:calc(var(--ts) + 196px)}
 }
 @media(pointer:coarse) and (orientation:portrait) and (max-height:530px){
-  body:has(#foilGauge:not([hidden])) #gps[aria-expanded=true]{height:70px}
+  body:has(#waterGauge:not([hidden])) #gps[aria-expanded=true]{height:70px}
 }
 @media(pointer:coarse) and (orientation:landscape) and (max-height:308px) and (max-width:555px){
   body[data-mode=play] #gps[aria-expanded=true]{top:calc(var(--ts) + 49px);right:calc(var(--rs) + 65px);width:90px;height:82px}
 }
 
 /* One active layer, with a single way back from help. */
-body:has(dialog[open]) main>:is(nav,.launch,.brand,.controls,.ridePanel,.face,#gps,#bearing,#warning,#status,#skip){visibility:hidden}
+body:has(dialog[open]) main>:is(nav,.launch,.brand,.controls,.ridePanel,#gps,#bearing,#warning,#status,#skip){visibility:hidden}
 body #sheet[open]:has(#close[hidden]) .eyebrow{margin-right:0}
 body #sheet[open][data-card=help]{
   width:min(800px,96vw);padding:clamp(16px,3.2dvh,30px);
@@ -455,11 +458,7 @@ body #sheet[open][data-card=help] #guide .keys{margin:14px 0 0;color:#ffcb61;fon
 /* Instruments share the trim row and don't intercept camera gestures. */
 #powerGauge{pointer-events:auto;touch-action:manipulation;padding:0 0 0 8px;border:0;border-left:1px solid #ffffff40;border-radius:0;background:none;display:block;box-shadow:none}
 #powerGauge canvas{display:block;position:static;inset:auto;width:154px;height:auto}
-#gripForce{position:fixed;top:0;left:0;pointer-events:none;transform-origin:left center;height:3px;filter:drop-shadow(0 1px 2px #012338);background:currentColor;border-radius:5px}
-#gripForce:before,#gripForce:after{content:'';display:block;position:absolute;top:50%;transform:translateY(-50%)}
-#gripForce:before{left:-4px;width:5px;height:5px;border-radius:50%;border:2px solid white;background:#0c2b48}
-#gripForce:after{right:-6px;border:6px solid transparent;border-left:10px solid currentColor;border-right:0}
-body:not([data-mode=play]) #gripForce,body:has(dialog[open]) #gripForce,#gripForce[hidden],#powerGauge[hidden]{display:none}
+#powerGauge[hidden]{display:none}
 @media (max-width:860px),(max-height:520px){
   #trimPanel{gap:6px}
   #powerGauge{padding-left:5px}
@@ -513,7 +512,7 @@ body:not([data-mode=play]) #gripForce,body:has(dialog[open]) #gripForce,#gripFor
     width:100%;min-width:0;border-radius:12px 12px 0 0;background:transparent;
     padding-bottom:2px;line-height:1.1;border-bottom:1px solid #ccffff3b;backdrop-filter:none;
   }
-  .ridePanel:has(#trimPanel:not([hidden])) #foilGauge{font-size:11px;margin-top:0;line-height:1.1}
+  .ridePanel:has(#trimPanel:not([hidden])) #waterGauge{font-size:11px;margin-top:0;line-height:1.1}
   .ridePanel:has(#trimPanel:not([hidden])) #readout{
     grid-column:1;grid-row:2;align-self:end;padding-left:10px;max-width:100%;
   }
@@ -524,7 +523,9 @@ body:not([data-mode=play]) #gripForce,body:has(dialog[open]) #gripForce,#gripFor
   .ridePanel:has(#trimPanel:not([hidden])) #speedTarget{
     display:block;grid-column:1;grid-row:3;align-self:start;padding:2px 0 0 10px;letter-spacing:0;white-space:nowrap;
   }
-  .ridePanel:has(#foilGauge:not([hidden])) #trimPanel{
+  .ridePanel:has(#trimPanel:not([hidden])) .depthPrefix{display:none}
+  .ridePanel:has(#trimPanel:not([hidden])) #foilDepth #depthLabel{text-transform:none}
+  .ridePanel:has(#waterGauge:not([hidden])) #trimPanel{
     grid-column:2;grid-row:2/4;align-self:stretch;display:flex;gap:6px;
     margin:0;padding:0 3px 0 6px;background:none;box-shadow:none;
   }
@@ -545,12 +546,12 @@ body:not([data-mode=play]) #gripForce,body:has(dialog[open]) #gripForce,#gripFor
   .windReading{width:56px}
   #sheetBar{width:23px}
 }
-@media(pointer:coarse) and (orientation:landscape) and (max-width:810px){
+@media(pointer:coarse) and (orientation:landscape) and (max-width:835px){
   #powerGauge canvas{display:none}
   .powerSummary{display:grid;justify-items:start;gap:1px;white-space:nowrap;line-height:1.14;font-size:10px;color:#83faf0;text-transform:uppercase;letter-spacing:.4px}
   .powerSummary b{font-size:12px;color:white;letter-spacing:0;text-transform:none}
   #powerGauge{min-width:60px;padding:0 6px}
-  .ridePanel:has(#foilGauge:not([hidden])) #trimPanel{gap:4px}
+  .ridePanel:has(#waterGauge:not([hidden])) #trimPanel{gap:4px}
 }
 @media(pointer:coarse) and (orientation:landscape) and (max-width:670px){
   body[data-mode=play] .ridePanel:has(#trimPanel:not([hidden])){--wingWidth:max(242px,43vw)}
@@ -569,30 +570,38 @@ body:not([data-mode=play]) #gripForce,body:has(dialog[open]) #gripForce,#gripFor
 @media(pointer:coarse) and (orientation:landscape) and (max-height:345px){
   .ridePanel:has(#trimPanel:not([hidden])) .metric strong{font-size:17px}
   .ridePanel:has(#trimPanel:not([hidden])) .metric span{font-size:8px}
-  .ridePanel:has(#trimPanel:not([hidden])) #foilGauge{font-size:10px;padding-bottom:2px}
+  .ridePanel:has(#trimPanel:not([hidden])) #waterGauge{font-size:10px;padding-bottom:2px}
 }
 @media(pointer:coarse) and (orientation:landscape) and (max-height:308px) and (max-width:570px){
   body[data-mode=play]:has(#trimPanel:not([hidden])) #gps[aria-expanded=true]{right:calc(var(--rs) + 184px)}
 }
 
 /* Debug field. No permanent addition to the playing controls. */
-#flowToggle{
+:is(#flowToggle,#polarToggle){
  float:right;gap:5px;padding:5px 10px;min-height:37px;margin:4px 0;
  border:1px solid #8adbd4a3;border-radius:10px;background:#093149;
  font-weight:700;font-size:14px;color:#d5faf6}
 #flowToggle svg{width:19px;height:19px}
-#flowToggle[aria-pressed=true]{background:#95f4ea;color:#042535}
-#flowToggle[aria-pressed=true]:after{content:"✓"}
+:is(#flowToggle,#polarToggle)[aria-pressed=true]{background:#95f4ea;color:#042535}
+:is(#flowToggle,#polarToggle)[aria-pressed=true]:after{content:"✓"}
 #sheet[data-card=pause] #result{clear:both}
 #flowKey{
  position:fixed;left:50%;transform:translateX(-50%);top:var(--ts,3vh);
  padding:6px 11px;display:grid;gap:3px;background:#031f36e0;border:1px solid #c9f8ff50;
  color:white;border-radius:12px;pointer-events:none;text-align:center;font-size:13px;
  line-height:1.2;font-weight:700;white-space:nowrap}
-#flowKey>span span{color:#bcdbe3;font-weight:500}
+#flowOptions{clear:both;display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0}
+#flowOptions select{
+  min-width:0;border:1px solid #8adbd4a3;border-radius:9px;
+  color:#dcffff;background:#093149;font:inherit;font-weight:600;font-size:15px;
+  height:38px;padding:0 6px;cursor:pointer}
+@media(max-height:460px),(max-width:530px){
+  #flowOptions{gap:4px;margin:3px 0}
+  #flowOptions select{height:30px;font-size:12px;padding:0 2px}
+}
 .flowScale{display:flex;align-items:center;gap:5px;font-size:12px}
-.flowScale i{height:5px;flex:1;min-width:30px;border-radius:1em;background:linear-gradient(90deg,#54efff,#ffdc54)}
-.flowScale i:last-of-type{background:linear-gradient(90deg,#ffdc54,#ff543c)}
+.flowScale i{height:5px;flex:1;min-width:30px;border-radius:1em;background:linear-gradient(90deg,#83dcff,#29f6ab 37.5%,#ffde50)}
+.flowScale i:last-of-type{background:linear-gradient(90deg,#ffde50,#ff9236,#ff5064)}
 .flowScale b:first-child{color:#54efff}
 .flowScale b:nth-child(3){color:#ffdc54}
 .flowScale b:last-child{color:#ff9c86}
@@ -604,7 +613,7 @@ body:has(dialog[open]) #flowKey,body:is([data-mode=fall],[data-mode=end]) #flowK
  #flowKey{font-size:11px;padding:4px 8px;gap:1px}
  .flowScale{font-size:10px}
  .flowScale i{height:4px;min-width:20px}
- #flowToggle{min-height:32px;font-size:12px;margin:0;padding:3px 7px}
+ :is(#flowToggle,#polarToggle){min-height:32px;font-size:12px;margin:0;padding:3px 7px}
  #flowToggle svg{height:15px;width:15px}
 }
 @media(max-width:899px),(pointer:coarse){
@@ -612,7 +621,35 @@ body:has(dialog[open]) #flowKey,body:is([data-mode=fall],[data-mode=end]) #flowK
  body[data-mode=play]:has(#flowKey:not([hidden])) #warning{bottom:calc(max(6px,env(safe-area-inset-bottom)) + 42px)}
 }
 @media(max-width:740px){
- #flowKey>span span,#flowToggle svg{display:none}
+ #flowToggle svg{display:none}
  .flowScale{gap:3px}
  .flowScale i{min-width:16px}
+}
+
+#polarToggle{margin-left:6px}
+#forcePolars{
+ position:fixed;inset:auto var(--rs,3vw) auto auto;pointer-events:none;
+ top:calc(var(--ts,4vh) + 57px);width:clamp(196px,19vw,244px);height:min(28vh,208px);
+ border-radius:15px;background:linear-gradient(155deg,#072c43ed,#031a31df);
+ box-shadow:0 4px 16px #00192938,inset 0 0 0 1px #d5f8ff4a}
+#forcePolars[data-plots="2"]{height:min(49vh,374px)}
+body:has(#forcePolars:not([hidden])) #gps,body:has(dialog[open]) #forcePolars{display:none}
+@media(max-height:660px),(pointer:coarse),(max-width:800px){
+ body:has(#forcePolars:not([hidden])) #bearing{display:none}
+ #forcePolars{width:min(32vw,210px);height:min(32vh,182px)}
+ #forcePolars[data-plots="2"]{height:min(54vh,295px)}
+}
+@media(pointer:coarse) and (orientation:landscape){
+ #forcePolars,#forcePolars[data-plots="2"]{
+  top:calc(var(--ts) + 48px);height:min(185px,calc(100dvh - var(--dial) - var(--ts) - var(--bs) - 57px))}
+ #forcePolars[data-plots="2"]{width:min(39vw,338px)}
+}
+@media(orientation:portrait){
+ #forcePolars,#forcePolars[data-plots="2"]{top:calc(var(--ts,3vh) + 175px);width:min(40vw,200px);height:min(24vh,154px)}
+ #forcePolars[data-plots="2"]{height:min(38vh,280px)}
+}
+
+@media(pointer:fine) and (max-width:899px){
+ body[data-mode=play] #flowKey{bottom:calc(6vh + 64px)}
+ body[data-mode=play]:has(#flowKey:not([hidden])) #warning{bottom:calc(6vh + 106px)}
 }

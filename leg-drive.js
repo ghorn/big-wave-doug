@@ -1,0 +1,52 @@
+// h is the rider's vertical extension relative to the board. In board
+// coordinates the internal reaction is -m_rider/M * h''. Propulsion
+// still requires an external horizontal load from water, air or tow.
+import {boardMass,mass} from './draft.js';
+const {max,min,exp}=Math;
+const clamp=(x,a,b)=>min(b,max(a,x));
+
+export function legDrive(s,dt,power,back){
+  const wing=s.wing&&!s.flagged;
+  const planted=!s.kick&&!s.footGap;
+  const ready=planted&&s.wantStand&&s.stand>.9&&!s.driver;
+
+  // Catch even a one-frame tap. A continuous press from the paddle or
+  // tow phase remains ordinary trim until the rider shifts again.
+  const input=wing?0:back?(s.wing?0:-1):power?1:0;
+  if(!ready||wing){
+    s.footPress=0;s.pressTime=0;
+  }else if(input&&input!==s.footInput){
+    s.footPress=input;s.pressTime=.23;
+  }else if(!input&&!s.pressTime)s.footPress=0;
+  s.footInput=input;
+  s.pressTime=max(0,(s.pressTime||0)-dt);
+
+  // A pull loads the legs near takeoff. Let the hands take over as
+  // dynamic pressure builds. Average through chop and gusts. Without
+  // the wing, keep deliberate leg strokes effective farther up the range.
+  if(s.foilStall!=null){
+    const ratio=max(0,s.foilForward)/max(.1,s.foilStall);
+    s.legFlow=ratio+((s.legFlow??ratio)-ratio)*exp(-5*dt);
+  }
+  const gain=1/(1+((s.legFlow||0)/(wing?1.36:2.5))**6);
+  const command=wing?s.handPull:s.footPress||0;
+  // Adapt to steady trim BEFORE scaling by speed, so crossing stall
+  // while holding a key cannot manufacture a new stroke.
+  const old=!ready||s.legWing!==undefined&&s.legWing!==wing?command:s.legBias??0;
+  const drive=(command-old)*gain;
+  s.legWing=wing;
+  s.legBias=command+(old-command)*exp(-3*dt);
+
+  // Tuned joint travel, rates and effort, in metres and seconds.
+  // Limit downward acceleration during flexion to less than gravity.
+  const target=clamp(.225*drive,-.14,.065);
+  const h=s.legExtension||0,v=s.legRate||0;
+  const a=clamp(225*(target-h)-22*v,-9,18);
+  const rate=clamp(v+a*dt,-1.35,1.45);
+  s.legExtension=h+.5*(v+rate)*dt;
+  s.legRate=rate;
+  s.legY=planted?-(1-boardMass(s)/(s.board.kg||mass))*(rate-v)/dt:0;
+  // Lead the servo on extension, unload on flexion. This biases its
+  // incidence request only. Actual pitch and lift still have to respond.
+  s.pumpTrim=ready?clamp(drive+.5*rate,-1,1):0;
+}

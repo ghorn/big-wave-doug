@@ -8,7 +8,9 @@ export function sample(s,steer,power,toggle=false,back=false){
   // Keep the original local frame for replay. The shore frame uses
   // +X toward viewer right when looking seaward from the beach.
   const hand=s.handedness,r=section(0,s,true);
-  return {t,stage,end,hand,deckG:s.deckG,negativeTime:s.negativeTime,footGap:s.footGap,footSpeed:s.footSpeed,replant:s.replant,body:s.body,bodyboard:s.bodyboard,float:!!s.float,sip:s.sip||0,glass:s.glass?Array.from(s.glass):undefined,brake:s.brake||0,lead:s.lead,timeOfDay:s.timeOfDay,open:s.open,foil:s.foil,wing:s.wing,tow:s.tow,rope:s.rope?{...s.rope}:null,
+  return {t,stage,end,hand,twist:s.airTwist||0,twistRate:s.twistRate||0,deckG:s.deckG,negativeTime:s.negativeTime,footGap:s.footGap,footSpeed:s.footSpeed,replant:s.replant,body:s.body,bodyboard:s.bodyboard,float:!!s.float,sip:s.sip||0,glass:s.glass?Array.from(s.glass):undefined,brake:s.brake||0,lead:s.lead,timeOfDay:s.timeOfDay,open:s.open,foil:s.foil,wing:s.wing,tow:s.tow,rope:s.rope?{...s.rope}:null,
+    legExtension:s.legExtension,legRate:s.legRate,legY:s.legY,pumpTrim:s.pumpTrim,
+    forcesLbf:s.inspectForces&&s.forceSample?Object.fromEntries(Object.entries(s.forceSample).map(([k,p])=>[k,p&&{...p}])):undefined,
     wingSide:s.wingSide,wingTravel:s.wingTravel,footSide:s.footSide,changeTime:s.changeTime,gripPower:s.gripPower,
     flagFraction:s.flagFraction,rearReach:s.rearReach,handPull:s.handPull,pullRate:s.pullRate,pumpPower:s.pumpPower,handForce:s.wingNewtons?.length()||0,
     sheeting:s.sheeting,pump:s.pump,foilWet:s.foilWet,foilDepth:s.foilDepth,foilLift:s.foilLift,foilBank:s.foilBank,

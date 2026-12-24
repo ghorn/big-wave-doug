@@ -8,6 +8,44 @@ use core::{
     slice,
 };
 
+// Distance from the low point back to the level of the lagoon.
+// Trough-relative coordinates. A fitted length, not surveyed bathymetry.
+pub const REEF_RUN: f64 = 42.;
+#[no_mangle]
+pub extern "C" fn reef_run() -> f64 { REEF_RUN }
+
+// Split the seaward shoulder into a short crown and a much broader
+// incoming swell. The old single Gaussian made the crest an isolated
+// mound. Both terms have zero slope at the join. At full drawdown
+// the broad term has a gently rolled, nearly level upper shelf.
+fn bench(d: f64, u: f64, h: f64, cap: f64, datum: f64) -> (f64, f64) {
+    // Carry the unbroken set *behind* the peel. Using only the local
+    // crest height here extrudes the spent section's cliff out to sea.
+    let width = 64.;
+    let q = d / width;
+    let draw = (datum / 3.).clamp(0., 1.);
+    let flat = 0.78 * draw;
+    let shoal = 1. - smooth(((u - 37.).abs() - 50.) / 92.);
+    let broad = 1.58 * datum * shoal;
+    let height = broad * exp(-q * q * (1. - flat + flat * q * q));
+    // Match the incoming swell profile as drawdown first develops
+    // and again as the water levels equalize. Use these same length
+    // scales in the derivative for the normal and spray.
+    let initial = 19. * sqrt((h + 2.) / 8.);
+    let bend_width = initial + (17. - initial) * draw;
+    let lip_width = initial + (9. - initial) * draw;
+    let b = 1. / (bend_width * bend_width);
+    let l = 1. / (lip_width * lip_width);
+    let bend = (2. * h - datum - broad) * exp(-d * d * b);
+    let lip = cap * exp(-d * d * l);
+    let slope = height * (2. * q / width) * (1. - flat + 2. * flat * q * q)
+        + 2. * d * (bend * b + lip * l);
+    (datum + height + bend + lip, slope)
+}
+#[no_mangle]
+pub extern "C" fn reef_bench(d: f64, u: f64, h: f64, cap: f64, datum: f64) -> f64 {
+    bench(d, u, h, cap, datum).0
+}
 const WIDTH: usize = 321;
 const TROUGH: usize = 39;
 const BASE: usize = TROUGH + 24;
@@ -325,7 +363,7 @@ impl Column {
         let scale = sqrt((self.h + 2.) / 8.);
         let cap = smooth((self.shape - 0.41) / 0.31) * scale
             * (0.41 + (0.64 + 0.64 * self.slab) * self.breaking);
-        let width = (if self.datum != 0. { 27. } else { 19. }) * scale;
+        let width = 19. * scale;
         let q = positive(crest - z) / width;
         let rise = (2. * self.h + cap - self.datum) * exp(-(q * q));
         let chop = 0.073 * sin(0.7 * u - 1.2 * z + age * 2.13)
@@ -338,6 +376,10 @@ impl Column {
             let root = 1. + 1.6 * c * c;
             let y = self.h * (2. - 0.58 * c * c) + cap / root;
             let slope = -c * (1.16 * self.h + 3.2 * cap / (root * root)) / self.jet_slope();
+            return (y + chop, slope, y);
+        }
+        if self.datum > 0. {
+            let (y, slope) = bench(crest - z, u, self.h, cap, self.datum);
             return (y + chop, slope, y);
         }
         (self.datum + rise + chop, 2. * q * rise / width, self.datum + rise)
@@ -380,7 +422,7 @@ impl Column {
             run = -8. * a + (8. - base) * a / (1. + 4. * a * a);
             z = self.rz + run;
             let v = z + t * 4.;
-            let q = sat((z - self.rz) / 24.);
+            let q = sat((z - self.rz) / REEF_RUN);
             let flat = self.datum * (q * q * q * (10. + q * (6. * q - 15.)));
             y = flat
                 + (0.13 * sin(z * 1.04 + 0.32 * u + t * 2.)

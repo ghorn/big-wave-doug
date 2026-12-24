@@ -156,10 +156,10 @@ async function check(browser,width,height,touch){
     const surfDraft={location:'Pipeline',surfer:'Fabriel',gear:'Hydrofoil',launch:'Tow in',time:'Dawn'};
     await overview('break',surfDraft);
     await tap(mode('open'));
-    await overview('open',{...ocean,location:'Crissy Field',weather:'23 kt'});
+    await overview('open',{...ocean,surfer:'Fabriel',location:'Crissy Field',weather:'23 kt'});
     await capture('open');
     await pickSpot('open','third');
-    await overview('open',ocean);
+    await overview('open',{...ocean,surfer:'Fabriel'});
     await pickSurfer(1);
     await setOption('gear','surf');
     await overview('open',{location:'3rd Ave',surfer:'Old Fat Laird',gear:'Surfboard · Tow in',time:'Sunset',weather:'22 kt'});
@@ -174,7 +174,7 @@ async function check(browser,width,height,touch){
     await pickSurfer(1);
     await overview('open',openDraft);
     await tap(mode('break'));
-    await overview('break',surfDraft);
+    await overview('break',{...surfDraft,surfer:'Old Fat Laird'});
     await tap(mode('open'));
     await overview('open',openDraft);
     assert.deepEqual(await saved(),initial);
@@ -202,13 +202,13 @@ async function check(browser,width,height,touch){
     await overview('open',applied);
     assert(!await page.isVisible('#confirmBreak'));
     await tap(mode('break'));
-    await overview('break',defaults);
+    await overview('break',{...defaults,surfer:'Fabriel'});
     await pickSpot('break','pipeline');
-    await overview('break',{...defaults,location:'Pipeline'});
+    await overview('break',{...defaults,location:'Pipeline',surfer:'Fabriel'});
     await setOption('gear','foil');
     await setOption('launch','tow');
     await tap('#confirmBreak');
-    await title('Pipeline','Uncle Doug','Hydrofoil','Tow in');
+    await title('Pipeline','Fabriel','Hydrofoil','Tow in');
     await tap('#openSetup');
     await tap(mode('open'));
     await overview('open',applied);

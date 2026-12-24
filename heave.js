@@ -15,6 +15,7 @@ import {wasm,begin,end} from './native.js';
 import {waterline,loungeHull,loungeHalfLength} from './hull.js';
 import {equilibrium} from './foil.js';
 import {equipment} from './equipment.js';
+import {waterForces} from './force-sample.js';
 import {trackLoad} from './balance.js';
 const {sin,cos,max,min,abs,exp}=Math;
 const gravity=new V(0,-g,0);
@@ -184,7 +185,7 @@ function sample(s,q,pos,velocity,dt,finish){
   const start=begin();
   wasm.physics_step(+finish,dt,riderMode(s),s.board.kg||mass,s.board.length||2.3,s.foam,s.stand,
     row.deck,row.volume,row.patch,row.moment,wg,b.contact,f.load,depth,keel,levels.highest,vn,
-    n.x,n.y,n.z,external?.x??0,external?.y??0,external?.z??0,e?.moment??0,
+    n.x,n.y,n.z,external?.x??0,(external?.y??0)+(s.legY||0),external?.z??0,e?.moment??0,
     p.x,p.y,p.z,v.x,v.y,v.z,s.turn,s.angular,q.angular);
   end('physics.step',start);
   if(!finish)return {q};
@@ -202,6 +203,10 @@ function integrate(s,start,dt){
     vx:a.vx,va:a.va,turn:physics[57],angular:physics[58]};
   const w=sample(s,mid,new V().fromArray(physics,48),new V().fromArray(physics,51),dt,true);
   const {q,f,b,line,normal,touch,e}=w;
+  // The deck coordinate includes the reaction to a moving rider. Keep
+  // balance and contact referenced to the combined external acceleration.
+  if(s.legY)w.force.y-=s.legY;
+  if(s.inspectForces&&!s.forecast)s.forceSample=waterForces(s,w,physics);
   const next={weather:a.weather,x:q.x+h*q.vx,a:q.a+h*q.va,t:a.t+dt,
     vx:a.vx,va:a.va,turn:physics[57],angular:physics[58]};
   s.position=new V().fromArray(physics,48);s.velocity=new V().fromArray(physics,51);
@@ -271,6 +276,7 @@ function integrate(s,start,dt){
   work.thrust+=physics[62];work.drag+=physics[63];work.yaw+=physics[64];
   if(e){
     const avg=new V().fromArray(physics,54);
+    if(s.legY)work.legs=(work.legs||0)+s.legY*avg.y*dt;
     work.foil=(work.foil||0)+avg.dot(e.foil)*dt;
     work.wing=(work.wing||0)+avg.dot(e.wing)*dt;
     work.tow=(work.tow||0)+avg.dot(e.towForce)*dt;

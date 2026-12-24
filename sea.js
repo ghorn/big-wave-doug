@@ -81,7 +81,8 @@ export function receivingHeight(r,s,z){
 // The flats stretch to the horizon. Their coarser rows span several metres
 // far out, so sampling the unsimplified chop can put a slow board well
 // above or below the rendered water. Match the mesh between these rows.
-const trough=39, flats=Array.from({length:trough+1},(_,i)=>{
+export const trough=39;
+const flats=Array.from({length:trough+1},(_,i)=>{
   const v=(i-trough)/trough;
   return v*(2.4+47*v**6);
 });
@@ -147,7 +148,7 @@ varying float vRearZ; varying vec2 vJet; varying vec3 vn;
 varying vec4 vField; varying vec2 vCap; varying vec3 vHit;
 uniform vec3 board;
 uniform float wash;
-uniform float formation;
+uniform float formation,reefSlab;
 uniform float advance;
 // Wind chop, spill fraction, nominal scale and lip impact position.
 uniform vec4 surf;
@@ -474,6 +475,21 @@ void main(){
   // while slanting light barely reaches under the pitching lip.
   float residue=(1.-.58*coastMix.x)*plume*washline*sat(.59*ribbons+.37*threads+.54*veins+.23*fleck.r);
   water=mix(water,white,(1.-shoulder)*sat(.55*residue+.39*curtain*(.52+.45*filament)));
+  // The dense Tahitian roof screens the sky. Use the live pitching
+  // fraction and position along the face to leave the open face reflective
+  // and the broken edge luminous. Keep foam and the wake legible.
+  if(reefSlab>.5){
+    float clearWater=(1.-sat(foam))*(1.-sat(2.*wakeEnergy));
+    float shadow=over*smoothstep(-.72,1.04,a)*(1.-smoothstep(2.25,3.4,a));
+    vec3 pool=seaLight(vec3(.004,.065,.12))+.56*water;
+    water=mix(water,pool,clearWater*(.35*face+.52*sat(shadow)));
+    water*=1.-.44*shadow*clearWater;
+    // The chamber is sheltered from short cross chop. Fade the
+    // highlights into the blue face before the lip starts to feather.
+    float glaze=clearWater*(1.-shoulder)*smoothstep(-1.3,.74,a)*(1.-smoothstep(2.3,3.2,a));
+    vec3 blueGlass=seaLight(mix(vec3(.004,.028,.06),vec3(.015,.17,.32),lit*(1.-.75*shadow)));
+    water=mix(water,blueGlass,glaze*(.20+.28*over));
+  }
   float subsurface=barrel*(1.-smoothstep(2.03,2.90,a));
   water*=1.-.22*subsurface*(.62+.51*beam.x)*(1.-sat(foam));
   // Distant spray merges with its own shadow before disappearing
@@ -539,7 +555,7 @@ export function makeSea(scene,land){
     deepTint:{value:new T.Vector3(1,1,1)},foamTint:{value:new T.Vector3(1,1,1)},
     waterField:{value:waterField},fieldLeft:{value:0},
     time:{value:0},travel:{value:0},shoreSpeed:{value:0},sprayFocus:{value:new T.Vector3()},lead:{value:0},board:{value:new T.Vector3()},
-    trail:{value:trail},boardA:{value:0},backWake:{value:0},throughJet:{value:0},frameHeight:{value:720},kickOut:{value:0},boardAxis:{value:new T.Vector2()},wash:{value:0},formation:{value:1},
+    trail:{value:trail},boardA:{value:0},backWake:{value:0},throughJet:{value:0},frameHeight:{value:720},kickOut:{value:0},boardAxis:{value:new T.Vector2()},wash:{value:0},formation:{value:1},reefSlab:{value:0},
     railWash:{value:new T.Vector3()},
     uNoise:{value:oceanNoise()}, uSun:{value:new T.Vector3(-1,.17,.06).normalize()},
     coast:{value:map},shoreHand:{value:activeBreak().hand}
@@ -611,6 +627,7 @@ export function makeSea(scene,land){
     const breaker=section(-s.pocket,s);
     const waterState=plunge(s);
     uniforms.surf.value.set(wind,spillFraction,s.height/12,breaker.rz);
+    uniforms.reefSlab.value=+(id==='teahupoo');
     uniforms.coastMix.value.set(+(id==='nazare'),+(id==='mavericks'),+(id==='wedge'),+(id==='pipeline'||id==='teahupoo'));
     uniforms.advance.value=activeBreak().advance||0;
     uniforms.skyTint.value.set(...sky);

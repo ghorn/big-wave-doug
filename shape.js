@@ -36,7 +36,8 @@ export function boreFraction(r,developed){
 // Teahupoʻo has a deep drawdown under a broad, high offshore shelf.
 // Use the trough as the common vertical datum. Return to sea level on
 // the lagoon side and let a secondary shoulder travel up the face.
-export const flatWater=(z,r)=>r.datum?r.datum*fade(z/24):0;
+const reefRun=wasm.reef_run();
+export const flatWater=(z,r)=>r.datum?r.datum*fade(z/reefRun):0;
 export const stepSlope=(a,r)=>r.shelf?-.59*r.shelf*(sin(2*a)*sin(3*a)+3*sin(a)**2*cos(3*a)):0;
 // Horizontal displacement from the trough. The second harmonic sets
 // the face steepness. The squared sine moves the ledge up/down the face.
@@ -80,10 +81,10 @@ export function slopeAt(a,r) {
   if(a<=0){
     const base=r.shape*r.rz+(1-r.shape)*r.width+r.arc;
     const len=8+(base-8)*(1-4*a*a)/(1+4*a*a)**2;
-    const q=min(1,runout(a,r)/24),slope=r.datum?30*r.datum/24*q*q*(1-q)**2:0;
+    const q=min(1,runout(a,r)/reefRun),slope=r.datum?30*r.datum/reefRun*q*q*(1-q)**2:0;
     const scale=Math.hypot(1,slope);
     return {sine:-slope/scale,cosine:1/scale,radius:len*scale,
-      curvature:r.datum?60*r.datum/24**2*q*(1-q)*(1-2*q)/scale**3:0};
+      curvature:r.datum?60*r.datum/reefRun**2*q*(1-q)*(1-2*q)/scale**3:0};
   }
   if(a>PI&&r.spillAge!=null){
     const delta=a-PI,z=backScale(r),y=backHeight(delta,r);

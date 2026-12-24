@@ -37,7 +37,7 @@ async function run(browser,touch){
   const a=await tick(530);
   assert(a.wing&&a.handPull>.98&&a.sheeting>.98);
   if(!touch){
-    assert.equal(await page.getAttribute('#flag','aria-keyshortcuts'),'ArrowUp');
+    assert.equal(await page.getAttribute('#flag','aria-keyshortcuts'),'ArrowUp W');
     assert.equal(await page.getAttribute('#pump','aria-keyshortcuts'),'E');
     await key.press('g');
     assert.equal(await page.getAttribute('#flag','aria-pressed'),'false');
@@ -82,7 +82,8 @@ async function run(browser,touch){
   assert(report.strokes===1&&report.maxPull>.68&&report.first>.25&&report.first<.65&&report.peak>20);
   // Regrip without the extra pump remains available.
   await flag();assert((await tick(90)).flagged);
-  await flag();const f=await tick(120);
+  if(touch)await page.tap('#flag');else await page.click('#flag');
+  const f=await tick(120);
   assert(!f.flagged&&f.handPull<.01&&f.gripPower>.95);
   // Holding after a regrab maintains a sheeted wing with no auto-pumping.
   await flag();await tick(90);await down();const g=await tick(208);

@@ -91,7 +91,7 @@ export function aero(s,velocity,nose,across,up){
   wasm.foil_aero(w.angle*PI/180,w.wind*knot,s.board?.kg||mass,s.stand,
     !!s.flagged,s.pullRate||0,s.sheeting,s.wingSide,s.gripPower);
   return {wing:V().fromArray(loadBuffer),wingSide:loadBuffer[3]||s.wingSide,apparent:loadBuffer[4],
-    wingNewtons:V().fromArray(loadBuffer,5),pumpPower:loadBuffer[8]};
+    wingNewtons:V().fromArray(loadBuffer,5),pumpPower:loadBuffer[8],wingDrag:loadBuffer[9]};
 }
 
 // A tow approaches from the outside shoulder. The run-up clock gives

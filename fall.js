@@ -1,13 +1,15 @@
 import {frameResult} from './camera.js';
 import {rearPoint} from './rear.js';
 import * as T from './vendor/three.module.min.js';
+import {prepareBail} from './bail-brace.js';
 import {separate} from './bail.js';
 import {makeDoll} from './ragdoll.js';
 import {looseBoard} from './loose-board.js';
-import {wash,immersed,drag} from './wash.js';
+import {wash} from './wash.js';
+import {bodyWater} from './body-water.js';
+import {entrySplash} from './entry-splash.js';
 import {waveSpeed,activeBreak} from './breaks.js';
 import {frame} from './dynamics.js';
-import {g} from './draft.js';
 import {smooth} from './shape.js';
 import {clamp,mix} from './ride.js';
 
@@ -32,10 +34,17 @@ export function wipeout(view,s,front,trace=null) {
   const riderVelocity=s.footGap>0?V(0,s.footSpeed,0).applyQuaternion(rig.group.quaternion).add(s.velocity):s.velocity;
   const doll=makeDoll(T,rig,riderVelocity,spin);
   const free=s.body?null:looseBoard(rig,s.velocity,spin,doll);
-  const push=free&&s.end==='bail'?separate(s.cause,doll,free,rig.group.scale.z):null;
   const flow=wash(s),wave=flow.wave;
   // Only the separated rider and board continue on ballistic paths.
   wave.kick=null;
+  flow.update(0,doll.center);
+  const relative=riderVelocity.clone().sub(flow.at(root).velocity);
+  const nose=V(1,0,0).applyQuaternion(free?.rotation??rig.group.quaternion);
+  const brace=prepareBail(doll,relative,spin,s.cause?.feet??s.stand,nose);
+  // Everyone tries to protect their head. Only a deliberate bail can
+  // supply an extra push against the deck.
+  const push=free&&s.end==='bail'?separate(s.cause,doll,free,rig.group.scale.z,brace.effort):null;
+  const spray=entrySplash(scene),hydro=bodyWater(doll,spray.emit);
   const start=doll.center.clone(),anchor=start.clone();
   const firstEye=camera.position.clone().sub(start),firstAim=V();
   camera.getWorldDirection(firstAim).multiplyScalar(firstEye.length()).add(firstEye);
@@ -65,38 +74,37 @@ export function wipeout(view,s,front,trace=null) {
       strike={x:p.x+originX,z:p.z-bedOffset.z+originZ,y:p.y,
         floor:floor(p.x,p.z),radius:limb.radius,normal:limb.n.y};
     }
-    trace.push({age,strike,push:age===0?push:undefined,position:doll.center.toArray(),velocity:doll.velocity.toArray(),
+    trace.push({age,strike,brace:brace.control,slammed:brace.slammed,
+      entry:hydro.entry,skips:hydro.skips,spray:spray.count,contact,
+      axis:brace?doll.skull.p.clone().sub(doll.hip.p).normalize().toArray():undefined,
+      reach:brace?doll.chains.map(c=>c.end.p.distanceTo(c.root.p)):undefined,
+      push:age===0?push:undefined,position:doll.center.toArray(),velocity:doll.velocity.toArray(),
       boardFloor:free?floor(free.position.x,free.position.z):null,board:free?.position.toArray()??null,boardV:free?.v.toArray(),omega:free?.omega.toArray(),
       covered,under,depth,outside,bed:terrain.name,floorY:floor(doll.center.x,doll.center.z),
       bedX:doll.center.x+originX,bedZ:doll.center.z-bedOffset.z+originZ,impact:doll.impact,hit,peakHit:doll.peakHit,lost:doll.lost.length,
       leash:rig.float?0:free?.plug().distanceTo(doll.ankle.p)??0,orientation:free?.rotation.toArray()});
   }
   record();
-  function loads(a,dt){
-    const water=flow.at(a.p);
-    a.wet=immersed(water.depth,a.radius);
-    const buoyancy=a.wet*(1.035+(a.wingLift||0))*(1-.28*water.foam);
-    a.v.y+=dt*g*(buoyancy-1);
-    // Effective area per mass increases toward the extremities. Water
-    // acts on wet limbs independently, creating turning moments on entry.
-    drag(a.v,water.velocity,a.wet,.36+1.6*a.radius*a.radius/a.mass*25,dt);
-    covered+=a.wet*a.mass;
-  }
-  const total=doll.particles.reduce((sum,p)=>sum+p.mass,0);
+  function loads(a,dt){hydro.load(a,flow.at(a.p),dt)}
   function step(dt){
     age+=dt;
     flow.update(age,doll.center);
+    spray.advance(dt);
     free?.step(dt,flow.at,floor);
-    covered=0;
+    brace.brace(dt,flow.at(doll.center).velocity);
+    hydro.prepare();
     doll.step(dt,loads,floor);
-    covered/=total;
+    hydro.finish(dt);
+    covered=hydro.wet;
     const water=flow.at(doll.center);
     depth=water.depth;outside=water.outside;
     wave.a=water.angle;
     wave.wash=s.wash*exp(-age*5);
     if(!contact&&covered>.19){contact=age;globalThis.surfAudio?.cue('splash')}
     soaked=covered>.53?soaked+dt:0;
-    if(!under&&covered>.64&&doll.ribs.wet>.5&&(doll.center.y<3.5||soaked>.38))under=true;
+    // Hold the surface camera through the initial spray and shallow skips.
+    if(!under&&covered>.64&&doll.ribs.wet>.5&&soaked>(doll.center.y<3.5?.16:.38))under=true;
+    if(under&&covered<.12&&doll.ribs.wet===0){under=false;wet=0}
     if(under)wet+=dt;
     if(doll.impact>.035&&!hit){hit=age;globalThis.surfAudio?.cue('impact')}
     const torso=doll.hip.p.clone().lerp(doll.ribs.p,.58);
@@ -106,17 +114,8 @@ export function wipeout(view,s,front,trace=null) {
   }
   function advance(dt){
     timer+=dt;
-    // Spend more wall time on the separation, splash and bottom strike.
-    // Keep the same fixed physics steps, trajectory and impact velocities.
-    // This clock starts only after the simulation commits a real fall.
-    while(!complete()){
-      const entry=smooth((age-.58)/.66);
-      const splashTime=contact?smooth((age-contact-.16)/.48):1;
-      const bottom=hit?smooth((age-hit-.16)/.41):1;
-      const speed=.38+.62*Math.min(entry,splashTime,bottom);
-      const frame=1/(120*speed);
-      if(timer<frame)break;
-      timer-=frame;
+    while(timer+1e-10>=1/120&&!complete()){
+      timer-=1/120;
       step(1/120);
     }
   }
@@ -165,8 +164,9 @@ export function wipeout(view,s,front,trace=null) {
       view.ocean(wave,(free?.position||doll.center).clone().sub(shift),side);
       if(complete())frameResult(camera,s.handedness);
       view.transmit?.(camera,rig,wave,aim.copy(doll.center).sub(shift));
+      spray.draw(shift);
       renderer.render(scene,camera);
-      splash=.82*smooth((covered-.18)/.57);
+      splash=.15*smooth((covered-.18)/.57);
     }else{
       const focus=doll.hip.p.clone().lerp(doll.ribs.p,.58).sub(shift);
       // Leave room for the buoyant board as the leash stretches.
@@ -192,21 +192,30 @@ export function wipeout(view,s,front,trace=null) {
       reef.update(wave.t,focus,camera,doll.impact,max(focus.y+.18,doll.center.y+depth));
       if(complete())frameResult(camera,s.handedness);
       renderer.render(reef.scene,camera);
-      splash=.85*(1-smooth(wet/.31));
+      splash=.22*(1-smooth(wet/.19));
     }
     const hits=doll.lost.length;
     const consequence=hits>1?'Lost '+hits+' limbs':hits?'Lost '+(doll.lost[0].part==='leg'?'a leg':'an arm'):'';
     return {label:consequence?(impactName+' · '+consequence):under?(hit?impactName:'Underwater'):'Wipeout',splash,under,done:complete(),hit,impact:doll.impact};
   }
   function clear(){
+    spray.clear();
     tether.removeFromParent();tether.material.dispose();tether.geometry.dispose();
     scene.add(rig.group);rig.group.position.copy(root);
     rig.deckContact(0);board.visible=!!free;rig.leash.visible=!!free?.tetherLength;
   }
   return {advance,draw,clear,get time(){return wave.t},get collision(){
-    if(!hit)return '';
+    const items=[],e=hydro.entry;
+    if(e){
+      const name={submerged:'Already in the water',wash:'Caught by the wash',dive:'Headfirst dive',flat:'Flat entry',feet:'Feet first',side:'Oblique entry'}[e.kind];
+      items.push(name);
+    }
+    if(hydro.skips)items.push(hydro.skips+(hydro.skips===1?' skip':' skips'));
+    if(brace.slammed)items.push('Lost form');
+    if(!hit)return items.join(' · ');
     const count=doll.lost.length;
     const loss=count>1?' · '+count+' limbs lost':count?' · '+(doll.lost[0].part==='leg'?'Leg':'Arm')+' lost':'';
-    return impactName+' at '+doll.peakHit.toFixed(1)+' m/s'+loss;
+    items.push(impactName+' at '+doll.peakHit.toFixed(1)+' m/s'+loss);
+    return items.join(' · ');
   }};
 }

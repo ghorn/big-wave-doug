@@ -1,6 +1,6 @@
 // Spray is passive. Inputs are snapshots of the same water, wake, and
 // impact grids used by the rider. Reuse the staging buffers per draw.
-use crate::sea::{water_at, Column};
+use crate::sea::{water_at, Column, REEF_RUN};
 use crate::{cos, exp, floor, hypot, pow, sin, sqrt};
 use core::f64::consts::PI;
 const CAP: usize = 22200;
@@ -57,8 +57,8 @@ fn flat(a: f64, r: &Column) -> (f64, f64, f64) {
     let base = r.shape * r.rz + (1. - r.shape) * r.width + r.arc;
     let run = -8. * a + (8. - base) * a / (1. + 4. * a * a);
     let len = 8. + (base - 8.) * (1. - 4. * a * a) / sq(1. + 4. * a * a);
-    let q = (run / 24.).min(1.);
-    let slope = 30. * r.datum / 24. * q * q * sq(1. - q);
+    let q = (run / REEF_RUN).min(1.);
+    let slope = 30. * r.datum / REEF_RUN * q * q * sq(1. - q);
     (run, len, slope)
 }
 fn flat_angle(m: f64, r: &Column) -> f64 {

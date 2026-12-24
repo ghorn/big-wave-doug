@@ -1,5 +1,5 @@
 import * as T from './vendor/three.module.min.js';
-import {createDoug} from './surfer.js';
+import {createDoug,tropicalSite} from './surfer.js';
 
 // Local lineup. These handling multipliers describe game feel only.
 export const locals=[
@@ -41,9 +41,22 @@ export function makeLineup(el,onPick) {
     highlight(i);
     onPick(selected,activate);
   }
-  let painted=false;
-  function portraits(){
-    if(painted)return;
+  // Keep the two portrait sets as canvases. Re-entering the other
+  // climate shouldn't recreate all eight rigs and another GL context.
+  const sets=[];
+  let painted;
+  function portraits(site){
+    const tropical=tropicalSite(site);
+    if(painted===tropical)return;
+    if(sets[+tropical]){
+      cards.forEach((card,i)=>card.querySelector('canvas').replaceWith(sets[+tropical][i]));
+      painted=tropical;
+      return;
+    }
+    if(painted!=null)for(const card of cards){
+      const c=card.querySelector('canvas');
+      c.replaceWith(c.cloneNode(false));
+    }
     // Render the actual boards, clothing and character rigs into the picker.
     const render=new T.WebGLRenderer({antialias:true,alpha:true});
     render.setSize(576,496,false);
@@ -54,7 +67,7 @@ export function makeLineup(el,onPick) {
     const rim=new T.DirectionalLight(0xffedbc,2.36);
     rim.position.set(-1,3,2);scene.add(rim);
     cards.forEach((b,i)=>{
-      const avatar=createDoug(T,i),group=avatar.group;
+      const avatar=createDoug(T,i,tropical),group=avatar.group;
       scene.add(group);
       const d=[1.24,1.38,1.28,1.42,1.24,1.15,.73,.976][i];
       const camera=new T.OrthographicCamera(-d,d,d*496/576,-d*496/576,.1,80);
@@ -84,7 +97,9 @@ export function makeLineup(el,onPick) {
       scene.remove(group);
       group.traverse(o=>{o.geometry?.dispose();o.material?.dispose()});
     });
-    render.dispose();render.forceContextLoss();painted=true;
+    render.dispose();render.forceContextLoss();
+    sets[+tropical]=cards.map(card=>card.querySelector('canvas'));
+    painted=tropical;
   }
   return {
     describe(open,gear){
@@ -95,7 +110,8 @@ export function makeLineup(el,onPick) {
         card.setAttribute('aria-label',[data.name,data.spot,open&&!fixed?gear:data.board,data.feel].join(', '));
       });
     },
-    prepare(i){portraits();highlight(i)},
+    portraits,
+    prepare(i){highlight(i)},
     select,
     move(delta){select(selected+delta)},
     get card(){return cards[selected]},

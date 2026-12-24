@@ -2,6 +2,7 @@
 // reflection. All lengths in metres. Wing and tow-line poses are visual
 // approximations; the forces come from the ride, never the render clock.
 import * as T from './vendor/three.module.min.js';
+import {foilPrint} from './foil-livery.js';
 import {outline,railPower} from './hull.js';
 import {seaHeight} from './conditions.js';
 import {airVelocity,windMarks} from './wind-art.js';
@@ -13,8 +14,7 @@ import {rider,spray,surfaceProbe} from './traffic.js';
 const {PI,sin,cos,sqrt,abs,max,min,sign,hypot}=Math;
 const V=(...p)=>new T.Vector3(...p);
 const X=V(1),Y=V(0,1),Z=V(0,0,1);
-const ink=0x11253b,carbon=0x0d1825,slate=0x244460,sun=0xffc327,red=0xff4226;
-const mint=0x2be5cd,teal=0x057d97,ivory=0xfff8df;
+const carbon=0x0d1825,sun=0xffc327,red=0xff4226;
 const unit=x=>max(0,min(1,x));
 const blend=x=>(x=unit(x),x*x*(3-2*x));
 
@@ -31,14 +31,19 @@ export function wingStance(){
 
 // Combine the fabric panels, tubing, stitched seams and board graphics
 // into a handful of vertex-coloured meshes. Geometry is built only once.
-function builder(){
+function builder(print){
+  const uv=[],yarns=[];
   const points=[],indices=[],colors=[],rgb=new T.Color();
   function grid(rows,cols,point,paint){
     const start=points.length/3;
     for(let j=0;j<=rows;j++)for(let k=0;k<=cols;k++){
       const a=j/rows,b=k/cols,p=point(a,b);
       points.push(p.x,p.y,p.z);
-      rgb.set(typeof paint==='function'?paint(a,b,p):paint);
+      const dye=typeof paint==='function'?paint(a,b,p):paint;
+      if(print){
+        print.mapUV(uv,dye,p);
+        yarns.push(dye);
+      }else rgb.set(dye);
       colors.push(rgb.r,rgb.g,rgb.b);
       if(j&&k){
         const i=start+j*(cols+1)+k;
@@ -63,39 +68,29 @@ function builder(){
     const geometry=new T.BufferGeometry();
     geometry.setAttribute('position',new T.Float32BufferAttribute(points,3));
     geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+    if(print)print.attach(geometry,uv,yarns);
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
     return new T.Mesh(geometry,new T.MeshStandardMaterial({
-      side:T.DoubleSide,vertexColors:true,roughness:.62,...options
+      side:T.DoubleSide,vertexColors:true,map:print?.texture??null,roughness:.62,...options
     }));
   }
   return {grid,tube,rod,mesh};
 }
 
-function foilBoard(){
-  const b=builder(),{sections,half}=outline(4);
+function foilBoard(print){
+  const b=builder(print),{sections,half}=outline(4);
   const power=t=>sign(t)*abs(t)**railPower;
   for(let i=1;i<sections.length;i++){
     const a=sections[i-1],z=sections[i];
     b.grid(5,40,(u,v)=>{
       const [x,width,depth,h]=a.map((n,k)=>n+(z[k]-n)*u);
       return V(x,h+depth*power(cos(2*PI*v)),width*power(sin(2*PI*v)));
-    },(u,v,p)=>{
-      const rail=abs(sin(2*PI*v));
-      if(rail>.88)return p.x>.57?red:teal;
-      if(rail>.79)return ivory;
-      if(p.y>.02&&p.x<.51&&p.x>-.82){
-        if(rail<.13)return teal;
-        if(p.x<-.69)return sun;
-        return (i+Math.round(5*u))%3?slate:ink;
-      }
-      const v1=p.x+.32*abs(p.z);
-      return v1>.933?red:v1>.82?sun:v1>.75?ivory:v1>.56?mint:ivory;
-    });
+    },'deck');
   }
   // Square-edged tail and nose caps.
   for(const [x,w,d,h] of [sections[0],sections.at(-1)]){
-    b.grid(1,40,(u,v)=>V(x,h+d*u*power(cos(2*PI*v)),w*u*power(sin(2*PI*v))),x<0?teal:red);
+    b.grid(1,40,(u,v)=>V(x,h+d*u*power(cos(2*PI*v)),w*u*power(sin(2*PI*v))),x<0?'mid':'accent');
   }
   const blade=(x,y,span,chord,tip,dihedral,tail)=>{
     b.grid(48,16,(u,v)=>{
@@ -103,12 +98,12 @@ function foilBoard(){
       const a=2*PI*v;
       return V(x-tip*t*t+.5*w*cos(a),
         y+dihedral*(k**3)+w*(.024*(1+cos(a))+.066*sin(a)*(1+.36*cos(a))),t*span/2);
-    },u=>abs(2*u-1)>.89?red:abs(2*u-1)>.8?sun:tail?slate:carbon);
+    },u=>abs(2*u-1)>.89?'accent':abs(2*u-1)>.8?'light':tail?'mid':'carbon');
   };
   const bottom=-.92;
   b.grid(40,16,(u,v)=>V(-.317-.056*cos(2*PI*v)-.015*u,-.045-.875*u,.014*sin(2*PI*v)),
-    (u,v)=>u<.04||u>.95?slate:u>.72&&u<.79?mint:u>.66&&u<.70?sun:v<.18?slate:carbon);
-  b.rod(V(-.84,bottom,0),V(.105,bottom,0),.022,carbon);
+    (u,v)=>u<.04||u>.95?'mid':u>.72&&u<.79?'accent':u>.66&&u<.70?'light':v<.18?'slate':'carbon');
+  b.rod(V(-.84,bottom,0),V(.105,bottom,0),.022,'carbon');
   blade(-.013,bottom,.95,.186,.062,-.074,false);
   blade(-.77,bottom,.43,.10,.055,.047,true);
   const board=b.mesh({roughness:.35});
@@ -134,8 +129,8 @@ function sightline(mesh,focus){
       #include <opaque_fragment>`);
   };
 }
-function windWing(scene){
-  const frame=builder(),cloth=builder(),film=builder();
+function windWing(scene,print){
+  const frame=builder(print),cloth=builder(print),film=builder();
   const wing=new T.Group(),focus=V();
   wing.name='Hand wing';
   // Span coordinate a from centre to tip, chord b from luff to leech.
@@ -153,9 +148,9 @@ function windWing(scene){
     };
     // Tapered strut and leading edge. Dark valve patches and segmented
     // reinforcement tape show the structural path around each wingtip.
-    frame.tube(nose,radius,a=>a>.93?red:a>.79?teal:ink,44,16);
+    frame.tube(nose,radius,a=>a>.93?'accent':a>.79?'mid':'ink',44,16);
     for(const a of [.01,.22,.43,.62,.79,.93,.98]){
-      frame.tube(t=>nose(a+.009*t),radius(a)+.003,a>.91?ink:a>.78?ivory:slate,2,16);
+      frame.tube(t=>nose(a+.009*t),radius(a)+.003,a>.91?'ink':a>.78?'light':'slate',2,16);
     }
     const end=side<0?0:1;
     roots[end]=clothAt(1,1);
@@ -168,28 +163,25 @@ function windWing(scene){
     for(let i=1;i<spans.length;i++)for(let j=1;j<chords.length;j++){
       const a=spans[i],b=chords[j];
       const window=i===4&&j===4;
-      const rim=(i===3||i===5)&&j>=3&&j<=5||i===4&&(j===3||j===5);
-      const color=window?0xc7f8ff:rim||i===1||j===1||j===9?ink:
-        i===11?red:i===10?ink:i===9?mint:i===8?ivory:
-        j===8?sun:j===7?red:i===7?teal:j===2?sun:i===6?sun:ivory;
+      const rim=!window&&i>=3&&i<=5&&j>=3&&j<=5;
       (window?film:cloth).grid(5,4,(u,v)=>point(spans[i-1]+u*(a-spans[i-1]),
-        chords[j-1]+v*(b-chords[j-1])),color);
+        chords[j-1]+v*(b-chords[j-1])),window?0xc7f8ff:rim?'ink':'sail');
     }
     for(const a of [.055,.158,.456,.615,.736,.83,.935,1]){
-      frame.tube(t=>point(a,t),a===1?.013:.003,ink,18,5);
+      frame.tube(t=>point(a,t),a===1?.013:.003,'ink',18,5);
     }
-    frame.tube(a=>clothAt(a,1),.007,carbon,24,6);
+    frame.tube(a=>clothAt(a,1),.007,'carbon',24,6);
     const mid=.248*side;
     for(const x of [mid-.136,mid+.136]){
-      frame.rod(V(x,0,0),V(x+.038,.24,0),.016,carbon);
+      frame.rod(V(x,0,0),V(x+.038,.24,0),.016,'carbon');
     }
-    frame.rod(V(mid-.15,0,0),V(mid+.15,0,0),.021,red);
-    frame.rod(V(mid-.113,0,0),V(mid+.113,0,0),.023,carbon);
+    frame.rod(V(mid-.15,0,0),V(mid+.15,0,0),.021,'accent');
+    frame.rod(V(mid-.113,0,0),V(mid+.113,0,0),.023,'carbon');
   }
-  frame.tube(u=>V(.806-1.98*u,.24-.103*u,0),u=>.097-.083*u,u=>u<.18?red:ink,18,12);
+  frame.tube(u=>V(.806-1.98*u,.24-.103*u,0),u=>.097-.083*u,u=>u<.18?'accent':'ink',18,12);
   // A separate flag handle below the inflated leading edge.
-  for(const x of [.692,.923])frame.rod(V(x,0,0),V(min(x,.863),.211,0),.014,carbon);
-  frame.rod(V(.692,0,0),V(.923,0,0),.018,carbon);
+  for(const x of [.692,.923])frame.rod(V(x,0,0),V(min(x,.863),.211,0),.014,'carbon');
+  frame.rod(V(.692,0,0),V(.923,0,0),.018,'carbon');
   const sail=cloth.mesh(),spars=frame.mesh(),windows=film.mesh({transparent:true,opacity:.28,depthWrite:false});
   sightline(sail,focus);sightline(spars,focus);
   wing.add(sail,spars,windows);
@@ -361,7 +353,6 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane){
   }else wing.position.copy(beside);
   if(upright<1)wing.quaternion.slerp(new T.Quaternion(),1-upright);
   if(wing.parent!==group)group.add(wing);
-  rig.windGrip=wing;
   wing.visible=true;
   focus.copy(rig.chest.position).multiplyScalar(rig.body.scale.x).add(rig.body.position).addScaledVector(Y,.22);
   group.localToWorld(focus);
@@ -468,7 +459,7 @@ export function gearArt(scene,mesh){
   const surf=mesh&&surfaceProbe(mesh);
   const prepare=wingStance();
   let flag=0,hand=1,vane=0;
-  let foil,canopy,boat,prior,saved,run,at,loose;
+  let print,foil,canopy,boat,prior,saved,run,at,loose;
   const water=(s,x,z)=>s.open?
     seaHeight(x+s.position.x,z+s.position.z,s.elapsed,s.weather):
     surf?surf(x,z):NaN;
@@ -482,7 +473,10 @@ export function gearArt(scene,mesh){
       prior=null;
     }
     if(s.foil){
-      foil??=foilBoard();
+      print??=foilPrint();
+      foil??=foilBoard(print);
+      if(s.wing)canopy??=windWing(scene,print);
+      print.dress(rig.group.name);
       if(rig!==prior){
         prior=rig;saved=rig.hull;
         rig.board.add(foil.board);
@@ -500,7 +494,6 @@ export function gearArt(scene,mesh){
       boat.draw(s,rig);
     }
     if(s.wing){
-      canopy??=windWing(scene);
       const {tack}=stance;
       if(previous!==s)flag=0;
       // Hold the same hand through a flagged gybe. When sailing

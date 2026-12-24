@@ -1,4 +1,4 @@
-import {makeLineup,locals,riderIndex} from './lineup.js';
+import {makeLineup,locals} from './lineup.js';
 import {getSetup,setSetup,presets,defaultSetup,fixedLaunch} from './conditions.js';
 import {breaks,activeBreak,setBreak,courseLength} from './breaks.js';
 const $=id=>document.getElementById(id);
@@ -115,19 +115,15 @@ function updateGear(site){
   $('bodyHelp').hidden=!body;
   $('boogieHelp').hidden=!boogie;
   $('floatHelp').hidden=!floating;
-  $('stance').classList.toggle('floating',floating);
   $('floatKick').textContent=touch?'Kick':'↑';
   $('floatBrake').textContent=touch?'Brake':'↓';
-  $('floatSip').textContent=touch?'Sip':'Space';
   $('kickKey').textContent=touch?'Kick':'↑';
-  $('kickTiming').hidden=!!site.open;
   $('trimKey').textContent=touch?'Back':'↓';
-  $('gripKey').textContent=touch?'Grip':'Space';
   $('stanceInfo').parentElement.hidden=$('railHint').hidden=$('guideStance').parentElement.hidden=fixed;
   $('towKey').textContent=touch?'Release tow':'Space';
   $('flagKey').textContent=touch?'Full ↑':'↑';
-  $('flagHint').textContent=touch?'Flag to surf. Pull down to grab.':'Flag or regrip. ↓ grabs and pumps.';
   $('openHint').hidden=!site.open;
+  $('wingNote').hidden=!wing;
   $('sheetKey').textContent=touch?'Sheet in':'↓';
   $('easeKey').textContent=touch?'Ease':'E';
   $('guideBack').textContent=touch?'Dig':'↓';
@@ -203,23 +199,23 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
   const water=site=>site.open?'open':'break';
   // Changes to the other water type stay in the picker until Apply.
   // Keep site settings in their existing per-location drafts.
-  const choices=new Map();
-  function remember(site,index){
-    const mode=water(site);
-    try{localStorage.setItem('doug.last.'+mode,JSON.stringify([site.id,locals[index].name]))}catch{}
+  // Locations belong to each water type. The current rider travels
+  // between them, including selections made since opening this dialog.
+  const locations=new Map();
+  function remember(site){
+    try{localStorage.setItem('doug.last.'+water(site),JSON.stringify(site.id))}catch{}
   }
   for(const button of modes)button.onclick=()=>{
     const mode=button.dataset.modeChoice,from=water(breaks[selected]);
     if(from===mode)return;
-    choices.set(from,{site:breaks[selected],index:lineup.index});
-    const next=choices.get(mode);
-    lineup.prepare(next.index);
-    select(next.site.index);
+    locations.set(from,breaks[selected]);
+    select(locations.get(mode).index);
   };
   let page='setup',previewRider,previewSpot;
   function syncHome(rider,site,gear,launch,time,weather,fixed,lockedLaunch){
     // Mirror the selected artwork without rendering a second Three.js scene.
-    if(previewRider!==rider){
+    lineup.portraits(site);
+    if(previewRider!==rider||previewSpot!==site){
       const art=$('previewSurfer'),ctx=art.querySelector('canvas').getContext('2d');
       ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);
       ctx.drawImage(lineup.card.querySelector('canvas'),0,0);
@@ -340,12 +336,11 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     $('lineStart').textContent=site.shoreward?'Pick a shoulder. Hold':'On the drop, hold';
     $('lineVerb').textContent=site.shoreward?'to angle':'to carve';
     $('lineTurn').textContent=site.shoreward?'out':right?'right':'left';
-    $('rigHint').textContent=rider.float?(touch?'Push up to kick and paddle or down to brake. Both trigger a sip. Steer left or right. Hold Sip to bail.':
-      '↑ kicks and paddles. ↓ drags your feet. Both trigger a sip. Steer with ← →. Tap Space to sip or hold to bail.'):
-      body?(touch?'Push up to swim. Keep holding to glide at speed.':'Hold ↑ to swim. Keep holding to glide at speed. No Space needed.') :
-      rider.bodyboard?'Hold '+(touch?'Kick':'↑')+' for about 4–7 seconds. Tap '+(touch?'Grip':'Space')+' to grab the rails. Tap again to loosen your grip. Hold to bail.':
+    $('rigHint').textContent=rider.float?'Hold ↑ to paddle. Release to lounge. ↓ brakes. Either direction starts a sip.':
+      body?'Hold ↑ to swim. Release to extend your arm and glide.':
+      rider.bodyboard?'Hold ↑ to kick. Release to grip the rails. ↓ lifts the nose.':
       (tow?'Let the ski build speed. '+(touch?'Tap Release tow. ':'Tap Space to release. '):'')+
-      (wing?(touch?'Drag up to ease, fully up to flag. Pull down to grab and pump.':'↑ flags or regrips. Hold E to ease. ↓ grabs and pumps.'):
+      (wing?(touch?'Ease up. Full ↑ flags, then pumps legs. ↓ grabs.':'↑ flags, then pumps legs. E eases. ↓ grabs and pumps.'):
         'Turn '+(right?'right':'left')+' down the line.');
     $('setupGuide').textContent=gear==='foil'?'Build speed for lift. Ease into turns to keep flying.':
       site.shoreward?'Your split is measured toward shore.':'';
@@ -439,13 +434,13 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     initialFeedback=feedback=feedbackModes.some(b=>b.dataset.feedback===saved)?saved:'pull';
     for(const site of breaks)drafts.set(site.index,{time:'sunset',...getSetup(site,true)});
     midRide=duringRide;
-    choices.clear();
+    locations.clear();
     const other=activeBreak().open?'break':'open';
     let last;
     try{last=JSON.parse(localStorage.getItem('doug.last.'+other))}catch{}
-    const site=breaks.find(b=>water(b)===other&&b.id===last?.[0])||breaks.find(b=>water(b)===other);
-    const index=riderIndex(last?.[1]);
-    choices.set(other,{site,index:index<0?current():index});
+    // Existing saves stored [location, rider] independently per type.
+    const id=Array.isArray(last)?last[0]:last;
+    locations.set(other,breaks.find(b=>water(b)===other&&b.id===id)||breaks.find(b=>water(b)===other));
     dialog.dataset.focus=focus;
     lineup.prepare(current());
     select(activeBreak().index);
@@ -463,10 +458,10 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       if(document.body.dataset.mode==='ready')$('start').focus({preventScroll:true});
       return;
     }
-    // Only the committed pair on each side survives closing the dialog.
-    if(water(activeBreak())!==water(breaks[selected]))remember(activeBreak(),current());
+    // Remember only locations that were actually committed.
+    if(water(activeBreak())!==water(breaks[selected]))remember(activeBreak());
     const site=setBreak(selected);
-    remember(site,lineup.index);
+    remember(site);
     setSetup(withRider(draft,lineup.index));
     try{localStorage.setItem('doug.break',site.id)}catch{}
     update(site);

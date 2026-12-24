@@ -52,12 +52,66 @@ export function windswept({V,stroke,oval},head){
   }
 }
 
-// A stitched shoulder patch on the chest loft. The Z surface is curved.
-// Each stripe has its own edge vertices so the three fields stay crisp.
-export function insignia({V,builds,vertex,stroke},chest,rings,french){
-  const mesh=builds.get(chest);
+// [cut height, colour below the cut]. Heights vary around the garment,
+// so the same unbroken stripe wraps over each side seam. Fabriel's blue,
+// white and red sweep up across his back from one hip to the opposite arm.
+const cream=0xfff9e8,blue=0x094fe0,rouge=0xf31a36,coral=0xff436a;
+export const islandKits=[
+  // Sleeve, shorts, piping, hem, shirt panels ordered from waist to neck.
+  [0x003388,0x092758,0xe83227,0xffc62b, x=>[[.26+.08*x,0x08489f],[.31+.08*x,0xef3327],[.33+.08*x,0xffc62b],[.449+.05*x,0x0271d9],[1,cream]]],
+  [0xff5811,0x00545f,0xffb111,0x13deca, x=>[[.182+.035*x,0xdf2721],[.217+.035*x,cream],[.425-.05*x*x,0xf44d0d],[1,0xffaa05]]],
+  [blue,0x062657,blue,rouge, x=>frenchPanels(x,true)],
+  [0x006364,0x124d72,0xff9b17,cream, x=>[[.145+.032*x*x,0x034151],[1,0x007a85]]],
+  [0x8d358e,0x482373,0x9ff6ff,0x1389ae, x=>[[.214-.067*x*x,0x202260],[.26-.071*x*x,0x13c4d9],[.448-.146*x*x,0x00778a],[.47-.14*x*x,0xc5fffa],[1,0x8d358e]]],
+  [0x0b7696,0x06355d,0x3deac8,0xffca28, x=>[[.23+.054*x,0x094888],[.276+.054*x,0x0ccabd],[.304+.054*x,cream],[1,0x025474]]],
+  [0xf31774,0x107198,0x30eff3,0xf91761, x=>[[.21+.042*x*x,0xe81964],[.25+.042*x*x,cream],[1,0xee287a]]],
+  [0xff5a2d,0x008894,0xffb432,coral, x=>[[.187+.036*x,coral],[.235+.036*x,cream],[.326+.053*x,0xff6f20],[.37+.053*x,cream],[1,coral]]]
+];
+
+export function frenchPanels(x,tropical=false){
+  const seam=.327+.128*x-.027*(1-x*x);
+  return [[seam-.069,tropical?0x083a88:0x0b1f41],[seam-.014,rouge],
+    [seam+.043,0xfffafa],[1,tropical?0x126cff:blue]];
+}
+
+// Evaluate the pattern around the original elliptical shirt sections.
+// Edges 1 mm apart give crisp colour without overlapping a second surface.
+// The last two rings keep the steeper roll at the base of the neck.
+export function cutJersey({V,builds,vertex},chest,rings,pattern){
+  const mesh=builds.get(chest), n=40, first=mesh.positions.length/3;
+  const lo=rings[0][0],hi=rings.at(-3)[0],count=pattern(0).length*7+2;
+  for(let k=0;k<n;k++){
+    const a=k*2*PI/n,c=cos(a),s=sin(a);
+    let bottom=lo,row=0,i=1;
+    function stitch(y,colour){
+      while(i<rings.length-1&&rings[i][0]<y)i++;
+      const p=rings[i-1],q=rings[i],t=(y-p[0])/(q[0]-p[0]);
+      const at=j=>(p[j]||0)*(1-t)+(q[j]||0)*t;
+      const j=mesh.positions.length/3;
+      vertex(mesh,V(c*at(1),y,s*at(2)+at(4)),colour);
+      if(row){
+        const next=first+(k+1)%n*count+row;
+        mesh.indices.push(j-1,j,next-1,next-1,j,next);
+      }
+      row++;
+    }
+    const panels=pattern(c);
+    for(const [cut,colour] of panels){
+      const top=Math.min(cut,hi);
+      for(let l=0;l<=6;l++)stitch(bottom+(top-bottom)*l/6,colour);
+      bottom=top+.001;
+    }
+    stitch(rings.at(-2)[0],panels.at(-1)[1]);
+    stitch(rings.at(-1)[0],panels.at(-1)[1]);
+  }
+  const end=first+count-1;
+  for(let i=count;i<(n-1)*count;i+=count)
+    mesh.indices.push(first,first+i,first+i+count,end,end+i+count,end+i);
+}
+
+export function snowBadge({V,stroke},chest,rings){
   for(const side of [-1,1]){
-    const size=side<0?.105:.046, cx=side<0?0:.093,cy=.405;
+    const size=side<0?.105:.046,cx=side<0?0:.093,cy=.405;
     function p(u,v){
       const x=cx+u*size,y=cy+v*size;
       const k=rings.findIndex(r=>r[0]>=y);
@@ -65,23 +119,11 @@ export function insignia({V,builds,vertex,stroke},chest,rings,french){
       const at=i=>(a[i]||0)*(1-t)+(b[i]||0)*t;
       return V(x,y,at(4)+side*(.003+at(2)*sqrt(1-(x/at(1))**2)));
     }
-    if(french){
-      for(let k=0;k<3;k++){
-        // The goofy rig reflects Z, reversing the visible left and right.
-        const color=[0xef1731,0xfffaff,0x0932d0][k];
-        for(let i=0;i<=6;i++)for(let j=0;j<=6;j++){
-          const n=mesh.positions.length/3;
-          vertex(mesh,p(side*((k+i/6)*2/3-1),j/4.5-2/3),color);
-          if(i&&j)mesh.indices.push(n-8,n-1,n,n-8,n,n-7);
-        }
-      }
-    }else{
-      for(let i=0;i<6;i++){
-        const a=i*PI/3;
-        const pt=(r,h=0)=>p(r*sin(a)+h*cos(a),r*cos(a)-h*sin(a));
-        stroke(chest,0xbaffff,[pt(0),pt(.36),pt(.8)],[size*.066,size*.036],5);
-        stroke(chest,0xe6ffff,[pt(.59,-.158),pt(.424),pt(.59,.158)],[size*.04,size*.04],5);
-      }
+    for(let i=0;i<6;i++){
+      const a=i*PI/3;
+      const pt=(r,h=0)=>p(r*sin(a)+h*cos(a),r*cos(a)-h*sin(a));
+      stroke(chest,0xbaffff,[pt(0),pt(.36),pt(.8)],[size*.066,size*.036],5);
+      stroke(chest,0xe6ffff,[pt(.59,-.158),pt(.424),pt(.59,.158)],[size*.04,size*.04],5);
     }
   }
 }

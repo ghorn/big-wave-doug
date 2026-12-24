@@ -1,17 +1,22 @@
 import {icePaint,snowflakes} from './ice-art.js';
-import {coronation,insignia,windswept,orangeDuck} from './rider-art.js';
+import {coronation,snowBadge,windswept,orangeDuck,cutJersey,islandKits,frenchPanels} from './rider-art.js';
 import {lounger,vacation,margarita,lounge} from './poolside.js';
 import {outline,railPower,loungeHull} from './hull.js';
 import {riderCenter} from './balance.js';
+export function tropicalSite(site){
+  return ['pipeline','teahupoo','jaws','hookipa'].includes(site?.id??site);
+}
+
 // Doug and his gun. Lengths in metres, nose along +X, deck normal along +Y.
 // Meshes are built in joint space once. Each moving part needs one draw call.
-export function createDoug(THREE,variant=0) {
+export function createDoug(THREE,variant=0,tropical=false) {
   const T = THREE, V = (x=0,y=0,z=0) => new T.Vector3(x,y,z);
   const X=V(1), Y=V(0,1), Z=V(0,0,1), {sin,cos,sqrt,PI} = Math;
   const group = new T.Group(), board = new T.Group(), body = new T.Group();
   const ryan=variant===0, veteran=variant===1, fabriel=variant===2, uncle=variant===3;
   const elsa=variant===4, swimmer=variant===5, bodyboard=variant===6, float=variant===7;
   group.name=['Ryan','Old Fat Laird','Fabriel','Uncle Doug','Elsa','Brent','Eleanor','Savannah'][variant];
+  group.userData.tropical=tropical;
   // Keep the same interface for spray and rig inspection, but never put a
   // board, its underwater proxy or its leash in the swimmer's scene graph.
   if(!swimmer)group.add(board);
@@ -38,7 +43,8 @@ export function createDoug(THREE,variant=0) {
   const navy=0x0a1c32, ink=0x091527, sea=0x173952;
   const cobalt=0x0b4bcb, frost=0xb7f9ff, amethyst=0x841879, teal=0x00737a;
   const jersey=[0x10428d,0xf83b13,0x113865,0xff4014,0x008c94,skin,0xed1364,0x00a9af][variant];
-  const shorts=[0x10151e,0x006e80,ink,0x11305e,navy,0x046dac,0x1654cb,0x017a86][variant];
+  const [sleeveColor,trunks,piping,hem,shirtPrint]=islandKits[variant];
+  const shorts=tropical?trunks:[0x10151e,0x006e80,ink,0x11305e,navy,0x046dac,0x1654cb,0x017a86][variant];
   const sunshine=0xffdf14,aqua=0x00cbca;
   function part(parent=body) {
     const j = new T.Group();
@@ -236,13 +242,16 @@ export function createDoug(THREE,variant=0) {
   const panels=(i,a)=>Math.abs(sin(a))<.48||i<2?navy:i>7?gold:jersey;
   const stripes=i=>i===4||i===6||i===8?bone:i===3||i===7?0x54dcd2:jersey;
   const suit=(i,a)=>i>8?amethyst:i<3?navy:Math.abs(sin(a))<.41?0x053852:jersey;
-  loft(chest,elsa?suit:float?stripes:ryan?(i,a)=>Math.abs(sin(a))<.47?bone:jersey:veteran?panels:jersey,shirt,40);
+  if(tropical||fabriel)cutJersey(tools,chest,shirt,tropical?shirtPrint:frenchPanels);
+  else loft(chest,elsa?suit:float?stripes:ryan?(i,a)=>Math.abs(sin(a))<.47?bone:jersey:veteran?panels:jersey,shirt,40);
   if(!uncle&&!swimmer&&!veteran)loft(chest,elsa?gold:fabriel?ink:navy,[[.098,.161,.123],[.121,.162,.124]],24);
-  loft(chest,tan,[[.484,.099,.091],[.53,.076,.073,0,.01],[.601,.063,.062,0,.033],
+  // Tuck the neck inside the tall collar on the fitted jerseys.
+  const neck=tropical||fabriel?[.53,.074,.063,0,.004]:[.53,.076,.073,0,.01];
+  loft(chest,tan,[[.484,.099,.091],neck,[.601,.063,.062,0,.033],
     [.658,.069,.064,0,.04]],20);
-  if(!swimmer)loft(chest,uncle?0xd62d19:elsa?amethyst:fabriel?cobalt:veteran?navy:ink,[[.534,.117,.088,0,.002],[.548,.097,.083,0,.005],[.557,.089,.079,0,.01]],24);
+  if(!swimmer||tropical)loft(chest,tropical?sleeveColor:uncle?0xd62d19:elsa?amethyst:fabriel?cobalt:veteran?navy:ink,[[.534,.117,.088,0,.002],[.548,.097,.083,0,.005],[.557,.089,.079,0,.01]],24);
   for(const s of [-1,1]){
-    if(uncle||veteran||swimmer||ryan||fabriel||elsa)continue;
+    if(tropical||uncle||veteran||swimmer||ryan||fabriel||elsa)continue;
     for(const z of [-.02,.016]){
       stroke(chest,bone,[V(s*.094,.543,z), V(s*.148,.528,z), V(s*.207,.505,z),
         V(s*.231,.48,z)],[.009,.01]);
@@ -271,18 +280,16 @@ export function createDoug(THREE,variant=0) {
       }
     }
   }
-  if(veteran||bodyboard){
+  if(veteran||bodyboard||(swimmer&&tropical)){
     sun(-1,.083,0,.396);
     sun(1,.038,.099,.39);
   }
   if(ryan)sun(1,.023,.104,.421);
-  if(elsa||fabriel){
-    insignia(tools,chest,shirt,fabriel);
-    for(const s of [-1,1]){
-      for(const f of [-1,1]){
-        stroke(chest,elsa?frost:cobalt,[V(s*.198,.461,.07*f),V(s*.161,.399,.095*f),
-          V(s*.133,.318,.087*f),V(s*(elsa?.103:.127),.211,.066*f)],[.012,.006]);
-      }
+  if(elsa){
+    snowBadge(tools,chest,shirt);
+    if(!tropical)for(const s of [-1,1])for(const f of [-1,1]){
+      stroke(chest,frost,[V(s*.198,.461,.07*f),V(s*.161,.399,.095*f),
+        V(s*.133,.318,.087*f),V(s*.103,.211,.066*f)],[.012,.006]);
     }
   }
 
@@ -395,11 +402,11 @@ export function createDoug(THREE,variant=0) {
   }
   if(uncle){
     aloha(chest,shirt);
-    for(let k=0;k<5;k++){
+    if(!tropical)for(let k=0;k<5;k++){
       const y=.124+.071*k;
       oval(chest,bone,V(0,y,[.151,.148,.136,.134,.139][k]),.008,.008,.005);
     }
-    for(const s of [-1,1]){
+    if(!tropical)for(const s of [-1,1]){
       stroke(chest,0xc12411,[V(.046*s,.453,.129),V(.083*s,.497,.095),V(.102*s,.542,.014)],[.012,.023]);
     }
     ukulele();
@@ -546,6 +553,9 @@ export function createDoug(THREE,variant=0) {
   if(fabriel)windswept(tools,head);
 
   const limbs=[];
+  const neoprene=!tropical&&(fabriel||elsa||bodyboard);
+  const leg=neoprene?shorts:tan;
+  const armColor=tropical?skin:fabriel?ink:elsa?navy:ryan||bodyboard?jersey:skin;
   for(const s of [-1,1]){
     const thigh=part(),shin=part(),foot=part(),upper=part(),lower=part(),hand=part();
     const socket=V(),ankle=s>0?V(.318,.125,-.057):V(-.532,.137,-.069);
@@ -553,9 +563,17 @@ export function createDoug(THREE,variant=0) {
     foot.name=s>0?'Right foot (front)':'Left foot (rear)';
     hand.name=s>0?'Right hand':'Left hand';
     // The leg axes run from hip to knee and knee to ankle.
-    loft(thigh,elsa?navy:fabriel?ink:bodyboard?shorts:tan,[[.193,.097,.094],[.284,.084,.089],[.338,.072,.081],
+    loft(thigh,leg,[[.193,.097,.094],[.284,.084,.089],[.338,.072,.081],
       [.392,.057,.065],[.43,.058,.063],[.464,.051,.055],[.487,.031,.038],[.497,.003,.004]]);
-    if(float){
+    if(tropical){
+      // Boardshort hems follow the thigh in prone, standing and fall poses.
+      const length=float?.15:elsa?.195:bodyboard?.245:.29;
+      if(length<.195)loft(thigh,tan,[[.085,.106,.113],[.144,.101,.102],[.199,.098,.095]],20);
+      const bands=[shorts,shorts,shorts,shorts,shorts,piping,piping,shorts,shorts,hem,hem];
+      loft(thigh,i=>bands[i],[[-.093,.038,.05],[-.067,.09,.097],[-.012,.11,.123],
+        [.046,.112,.125],[length-.066,.112,.12],[length-.065,.112,.12],[length-.054,.112,.12],
+        [length-.053,.112,.12],[length-.026,.111,.117],[length-.025,.111,.117],[length,.111,.117]],24);
+    }else if(float){
       loft(thigh,tan,[[-.062,.073,.09],[.018,.105,.113],[.115,.104,.109],[.199,.098,.095]],20);
       loft(thigh,shorts,[[-.078,.068,.09],[-.025,.109,.119],[.065,.11,.118],[.089,.108,.115]],20);
       loft(thigh,jersey,[[.072,.111,.12],[.095,.109,.117]],20);
@@ -571,11 +589,17 @@ export function createDoug(THREE,variant=0) {
         if(veteran)loft(thigh,gold,[[.216,.107,.114],[.258,.105,.111]],20);
       }
       stroke(thigh,fabriel?cobalt:veteran?aqua:uncle?0x388bb8:swimmer?gold:elsa?jersey:bodyboard?aqua:navy,[V(s*.097,-.05),V(s*.112,.067),V(s*.112,.137),
-        V(s*(fabriel||elsa||bodyboard ? .088 : .103),.252),V(s*(fabriel||elsa||bodyboard ? .079 : .105),.313)],[.014,.014]);
+        V(s*(fabriel?.085:neoprene?.088:.103),.252),V(s*(fabriel?.069:neoprene?.079:.105),.313)],[.014,.014]);
     }
-    loft(shin,elsa?navy:fabriel?ink:bodyboard?shorts:tan,[[-.046,.018,.019],[-.021,.05,.054],[.042,.053,.06],
+    const calf=[[-.046,.018,.019],[-.021,.05,.054],[.042,.053,.06],
       [.083,.052,.065,0,.01],[.136,.057,.069,0,.016],[.189,.056,.064,0,.014],
-      [.27,.044,.05,0,.006],[.35,.031,.042],[.404,.031,.042],[.43,.037,.041],[.465,.022,.029]]);
+      [.27,.044,.05,0,.006],[.35,.031,.042],[.404,.031,.042],[.43,.037,.041],[.465,.022,.029]];
+    // Bury the ankle stripe in the actual calf rings so it cannot clip.
+    if(fabriel&&!tropical){
+      calf.splice(7,0,[.283,.042,.049,0,.005],[.284,.042,.049,0,.005],
+        [.314,.037,.046,0,.003],[.315,.037,.046,0,.003]);
+      loft(shin,i=>i===8||i===9?cobalt:leg,calf);
+    }else loft(shin,leg,calf);
     if(s<0&&!swimmer&&!float){
       loft(shin,ink,[[.343,.039,.051],[.349,.043,.052],[.399,.043,.051],[.406,.039,.049]]);
       loft(shin,sea,[[.353,.044,.053],[.365,.044,.053]]);
@@ -606,30 +630,31 @@ export function createDoug(THREE,variant=0) {
       }
     }
 
-    if(elsa){
+    if(elsa&&!tropical){
       loft(shin,jersey,[[.185,.059,.068,0,.014],[.27,.046,.052,0,.006],[.316,.039,.048]],20);
       loft(shin,frost,[[.184,.06,.069,0,.013],[.201,.058,.068,0,.013]],20);
     }
-    if(fabriel)loft(shin,cobalt,[[.284,.044,.052],[.315,.04,.049]],16);
     const arm=[[.024,.068,.074],[.09,.063,.067],[.155,.053,.06],[.202,.052,.063],
       [.239,.046,.052],[.293,.039,.041],[.319,.034,.041],[.346,.021,.022],[.352,.006,.006]];
     const sleeve=[[-.078,.011,.019],[-.061,.051,.059],[-.032,.075,.079],
       [.002,.083,.089],[.043,.081,.086],[.096,.073,.074],[.132,.067,.071],[.161,.066,.069]];
-    if(swimmer||float)loft(upper,skin,[...sleeve.slice(0,5),...arm.slice(1)],20);
+    if(!tropical&&(swimmer||float))loft(upper,skin,[...sleeve.slice(0,5),...arm.slice(1)],20);
     else{
-      loft(upper,fabriel?ink:elsa?navy:ryan||bodyboard?jersey:skin,arm);
-      loft(upper,elsa?amethyst:veteran?gold:jersey,sleeve,20);
-      if(veteran)loft(upper,navy,[[.108,.074,.076],[.165,.068,.072]],20);
+      loft(upper,armColor,arm);
+      loft(upper,tropical?sleeveColor:elsa?amethyst:veteran?gold:fabriel?cobalt:jersey,sleeve,20);
+      if(tropical&&!bodyboard&&!fabriel){
+        loft(upper,uncle?gold:hem,[[.132,.069,.073],[.163,.067,.071]],20);
+      }else if(veteran)loft(upper,navy,[[.108,.074,.076],[.165,.068,.072]],20);
     }
     if(uncle)aloha(upper,sleeve,true);
-    if(elsa||fabriel) {
+    if((elsa&&!tropical)||fabriel) {
       loft(upper,fabriel?bone:frost,[[.112,.073,.076],[.131,.07,.073]],20);
       loft(upper,fabriel?red:jersey,[[.154,.068,.072],[.163,.067,.071]],20);
     }
-    loft(lower,fabriel?0x13162b:elsa?navy:ryan||bodyboard?jersey:skin,[[-.034,.017,.018],[-.009,.038,.039],[.039,.047,.047],[.085,.046,.048],
+    loft(lower,!tropical&&fabriel?0x13162b:armColor,[[-.034,.017,.018],[-.009,.038,.039],[.039,.047,.047],[.085,.046,.048],
       [.13,.039,.042],[.21,.026,.033],[.245,.024,.032],[.27,.026,.031],[.28,.015,.022]]);
-    if(fabriel)loft(lower,red,[[.216,.028,.035],[.249,.027,.034]],16);
-    if(ryan)loft(lower,navy,[[.232,.027,.035],[.262,.026,.033]],16);
+    if(fabriel&&!tropical)loft(lower,red,[[.216,.028,.035],[.249,.027,.034]],16);
+    if(ryan&&!tropical)loft(lower,navy,[[.232,.027,.035],[.262,.026,.033]],16);
     if(bodyboard){
       // Two inflated chambers per arm. Build them in the upper arm
       // frame so flotation cuffs stay on through every pose.
@@ -643,7 +668,7 @@ export function createDoug(THREE,variant=0) {
       loft(lower,bone,[[.188,.035,.039],[.203,.032,.036]],16);
       loft(lower,aqua,[[.218,.028,.035],[.245,.026,.034]],16);
     }
-    if(elsa){
+    if(elsa&&!tropical){
       loft(lower,0x00e2c2,[[.128,.042,.045],[.154,.039,.043]],16);
       loft(lower,jersey,[[.173,.036,.039],[.247,.027,.035]],16);
     }
@@ -899,6 +924,8 @@ export function createDoug(THREE,variant=0) {
   const upperBody=[pelvis,chest,head,...limbs.flatMap(l=>[l.upper,l.lower,l.hand])];
   const rig={deckContact,body,pelvis,chest,head,limbs,group,board,deck,leash,supportPoint,submerged,swimmer,
     bodyboard,float,riderMass:float?67:bodyboard?21.5:veteran?110:undefined,
+    // Opt in by rider, independent of climate, gear, and name aliases.
+    breakawayLimbs:ryan||veteran||fabriel||uncle||swimmer,
     hull:{keel,half,beam,thickness:2*radius}};
   if(swimmer)board.visible=leash.visible=deck.visible=false;
   function clearWrist({upper,lower,hand}){
@@ -1050,7 +1077,7 @@ export function createDoug(THREE,variant=0) {
       hand.children[0].morphTargetInfluences[0]=0;
     }
   }
-  function update({t=0,separation=0,crouch=.5,lean=0,balance=null,brace=0,trim=0,wipe=0,roll=0,pitch=0,stand=1,effort=0,stroke=0,grab=0,riding=false,turnInput=0,stance,sip=0,brake=0,glass}={}){
+  function update({t=0,twist=0,separation=0,crouch=.5,lean=0,balance=null,brace=0,trim=0,legExtension=0,wipe=0,roll=0,pitch=0,stand=1,effort=0,stroke=0,grab=0,riding=false,turnInput=0,stance,sip=0,brake=0,glass}={}){
     body.position.y=footLift=separation;
     if(float)return lounge({V,X,Y,Z,rotation,boneBetween,smooth},rig,t,stroke,effort,turnInput,brake,sip,glass);
     if(swimmer)return swim(t,Math.max(0,Math.min(1,effort)),stroke,riding,turnInput);
@@ -1058,11 +1085,12 @@ export function createDoug(THREE,variant=0) {
     const breathe=sin(t*2.36), flex=sin(t*3.83+.3);
     // Soften the knees and reach out as support fades. This precedes
     // balancePose so the loaded axis and both ankle contacts still hold.
-    // Rear-arm pull drives front-foot pressure and extends the legs.
-    // Recovery tucks the knees. The same filtered trim sets the foil's
-    // pressure centre and incidence demand, including partial strokes.
-    const extension=stance?.27*Math.tanh(6*trim):0;
-    const c=Math.max(0,Math.min(1,crouch+.28*brace-extension)), w=wipe;
+    // Convert the simulated hip stroke from metres to joint space.
+    // Deep flexion can use the full travel even when the torso has
+    // reached its maximum crouch. Feet retain their unpumped contacts.
+    const base=Math.max(0,Math.min(1,crouch+.28*brace)),w=wipe;
+    const lift=legExtension/stature;
+    const c=Math.max(0,Math.min(1,base-lift/.305));
     // Transfer the support point between the feet while keeping
     // the mass axis above it aligned with the measured reaction.
     supportPoint.x=(-.075+.13*trim)/stature;
@@ -1073,7 +1101,7 @@ export function createDoug(THREE,variant=0) {
     const r=loaded?0:Math.max(-.62,Math.min(.62,-roll));
     const p=loaded?0:Math.max(-.47,Math.min(.47,pitch));
     const hip=V(-.059-.05*lean+.29*p-.049*c,
-      .876-.305*c+.009*breathe-.04*Math.abs(p)-.08*Math.abs(r),
+      .876-.305*base+lift+.009*breathe-.04*Math.abs(p)-.08*Math.abs(r),
       -.049-.097*c-.24*r+.015*flex+.105*carve);
     pelvis.rotation.set(-.05-r*.4,.19-.07*lean,-.05-p*.36,'YXZ');
     // Wing only. Swing the pelvis through a forward-facing position.
@@ -1099,7 +1127,7 @@ export function createDoug(THREE,variant=0) {
         limb.wingPole=V(.58+.34*front,-.15*(1-front),(.94-.36*front)*lead-s*.39*cross);
       }else{
         ankle.copy(home);
-        if(s<0)ankle.y=.137+.028*c;
+        if(s<0)ankle.y=.137+.028*base;
         limb.wingPole=null;
       }
       if(fabriel){
@@ -1128,7 +1156,7 @@ export function createDoug(THREE,variant=0) {
       boneBetween(shin,knee,ankle);
       foot.position.copy(ankle);
       if(stance)foot.rotation.set(.021,toe,0,'YXZ');
-      else foot.rotation.set(f ? .016 : .088+.193*c,f ? .82 : .18,0,'YXZ');
+      else foot.rotation.set(f ? .016 : .088+.193*base,f ? .82 : .18,0,'YXZ');
       const shoulder=atChest(s*.209,.44,.009);
       const a=f ? .74+.20*c-.42*lean+.11*flex : .30-.26*c+.34*lean+.105*breathe;
       const b=f ? -.12+.19*c-.32*lean+.084*breathe : .14+.41*c+.23*lean+.095*flex;
@@ -1143,6 +1171,16 @@ export function createDoug(THREE,variant=0) {
       const tip=wrist.clone().addScaledVector(
         V(s*cos(elbowPitch+.26),-sin(elbowPitch+.26),f ? .19 : .25),.17);
       boneBetween(hand,wrist,tip,V(0,0,-s));
+    }
+    if(twist){
+      // Counter-rotate chest, head and both arms as a unit above the
+      // hips. Keep both feet in the regular deck/leg solver.
+      const yaw=new T.Quaternion().setFromAxisAngle(Y,twist);
+      for(const joint of upperBody){
+        if(joint===pelvis)continue;
+        joint.position.sub(hip).applyQuaternion(yaw).add(hip);
+        joint.quaternion.premultiply(yaw);
+      }
     }
     if(loaded)balancePose(balance,c,lean,t,stand);
     if(stand<1&&!w) paddle(t,Math.max(0,stand),Math.max(0,Math.min(1,effort)),stroke,grab);

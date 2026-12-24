@@ -11,7 +11,7 @@ import {offshore} from './offshore.js';
 import {seaSample} from './conditions.js';
 import {traffic} from './traffic.js';
 import {rearPoint} from './rear.js';
-import {waveSpeed} from './breaks.js';
+import {activeBreak,waveSpeed} from './breaks.js';
 import {frameResult,ridingCamera} from './camera.js';
 import * as T from './vendor/three.module.min.js';
 import {makeSea,surface} from './sea.js';
@@ -20,7 +20,7 @@ import {clamp,mix} from './ride.js';
 import {paintCoast} from './coast.js';
 import {deckAxis} from './balance.js';
 import {frame} from './dynamics.js';
-import {createDoug} from './surfer.js';
+import {createDoug,tropicalSite} from './surfer.js';
 import {makeSpraySystem,seabirds} from './spray.js';
 import {makeReef} from './reef.js';
 
@@ -112,9 +112,12 @@ export function poseRider(s,doug,stance){
   const separation=s.footGap||0;
   const reach=smooth(separation/.16)*s.stand;
   const flex=Math.min(.42,(s.replant||0)/.305)*s.stand;
-  doug.update({t:s.t,lean:s.lean,balance,brace:Math.max(brace,reach),trim,stance,
-    separation,crouch:.54+preload+flex-.19*reach-.09*trim+.18*Math.abs(Math.asin(Math.sin(s.turn))),
-    roll,pitch,stand:s.stand,grab:s.grab,sip:s.sip,glass:s.float?drinkPose(s,group):null,brake:s.brake,effort:s.effort,stroke:s.stroke,riding:!!s.caughtAt||s.gliding||s.stage==='preview',turnInput:s.edge||s.hand||0});
+  // Foil trim shifts pressure fore/aft. Vertical travel comes from the
+  // same leg stroke that loads the board, including with the wing flagged.
+  const legExtension=s.foil&&s.stand?s.legExtension:0;
+  doug.update({t:s.t,lean:s.lean,balance,brace:Math.max(brace,reach),trim,stance,legExtension,
+    twist:(s.airTwist||0)*s.handedness*s.stand,separation,crouch:.54+preload+flex-.19*reach-.09*(s.foil?0:trim)+.18*Math.abs(Math.asin(Math.sin(s.turn))),
+    roll,pitch,stand:s.stand,grab:s.grab,sip:s.sip,glass:s.float?drinkPose(s,group):null,brake:s.brake,effort:s.effort,stroke:s.stroke,riding:s.stage==='preview'||(s.body?s.gliding:!!s.caughtAt),turnInput:s.edge||s.hand||0});
   return p;
 }
 
@@ -136,8 +139,9 @@ export function display(canvas) {
   scene.add(surfGroup,bayGroup);
   let bay;
   const sea=makeSea(surfGroup,land);
-  let flow,showFlow=false;
-  function setFlowVisible(visible){
+  let flow,showFlow=false,flowOptions;
+  function setFlowVisible(visible,options){
+    flowOptions=options;
     showFlow=!!visible;
     if(!showFlow)flow?.hide();
   }
@@ -145,17 +149,18 @@ export function display(canvas) {
     if(!showFlow)return;
     if(s.stage==='preview'){flow?.hide();return}
     const start=begin();
-    (flow??=velocityField(scene,sea.mesh)).update(s,camera,p);
+    (flow??=velocityField(scene,sea.mesh)).update(s,camera,p,flowOptions);
     end('water.velocity',start);
   }
   const lineup=traffic(surfGroup,sea.mesh);
   const spray=makeSpraySystem(surfGroup,sea.uniforms,sea.waterAt),birds=seabirds(surfGroup);
   const gear=gearArt(scene,sea.mesh),windTracers=breeze(scene);
-  const riders=[];
+  const riders=[[],[]];
   let doug;
   function select(index){
     if(doug)scene.remove(doug.group);
-    doug=(riders[index]??=createDoug(T,index));
+    const tropical=tropicalSite(activeBreak());
+    doug=(riders[+tropical][index]??=createDoug(T,index,tropical));
     scene.add(doug.group);
   }
   select(3);
@@ -189,7 +194,7 @@ export function display(canvas) {
     if(!hull){lineup(s,p,camera,canvas.height);updateFlow(s,p)}
   }
   const transmit=transmissionView(renderer,scene,sea);
-  const follow=ridingCamera(camera);
+  const follow=ridingCamera(camera,sea.waterAt);
   function draw(s,mode,dt,title=null) {
     const front=mode!==1;
     // Convert the wave-local view to shore coordinates once. This

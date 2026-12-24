@@ -3,6 +3,7 @@
 // relative to the moving trough, so an advancing lip cannot drag a board
 // through space. a is a chart coordinate here, not the curl angle.
 import {Vector3} from './vendor/three.module.min.js';
+import {wasm} from './native.js';
 import {waveSpeed} from './breaks.js';
 import {section,runAt,smooth,jetSlope} from './shape.js';
 import {swell} from './swell.js';
@@ -23,7 +24,8 @@ export function rearHeight(r,z){
     const c=-d/jetSlope(r);
     return r.h*(2-.58*c*c)+cap/(1+1.6*c*c);
   }
-  const width=r.datum?27:19;
+  if(r.datum>0)return wasm.reef_bench(d,r.u,r.h,cap,r.datum);
+  const width=19;
   return r.datum+(2*r.h+cap-r.datum)*exp(-((d/(width*scale))**2));
 }
 export function rearChop(x,z,t){

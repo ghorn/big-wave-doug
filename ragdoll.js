@@ -103,19 +103,23 @@ export function makeDoll(THREE, rig, initialVelocity, spin) {
   // A deliberate push is spread across the starting pose as a rigid
   // translation and rotation. Point impulses on a single ankle would
   // spend most of their energy stretching the joint constraints.
-  function impulseAt(impulse,at){
+  const inverseI=new THREE.Matrix3();
+  function distribute(points,origin,mass,impulse,moment){
     let xx=0,yy=0,zz=0,xy=0,xz=0,yz=0;
-    for(const a of particles){
-      const {x,y,z}=delta.subVectors(a.p,center),m=a.mass;
+    for(const a of points){
+      const {x,y,z}=delta.subVectors(a.p,origin),m=a.mass;
       xx+=m*(y*y+z*z);yy+=m*(x*x+z*z);zz+=m*(x*x+y*y);
       xy-=m*x*y;xz-=m*x*z;yz-=m*y*z;
     }
-    const inverseI=new THREE.Matrix3().set(xx,xy,xz,xy,yy,yz,xz,yz,zz).invert();
-    const spin=V().subVectors(at,center).cross(impulse).applyMatrix3(inverseI);
-    for(const a of particles){
-      delta.subVectors(a.p,center).cross(spin);
-      a.v.addScaledVector(impulse,1/total).sub(delta);
+    inverseI.set(xx,xy,xz,xy,yy,yz,xz,yz,zz).invert();
+    const spin=moment.applyMatrix3(inverseI);
+    for(const a of points){
+      delta.subVectors(a.p,origin).cross(spin);
+      a.v.addScaledVector(impulse,1/mass).sub(delta);
     }
+  }
+  function impulseAt(impulse,at){
+    distribute(particles,center,total,impulse,V().subVectors(at,center).cross(impulse));
     updateCenter();
   }
 
@@ -151,7 +155,9 @@ export function makeDoll(THREE, rig, initialVelocity, spin) {
   function breakaway(){
     const speed=Math.max(...particles.map(a=>a.hit));
     peakHit=max(peakHit,speed);
-    if(rig.bodyboard)return;
+    // Keep impacts and their readout for every rider. Only the two arm
+    // and two leg chains can split. All head and cage links stay intact.
+    if(!rig.breakawayLimbs)return;
     for(const c of chains){
       if(c.loose)continue;
       const hit=max(c.mid.hit,c.end.hit,c.root.hit);
@@ -279,6 +285,6 @@ export function makeDoll(THREE, rig, initialVelocity, spin) {
     end('physics.doll',start);
     if(contact)breakaway();
   }
-  return {center,velocity,mass:total,impulseAt,step,draw,particles,ribs,hip,skull,lost,get peakHit(){return peakHit;},
+  return {distribute,shoulders,cage,chains,scale,center,velocity,mass:total,impulseAt,step,draw,particles,ribs,hip,skull,lost,get peakHit(){return peakHit;},
     ankle:chains.find(c=>c.leg&&c.side.s<0).end,get impact(){return impact;}};
 }

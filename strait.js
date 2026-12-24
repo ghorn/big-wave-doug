@@ -8,6 +8,8 @@ export function span(u,v=0){
   return [sx-(u+640)*sin+v*cos,sz-(u+640)*cos-v*sin];
 }
 export const southPier=span(-640),northPier=span(640),gate=span(0);
+// Mid-channel, slightly south of centre, on the bay side of the deck.
+export const crissyLaunch=span(-155,58);
 export const rock=project(37.8267,-122.423);
 export const island=Array.from({length:48},(_,i)=>{
   const a=i*Math.PI/24,x=247*Math.cos(a),z=99*Math.sin(a)*(1+.11*Math.cos(3*a));

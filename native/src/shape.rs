@@ -226,6 +226,12 @@ impl Wave {
         // Shape controls are fitted artistic scales, not depth surveys.
         // Both the player and the mesh sample this same, world-fixed bank.
         let mut throw = 1.;
+        // The sea is measured up from the moving trough. Only open the
+        // level difference as the approaching swell draws water off the
+        // reef. Keep it common across X so the lagoon has no lateral seam.
+        let draw = if site == TAH {
+            if preview { 3. } else { 3. * fade((t + 5.2) / 8.8) }
+        } else { 0. };
         if site == NAZ {
             // Two refracted shoulders overlap above the canyon. The short
             // wave on top is weaker than the main swell. Keep a rounded
@@ -308,13 +314,16 @@ impl Wave {
                     // a dense projecting upper bench. Ease off in the pass.
                     let pass = smooth((u - 62.) / 44.);
                     let shelf = ridge(37., 32.);
-                    h *= (1. - 0.56 * smooth((d - 13.) / 39.)) * (1. + 0.065 * shelf - 0.19 * pass);
+                    // Carry the incoming bank beyond the peeling front. The pass
+                    // bends and releases the shoulder gradually instead of
+                    // pinching it into a cone beside the active column.
+                    h *= (1. - 0.46 * smooth((d - 17.) / 53.)) * (1. + 0.065 * shelf - 0.19 * pass);
                     h += 0.24 * sin(0.116 * u - 0.38 * t);
-                    width *= 1. + 0.19 * pass;
+                    width *= 1. + 0.19 * pass - 0.12 * shelf * shoal;
                     pitch_gain = 0.98 - 0.24 * pass;
-                    throw = 1.06 + 0.09 * shelf - 0.25 * pass;
+                    throw = 1.12 + 0.12 * shelf - 0.25 * pass;
                     delay = 0.18 * sin(0.2 * u) + 0.34 * pass;
-                    1.3 * sin(0.132 * u - 0.38 * t) + 3.7 * shelf - 4. * pass
+                    0.55 * sin(0.132 * u - 0.38 * t) + 4.4 * shelf - 5. * pass
                 }
                 JAWS => {
                     // Broad takeoff into a deep bowl. A short overhang
@@ -512,7 +521,7 @@ impl Wave {
             let spent = fade((-d - 35.) / 73.);
             let outside = fade((d - 74.) / 110.);
             let rest = spent + outside;
-            let shelf_level = if site == TAH { 3. * strength } else { 0. };
+            let shelf_level = draw * strength;
             h = h + (0.28 + 0.5 * shelf_level - h) * rest;
             broken *= 1. - spent;
             shape *= 1. - rest;
@@ -536,9 +545,9 @@ impl Wave {
         // Teahupoʻo has a second shelf above a lower trough. Mavericks
         // and Jaws use lumpy slabs over a single ledge.
         let ledge = site == MAV || site == JAWS;
-        let datum = if site == TAH { 3. * strength } else { 0. };
+        let datum = draw * strength;
         let shelf = if site == TAH {
-            dev * strength * (1. - broken)
+            dev * strength * (1. - broken) * (1. - 0.72 * smooth((d - 13.) / 31.))
         } else {
             0.
         };
@@ -552,7 +561,9 @@ impl Wave {
                 0.
             };
         let slab = if site == TAH {
-            4.55 + 0.64 * sin(0.247 * u - 0.72 * clock)
+            // Concentrate the heavy slab at the reef bend, easing
+            // into a thinner lip on the shoulder and in the pass.
+            2.85 + 1.45 * exp(-sq((u - 35.) / 32.)) + 0.36 * sin(0.247 * u - 0.72 * clock)
         } else if ledge {
             1.48 - 0.29 * sin(0.31 * u - 0.87 * clock) - 0.14 * sin(0.79 * u + 0.47 * clock)
         } else {

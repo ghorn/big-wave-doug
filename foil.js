@@ -18,7 +18,7 @@ export function polar(section,angle,aspect=section.span**2/section.area){
 const a1=sections.front.area*polar(sections.front,.1-sections.front.camber).cl*10;
 const a2=sections.tail.area*polar(sections.tail,.1).cl*10;
 // Reference maximum lift area, derived once from the two 360° section
-// polars. This is an instrument only, never a takeoff or fall condition.
+// polars. Also scales leg travel continuously, never a takeoff or fall condition.
 const peakLiftArea=(()=>{
   let peak=0;
   for(let i=0;i<=300;i++){
@@ -40,13 +40,13 @@ export function hydro(s,q,b,f,velocity,keel,nose,across,rig){
   const attitude=(s.foilAttitude??slope)-slope;
   wasm.foil_hydro(k,forward,v.dot(across),v.dot(n),q.angular,
     rig.wing.dot(across),s.edge,s.trim,s.stand,keel,b.contact*(1-.56*air),g*n.y,
-    rig.wing.dot(n),rig.towForce.dot(n),g,tailShare(s.trim*s.stand)/tailShare(0),a1,a2,attitude,s.foilPitchRate||0,s.ventilation||0,s.trimSolution?.pitchError||0,Math.atan2(across.y,n.y));
+    rig.wing.dot(n),rig.towForce.dot(n),g,tailShare(s.trim*s.stand)/tailShare(0),a1,a2,attitude,s.foilPitchRate||0,s.ventilation||0,s.trimSolution?.pitchError||0,Math.atan2(across.y,n.y),s.pumpTrim||0);
   const support=Math.max(0,g-rig.wing.y-rig.towForce.y);
   const stall=Math.sqrt(support/(k*peakLiftArea*Math.max(.2,Math.cos(out[6])*n.y+Math.sin(out[6])*across.y)));
   const foil=nose.clone().multiplyScalar(out[0]).addScaledVector(across,out[1]).addScaledVector(n,out[2]);
   const sections={main:polarAt(12),stabilizer:polarAt(16),mast:polarAt(20)};
   end('physics.hydrofoil',start);
-  return {foil,forward,stall,slope,accel:out[25],airRate:out[26],center:out[3],foilWet:out[4],fin:out[5],lift:out[2],bank:out[6],pitch:out[7],
+  return {foil,foilRelative:v,forward,stall,slope,accel:out[25],airRate:out[26],center:out[3],foilWet:out[4],fin:out[5],lift:out[2],bank:out[6],pitch:out[7],
     aoa:sections.main.alpha,foilDepth:out[8],foilMoment:out[9],roll:out[10],pitchMoment:out[11],sections,leeway:out[24]};
 }
 export function equilibrium(e,n,force,gravity,s,dt){

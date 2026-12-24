@@ -79,7 +79,7 @@ export function explain(s){
     return result(missed,metric,'The swell passed under you before takeoff. Paddle earlier with the nose pointing down the face.');
   }
   if(c.kind==='impact'){
-    return result('Hard landing',c.value.toFixed(1)+' m/s into water · '+c.impulse.toFixed(1)+' N·s/kg',
+    return result('Hard landing',c.value.toFixed(1)+' m/s into water · '+c.impulse.toFixed(1)+' m/s impact Δv',
       (c.stand<.5?'The impact broke your grip on the board.':'The board stopped too quickly under your feet.')+
       ' Try landing along the slope to soften the impact.');
   }

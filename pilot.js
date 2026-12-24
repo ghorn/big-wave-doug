@@ -51,7 +51,8 @@ export function autopilot(s,dt){
   }
   // Continuous pressure, capped at the same rail authority as a
   // player. The optional player load forecast is not a force.
-  ride(s,dt,steer,!back,toggle,back);
+  const coast=(s.body||s.bodyboard||s.float)&&(s.caughtAt||s.open&&s.elapsed%5>3);
+  ride(s,dt,steer,!back&&!coast,toggle,back);
 }
 
 // Only cache the opening frame of the current setup. A loop resumes

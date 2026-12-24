@@ -32,13 +32,13 @@ export function frameResult(camera,hand){
 // Two distances along the same sailing line. A small windward offset
 // leaves the patch of water straight ahead beside the sail. Follow yaw
 // independently of tack, so changing hands never turns the horizon.
-function wingCamera(camera){
+function wingCamera(camera,waterAt){
   const track=followAxis(11,2.6),side=followAxis(6.5,2.3);
   const vertical=followAxis(13),bank=followAxis(15,2.6);
   const look=new T.Vector3();
   let prior,turn;
   return (s,mode,dt,p,windSide)=>{
-    const cut=s!==prior,wide=mode===0,profile=mode===2;
+    const cut=s!==prior,wide=mode===0,profile=mode===2,reverse=mode===3;
     prior=s;
     const narrow=clamp((1.1-camera.aspect)/.66);
     if(cut)turn=s.turn;
@@ -46,22 +46,15 @@ function wingCamera(camera){
     const course=track(turn,dt,cut);
     const tack=side(windSide??1,dt,cut);
     const range=(profile?5.55:wide?9.1:5.9)*(1+.48*narrow);
-    const bearing=course+tack*(profile?1.15:.19-.062*narrow);
-    const ahead=profile?.46:range*.59;
+    // Reverse chase leads the nose at mast height. Mirror only the
+    // fore-aft offset, so the sail stays on the far side of the rider.
+    const bearing=course+(reverse?Math.PI:0)+tack*(profile?1.15:reverse?-.23:.19-.062*narrow);
+    const ahead=profile?.46:reverse?-.66:range*.59;
     const y=s.open?vertical(p.y,dt,cut):p.y;
     const eye=camera.position;
-    eye.set(-range*Math.cos(bearing),range*(profile?.087:wide?.275:.172),range*Math.sin(bearing));
-    look.set(ahead*Math.cos(course),profile?.95:range*.14,-ahead*Math.sin(course));
-    if(s.open){
-      // Raise the lens only as far as needed to clear intervening crests.
-      let floor=-Infinity;
-      for(let i=2;i<=10;i++){
-        const u=i/10;
-        const h=seaHeight(s.position.x+eye.x*u,s.position.z+eye.z*u,s.elapsed,s.weather);
-        floor=Math.max(floor,p.y+(h-p.y)/u+.34-y);
-      }
-      eye.y+=.5*(floor-eye.y+Math.hypot(eye.y-floor,.18));
-    }else{
+    eye.set(-range*Math.cos(bearing),range*(profile?.087:wide?.275:reverse?.093:.172),range*Math.sin(bearing));
+    look.set(ahead*Math.cos(course),profile||reverse?.95:range*.14,-ahead*Math.sin(course));
+    if(!s.open){
       // Rotate the boom up the face when descending. Fade back to a
       // level reference over the crest, where the deck is free in air.
       const r=section(0,s,true,true);
@@ -70,8 +63,21 @@ function wingCamera(camera){
       const c=Math.cos(angle),b=Math.sin(angle);
       eye.set(eye.x,eye.y*c-eye.z*b,eye.y*b+eye.z*c);
       look.set(look.x,look.y*c-look.z*b,look.y*b+look.z*c);
-      eye.z+=p.z;look.z+=p.z;
     }
+    // The nose camera can dip into the trough as the face curves away
+    // from its tangent. Sample the lower sheet under the boom, leaving
+    // the overhanging lip out of this clearance test.
+    if(s.open||reverse){
+      let floor=-Infinity;
+      for(let i=2;i<=10;i++){
+        const u=i/10;
+        const h=s.open?seaHeight(s.position.x+eye.x*u,s.position.z+eye.z*u,s.elapsed,s.weather):
+          waterAt(eye.x*u,p.z+eye.z*u);
+        floor=Math.max(floor,p.y+(h-p.y)/u+.34-y);
+      }
+      eye.y+=.5*(floor-eye.y+Math.hypot(eye.y-floor,.18));
+    }
+    eye.z+=p.z;look.z+=p.z;
     eye.y+=y;look.y+=y;
     camera.fov=(wide?57:profile?56:60)+10*narrow;
     camera.lookAt(look);
@@ -79,12 +85,13 @@ function wingCamera(camera){
   };
 }
 
-export function ridingCamera(camera){
-  const sail=wingCamera(camera);
+export function ridingCamera(camera,waterAt){
+  const sail=wingCamera(camera,waterAt);
   // Translate with the board. Swing around the tracking point without
   // copying short steering, lip and turbulence transients to the lens.
   const yaw=followAxis(4.3,1.2),pitch=followAxis(4.5,.94),shoulder=followAxis(6,1.5);
   const zoom=followAxis(13),radius=followAxis(15),boom=new T.Vector3();
+  const liftOff=followAxis(16,3.8),crown=followAxis(15,4),squeeze=followAxis(19,5);
   let priorMode;
   const anchor=new T.Vector3(),aim=new T.Vector3();
   const inside=new T.Vector3();
@@ -133,10 +140,16 @@ export function ridingCamera(camera){
       return;
     }
     let clearance=0;
-    const wide=mode===0,front=mode!==1;
+    const wide=mode===0,front=mode!==1,waterline=mode===3,aerial=mode===4;
     const reset=previous!==s;
     const portrait=clamp((1.14-camera.aspect)/.64);
-    const descent=smooth((-Math.asin(Math.sin(s.turn))-.07)/1.08)*(1-s.developed*.94);
+    // Use ground track in wave axes. Leave the board free to yaw
+    // around the rider during a slide or a spin without panning with it.
+    const vx=s.velocity?.x||0,vz=s.velocity?.z||0;
+    const speed=Math.hypot(vx,vz),moving=smooth(speed/5);
+    const downTrack=vz/Math.max(speed,.001);
+    const downhill=front?-Math.sin(s.turn):mix(-Math.sin(s.turn),downTrack,moving);
+    const descent=smooth((Math.asin(clamp(downhill,-1,1))-.07)/1.08)*(1-s.developed*.94);
     // During free flight track the board, not the rapid change in
     // body height on a grab. Resume posture framing after touchdown.
     const air=s.kick?1:s.landedAt?1-smooth((s.elapsed-s.landedAt)/.52):0;
@@ -160,7 +173,20 @@ export function ridingCamera(camera){
     if(reset)wall=2*r.h;
     else wall=mix(wall,2*r.h,1-Math.exp(-1.9*dt));
     const altitude=clamp(anchor.y/Math.max(1,wall));
-    if(wide&&site.id==='nazare'){
+    if(aerial){
+      // Fixed azimuth over the shoulder keeps shore and the wake in
+      // view. Scale the boom with the set instead of individual chops.
+      const range=(10+.38*wall)*dist;
+      camera.position.set(-.26*range,anchor.y+range,anchor.z+.54*range);
+      aim.set(site.shoreward?0:1.65,anchor.y+.3,anchor.z);
+      camera.fov=54+8*portrait;
+    }else if(waterline){
+      // A photographer low on the shoulder looking along the pocket.
+      // Follow the rider up the wall but let them rise above the lens.
+      camera.position.set(4.45*dist,anchor.y+.37-1.85*altitude,anchor.z+2.08*dist);
+      aim.set(0,anchor.y+.86*framingStand+.12,anchor.z);
+      camera.fov=54+9*portrait;
+    }else if(wide&&site.id==='nazare'){
       // Start with both shoulders and the full peak above the drop.
       // Track the rider closer as the whitewater chases onto the flats.
       // Once over the back, the camera and its aim follow that water.
@@ -216,12 +242,12 @@ export function ridingCamera(camera){
       camera.fov=52+portrait*10;
     }
 
-    if(s.stage!=='preview'&&!(wide&&site.id==='nazare')){
+    if(!aerial&&s.stage!=='preview'&&!(wide&&site.id==='nazare')){
       const barrel=site.width?smooth((r.shape-.38)/.33):1;
       if(!front&&site.width){
         // Chase down the slope, lifting the lens over the high shoulder
         // and aiming toward the trough while a full drop lies ahead.
-        const down=smooth((-Math.sin(s.turn)-.12)/.68);
+        const down=smooth((downhill-.12)/.68);
         const along=down*smooth(altitude/.78)*(1-smooth((s.a-2.44)/.55));
         const steep=slopeAt(s.a,r).sine;
         camera.position.lerp(inside.set(-2.8*dist,
@@ -280,7 +306,7 @@ export function ridingCamera(camera){
     // Restrict the camera boom to the open core of smaller curls.
     // A narrow portrait view normally backs up farther to frame Doug,
     // which can put the eye through the roof of a short breaking wave.
-    if(s.stage!=='preview'&&!site.shoreward&&!s.backside){
+    if(!aerial&&s.stage!=='preview'&&!site.shoreward&&!s.backside){
       const small=smooth((8-site.meters)/1.8);
       const compressed=smooth((s.developed-.45)/.36)*smooth((17-s.pocket)/8)
         *smooth((s.a+1.1)/.7)*(1-smooth((s.a-1.52)/.78));
@@ -297,7 +323,7 @@ export function ridingCamera(camera){
     }
     // Keep the closing peak in the frame. The second lip falls
     // from the opposite side, so pass under it looking along the face.
-    if(site.id==='wedge'&&front&&s.stage!=='preview'){
+    if(!aerial&&site.id==='wedge'&&front&&s.stage!=='preview'){
       const seam=reflectionX(s);
       const pair=smooth((65-seam)/34)*smooth((seam+18)/20)*s.developed;
       const cover=smooth((36-seam)/21)*smooth((seam+23)/15)*s.developed;
@@ -318,7 +344,7 @@ export function ridingCamera(camera){
     // Arc out over the shoulder in flight. Follow the board onto the
     // offshore slope from above, independent of the curling face below.
     const returnBlend=s.returnAt?1-smooth((s.elapsed-s.returnAt)/.64):0;
-    if(s.kick||s.backside||returnBlend){
+    if(!aerial&&(s.kick||s.backside||returnBlend)){
       const blend=(s.kick||s.backside?1:returnBlend)*smooth(s.launch?(s.elapsed-s.launch)/.69:(s.elapsed-s.backAt)/.92);
       const range=dist*(wide?1.15:1);
       camera.position.lerp(inside.set((front?4.85:-4.7)*range,anchor.y+2.62*range,
@@ -331,9 +357,13 @@ export function ridingCamera(camera){
       const limitZ=camera.position.z;
       const cut=reset||priorMode!==mode;
       boom.subVectors(camera.position,aim);
-      // The chase eye stays on the trailing side, so this azimuth
-      // never crosses +/- pi, even through a full board rotation.
-      const angle=yaw(Math.atan2(boom.z,-boom.x),dt,cut);
+      // Blend unit directions instead of angles. Keep a majority share
+      // for the wave so a reversal cannot flip the camera. The barrel
+      // clearance takes priority when the lens needs the open core.
+      const share=.36*moving*(1-clearance)*(1-tube);
+      const span=Math.hypot(boom.x,boom.z)/Math.max(speed,.001);
+      const bearing=Math.atan2(mix(boom.z,-vz*span,share),mix(-boom.x,vx*span,share));
+      const angle=yaw(bearing,dt,cut);
       const tilt=pitch(Math.atan2(boom.y,Math.hypot(boom.x,boom.z)),dt,cut);
       // The last few metres on a trailing boom can cross the
       // falling lip even when the rider is already on the flats.
@@ -349,12 +379,15 @@ export function ridingCamera(camera){
       // A fast kick-out can take the rider through the crest before
       // the trailing boom clears the lip. Swing in on the upward line,
       // then raise the sightline as the board reaches the crest.
-      const rising=s.backside||!s.caughtAt&&!s.tow&&!s.wing?0:smooth((s.a-1.38)/.65)*
+      // The chart changes at release. Carry the boom compression,
+      // lift and matching field of view smoothly through that change.
+      const climb=s.backside||!s.caughtAt&&!s.tow&&!s.wing?0:smooth((s.a-1.38)/.65)*
         (s.kick?1-smooth((s.elapsed-s.launch-.15)/.37):smooth((s.va-.45)/1.25));
+      const rising=liftOff(climb,dt,cut);
+      const above=crown(smooth((p.y/Math.max(1,2*r.h)-.775)/.078),dt,cut);
       const headroom=.5*narrow*smooth((s.a-1.5)/.55)*(1-rising);
       camera.position.y-=headroom;aim.y-=headroom;
       if(rising){
-        const above=smooth((p.y/Math.max(1,2*r.h)-.775)/.078);
         const lift=inside.set(0,-.37+.95*above,above*(.65+.38*portrait)).multiplyScalar(rising);
         camera.position.lerp(aim,(.34+.105*portrait)*rising);
         camera.position.add(lift);aim.add(lift);
@@ -363,12 +396,11 @@ export function ridingCamera(camera){
       // On small shoulders the rider can stand close to the roof.
       // Shorten the trailing sightline on the climb, before the lens
       // cuts the neighbouring curl. Preserve the camera ray.
-      if(!s.shoreward&&!s.kick&&!s.backside){
-        const tight=smooth((6.6-site.meters)/1.8)*smooth((s.a-1.62)/.42)
-          *smooth((2.75-s.a)/.43)*smooth((14-s.pocket)/4)*s.developed;
-        camera.position.lerp(aim,.46*tight);
-        camera.fov+=tight*17;
-      }
+      const tight=squeeze(s.shoreward||s.kick||s.backside?0:
+        smooth((6.6-site.meters)/1.8)*smooth((s.a-1.62)/.42)
+          *smooth((2.75-s.a)/.43)*smooth((14-s.pocket)/4)*s.developed,dt,cut);
+      camera.position.lerp(aim,.46*tight);
+      camera.fov+=tight*17;
     }
     if(wide&&s.tow&&!s.open&&!s.shoreward){
       const strength=s.rope?1:1-smooth((s.elapsed-s.releasedAt)/.95);
@@ -379,10 +411,31 @@ export function ridingCamera(camera){
     }
     // Keep the existing high-angle drop, tow and tube-clearance geometry.
     // Only relax the close views toward the mast on the open lower face.
-    if(s.foil&&!wide&&!s.kick&&!s.backside){
+    if(s.foil&&!wide&&!aerial&&!waterline&&!s.kick&&!s.backside){
       const low=smooth((1.1-s.a)/.9)*(1-clearance)*s.stand;
       camera.position.y-=.44*low;
       aim.y-=.15*low;
+    }
+    if(waterline&&waterAt){
+      let floor=-Infinity;
+      const eye=camera.position;
+      for(let i=2;i<=10;i++){
+        const u=i/10,x=eye.x*u,z=mix(p.z,eye.z,u);
+        let h=waterAt(x,z);
+        // The lower mesh lookup stops below the crest. On a spilling
+        // peak the upper face is single-valued all the way to the lip.
+        if(site.shoreward&&!s.backside){
+          const col=section(x,s,true,true),run=col.rz+col.shift-z;
+          let lo=0,hi=Math.PI;
+          for(let j=0;j<11;j++){
+            const mid=(lo+hi)/2;
+            if(runAt(mid,col)<run)lo=mid;else hi=mid;
+          }
+          h=Math.max(h,col.h*(1-Math.cos(lo)));
+        }
+        floor=Math.max(floor,p.y+(h-p.y)/u+.24);
+      }
+      eye.y+=.5*(floor-eye.y+Math.hypot(eye.y-floor,.15));
     }
     priorMode=mode;
     camera.updateProjectionMatrix();

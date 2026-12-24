@@ -1,12 +1,12 @@
 // These instruments observe the committed simulation. They never feed
 // steering, sail trim or the foil solver. Force is in the shore frame.
-import {Vector3} from './vendor/three.module.min.js';
+import {lbf} from './force-sample.js';
 import {knot} from './conditions.js';
 const {atan2,cos,sin,exp,abs,min,max,round,PI}=Math;
 const types=['pull','work','upwind','off'];
 const names=['Pull','Work','Upwind','Off'];
 const tips=[
-  'Pull at the hands in newtons. The arrow shows the projected force. Gold shows the forward share.',
+  'Pull at the hands in pounds-force. Gold shows the forward share.',
   'Wing power over ground in aqua. Your hand stroke in gold. Below the line means braking.',
   'Signed upwind speed over ground. Gold marks the best sustained wind angle on this tack.',
   'Wing feedback is off.'
@@ -23,7 +23,7 @@ export function readings(s){
     angle:atan2(sin(heading),-cos(heading))*180/PI
   };
 }
-export function feedback(view){
+export function feedback(){
   const button=document.createElement('button'),plot=document.createElement('canvas');
   button.id='powerGauge';button.type='button';button.append(plot);
   const summary=document.createElement('span'),label=document.createElement('span'),value=document.createElement('b');
@@ -33,17 +33,12 @@ export function feedback(view){
   const ctx=plot.getContext('2d');
   ctx.scale(2,2);
   ctx.textBaseline='middle';ctx.lineJoin=ctx.lineCap='round';
-  const marker=document.createElement('div');
-  marker.id='gripForce';marker.setAttribute('aria-hidden','true');
-  document.querySelector('main').append(marker);
-  const from=new Vector3(),to=new Vector3(),force=new Vector3();
   let mode,run,t,mean,last,steady=0;
   const recent=[],best=[null,null];
   function choose(type){
     mode=max(0,types.indexOf(type));
     label.textContent=names[mode]+' ›';
     button.hidden=mode===3;
-    marker.hidden=true;
     button.title=tips[mode]+' Tap for '+names[(mode+1)%3]+'.';
     button.setAttribute('aria-label',names[mode]+' · '+button.title);
   }
@@ -64,22 +59,6 @@ export function feedback(view){
   function line(x,y,u,v,c,w=2){
     ctx.strokeStyle=c;ctx.lineWidth=w;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke();
   }
-  function field(s){
-    const wing=view.doug.rig.windGrip;
-    if(!wing?.visible||s.stand<.46||mean.pull<4||s.flagged)return;
-    wing.getWorldPosition(from);
-    to.copy(from).addScaledVector(force,1.1/(135+mean.pull));
-    from.project(view.camera);to.project(view.camera);
-    if(abs(from.z)>1||abs(from.x)>.95||abs(from.y)>.91)return;
-    const dx=(to.x-from.x)*innerWidth*.5*s.handedness,dy=(from.y-to.y)*innerHeight*.5;
-    const length=min(109,Math.hypot(dx,dy));
-    if(length<7)return;
-    marker.hidden=false;
-    const x=(1+from.x*s.handedness)*innerWidth*.5,y=(1-from.y)*innerHeight*.5;
-    marker.style.transform='translate('+x+'px,'+y+'px) rotate('+atan2(dy,dx)+'rad)';
-    marker.style.width=length+'px';
-    marker.style.color=mean.forward>0?aqua:red;
-  }
   function chart(key,k,color){
     ctx.beginPath();
     for(const row of recent){
@@ -90,17 +69,15 @@ export function feedback(view){
     ctx.strokeStyle=color;ctx.lineWidth=1.8;ctx.stroke();
   }
   function update(s,playing){
-    marker.hidden=true;
     if(!playing||!s.wing||s.rope)return;
     const now=readings(s),reset=run!==s||s.elapsed<t;
     if(reset){
       run=s;t=s.elapsed;last=-1;mean={...now};steady=0;
-      recent.length=0;best.fill(null);force.set(0,0,0);
+      recent.length=0;best.fill(null);
     }
     const dt=s.elapsed-t,k=1-exp(-dt/.12);
     t=s.elapsed;
     for(const key in now)mean[key]+=(now[key]-mean[key])*k;
-    if(s.wingNewtons)force.lerp(s.wingNewtons,k);
     if(t-last>=.025){
       last=t;
       recent.push({t,drive:mean.drive,stroke:mean.stroke,angle:now.angle,vmg:mean.vmg});
@@ -121,17 +98,16 @@ export function feedback(view){
       if(weight>2.8&&sum/weight>(target?.speed||0))best[side]={speed:sum/weight,angle:abs(bearing/weight)};
     }
     if(mode===3)return;
-    const reading=mode===0?round(mean.pull)+' N':mode===1?round(mean.drive)+' W':mean.vmg.toFixed(1)+' kt';
+    const reading=mode===0?round(lbf(mean.pull))+' lbf':mode===1?round(mean.drive)+' W':mean.vmg.toFixed(1)+' kt';
     if(value.textContent!==reading)value.textContent=reading;
     ctx.clearRect(0,0,160,44);
     if(mode===0){
-      field(s);
-      text(4,10,'PULL',aqua,12);text(154,10,round(mean.pull)+' N','#fff',15,'right');
+      text(4,10,'PULL',aqua,12);text(154,10,round(lbf(mean.pull))+' lbf','#fff',15,'right');
       line(6,24,154,24,'#456578',5);
       const bar=v=>6+148*min(1,abs(v)/500);
       if(mean.pull>1)line(6,24,bar(mean.pull),24,aqua,5);
       if(abs(mean.forward)>1)line(6,24,bar(mean.forward),24,mean.forward<0?red:gold,5);
-      text(4,37,(mean.forward<0?'Brake ':'Drive ')+round(abs(mean.forward))+' N',gold,11);
+      text(4,37,(mean.forward<0?'Brake ':'Drive ')+round(lbf(abs(mean.forward)))+' lbf',gold,11);
       text(154,37,'Tap ›',muted,10,'right');
     }else if(mode===1){
       text(4,10,'Drive '+round(mean.drive)+' W',aqua,11);

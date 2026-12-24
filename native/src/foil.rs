@@ -168,6 +168,7 @@ pub extern "C" fn foil_hydro(
     air: f64,
     unbalanced: f64,
     cross_slope: f64,
+    leg_drive: f64,
 ) {
     let heel = 0.70 * smooth(speed / 4.);
     // Water supports a floating board across its beam. A flying board
@@ -237,7 +238,10 @@ pub extern "C" fn foil_hydro(
     // interval. Keep this dependence continuous through touchdown.
     let afloat = smooth((keel + 0.075) / 0.15);
     let freedom = afloat + (1. - afloat) * smooth(u / 5.);
-    let target = (neutral(request / cs) + 0.52 * af.clamp(-0.3, 0.3) * smooth(u / 3.))
+    // Lead the finite-rate trim servo by at most ~7 degrees during
+    // a stroke. This is an assisted rider technique, not a foil polar.
+    let target = (neutral(request / cs) + 0.12 * leg_drive
+        + 0.52 * af.clamp(-0.3, 0.3) * smooth(u / 3.))
         .clamp(-0.19, 0.215)
         * freedom;
     // Second order active trim. Tuned inertia per kg and limited effort.
@@ -436,6 +440,9 @@ pub extern "C" fn foil_aero(
     // rider-board system. Exclude body drag and retain recovery sign.
     let force = wing.scale(kg);
     out[5..9].copy_from_slice(&[force.x, force.y, force.z, force.dot(pull)]);
+    // Diagnostic projection on the same stroke-relative air used
+    // by the sail. Exclude the rider's separate aerodynamic resistance.
+    out[9] = force.dot(air.plus(pull, 1.)) / speed.max(1e-9);
     // Additional projected drag area of the standing rider. Include this
     // in apparent-wind work even when the hand wing is flagged.
     let wing = wing.plus(air, 0.5 * 1.225 * 0.38 * stand * air.len() / kg);

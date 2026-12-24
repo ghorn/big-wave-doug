@@ -30,11 +30,14 @@ async function run(browser,touch){
   assert(!await page.isVisible(group('gear')));
   await click('[data-mode-choice=open]');await pick('location','[data-site=third]');
   await selected('location','3rd Ave');
+  await selected('surfer','Savannah');
+  assert(!await page.isVisible(group('gear')));
   assert(await page.isVisible(group('weather')));
   await pick('surfer','[data-rider="2"]');
   await selected('surfer','Fabriel');
   assert(await page.isVisible(group('gear')));
   await click('[data-mode-choice=break]');await pick('location','[data-site=nazare]');
+  await selected('surfer','Fabriel');
   await selected('location','Nazaré');await focus('#confirmBreak');
   assert(!await page.isVisible(group('weather')));
   assert.deepEqual(await saved(),initial);
