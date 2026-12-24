@@ -1,3 +1,4 @@
+import {activeBreak} from './breaks.js';
 // Art-directed sky in the local launch frame, not an astronomical clock.
 // Keep the sun fixed in the world across camera changes. The water, rig,
 // shore and sky all use the same key direction and colour palette.
@@ -11,14 +12,22 @@ const palettes={
 export function solar(s,dir){
   const c=palettes[s.timeOfDay]||palettes.sunset;
   dir.set(...(s.open?c.bay:c.beach)).normalize();
+  // San Francisco's sky uses the same cardinal frame as the bridge.
+  if(s.open&&activeBreak().id==='crissy'){
+    if(c.hour===1)dir.set(-1,.055,-.16).normalize();
+    if(c.hour===2)dir.set(1,.070,.17).normalize();
+  }
+  if(s.open&&activeBreak().id==='third'&&c.hour)dir.set(c.hour===1?-.71:.71,.09,c.hour===1?.71:-.71).normalize();
+  if(s.open&&activeBreak().id==='hookipa'&&c.hour)dir.set(c.hour===1?1:-1,.08,.05).normalize();
   return c.hour;
 }
 export function sceneLight(scene){
   const fill=new T.HemisphereLight(),key=new T.DirectionalLight(),rim=new T.DirectionalLight();
   scene.add(fill,key,rim);
-  let last=null,bay;
+  let last=null,bay,location;
   return s=>{
-    if(last===s.timeOfDay&&bay===s.open)return;
+    if(last===s.timeOfDay&&bay===s.open&&location===activeBreak())return;
+    location=activeBreak();
     last=s.timeOfDay;bay=s.open;
     const c=palettes[last]||palettes.sunset;
     solar(s,key.position);

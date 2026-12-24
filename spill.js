@@ -1,8 +1,9 @@
 import {wasm,begin,end} from './native.js';
-import {publish} from './spray-state.js';
+import {sprayAir,publish} from './spray-state.js';
 // Cosmetic entrained air on spilling sections. Use the water profile and
 // its local tangent, including when a small collapsing lip lands on the
 // face. The frothy cap carries no additional board support.
+import {transmission} from './transmission.js';
 import {droplets} from './daylight.js';
 import * as T from './vendor/three.module.min.js';
 import {smooth,flatAngle} from './shape.js';
@@ -30,7 +31,7 @@ export function makeSpill(scene,uniforms){
   const fx=new T.BufferAttribute(new Float32Array(pos.count*4),4);
   grid.setAttribute('fx',fx);
   const sheet=new T.Mesh(grid,new T.ShaderMaterial({
-    uniforms,side:T.DoubleSide,
+    uniforms,side:T.DoubleSide,transparent:true,depthWrite:true,forceSinglePass:true,
     vertexShader:`
       attribute vec4 fx;
       varying vec4 v;
@@ -39,24 +40,15 @@ export function makeSpill(scene,uniforms){
         v=fx;p=position;
         gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
       }`,
-    fragmentShader:droplets+`
+    fragmentShader:droplets+sprayAir+transmission+`
       uniform sampler2D uNoise;
-      uniform vec3 uSun,board;
+      uniform vec3 uSun;
       uniform float time,travel;
       varying vec4 v;
       varying vec3 p;
       void main(){
         // v.y measures distance up the spill. A positive time term
         // carries the bubbles downhill even on the reclining sections.
-        // As with a pitching lip, fade only intervening water on
-        // the sightline. The rider and hull still write normal depth.
-        vec3 eye=p-cameraPosition;
-        vec3 target=board+vec3(0.,.38,0.)-cameraPosition;
-        float fraction=dot(eye,target)/max(.001,dot(target,target));
-        float gap=length(eye-fraction*target)/max(.01,fraction);
-        float mask=1.-smoothstep(1.27,2.18,gap);
-        float speck=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-        if(fraction<1.01&&speck<mask*.94)discard;
         float lift=.78*p.y-.62*p.z;
         vec2 flow=vec2(p.x+travel+.14*lift,mix(v.y+23.,lift,.73)+time*5.);
         vec3 pulse=texture2D(uNoise,flow*.03+vec2(-.01,.018)*time).rgb;
@@ -69,8 +61,10 @@ export function makeSpill(scene,uniforms){
         float aeration=v.w-.72+1.03*turbulence+.23*mist.r+.24*roll.g;
         vec3 n=normalize(cross(dFdx(p),dFdy(p)));
         n=normalize(mix(n,vec3(0.,.6,.8),.72)+.43*(roll-.5)+.39*(crossFlow-.5));
-        if(aeration+crossFlow.r*.23<.25)discard;
-        float scatter=.14+.20*n.y+.28*max(dot(n,uSun),0.)+.18*v.z+.41*turbulence+.31*crossFlow.r;
+        float coverage=smoothstep(.24,.95,aeration+crossFlow.r*.23)
+          *smoothstep(.025,.31,v.x+.11*(turbulence-.5))*smoothstep(.04,.24,1.-v.x);
+        if(coverage<.03)discard;
+        float scatter=.076+.21*n.y+.29*max(dot(n,uSun),0.)+.16*v.z+.43*turbulence+.34*crossFlow.r;
         // Dense, cold Atlantic foam streaking vertically below the lobes.
         float ribbon=texture2D(uNoise,vec2(.11*flow.x,.008*flow.y)+.012*pulse.gr).r;
         float stripe=.50*(ribbon-.5)*smoothstep(.08,.66,v.x);
@@ -80,8 +74,8 @@ export function makeSpill(scene,uniforms){
         vec3 color=mix(vec3(.212,.356,.521),vec3(.98,1.,1.),clamp(scatter+stripe,0.,1.));
         color+=.16*(mist.r-.5)+.14*(froth.g-.5)+.19*(roll.g-.5)+.15*(crossFlow.g-.5);
         color=mix(vec3(.063,.203,.307),color,smoothstep(.09,.47,aeration));
-        color=mix(color,vec3(.67,.764,.849),smoothstep(64.,280.,length(cameraPosition-p))*.53);
-        gl_FragColor=vec4(mistLight(color),1.);
+        color*=vec3(.93,.975,1.)+.06*max(0.,dot(n,uSun));
+        gl_FragColor=vec4(throughWater(sprayLight(color,length(cameraPosition-p)),p,aeration),coverage);
       }`
   }));
   sheet.frustumCulled=false;

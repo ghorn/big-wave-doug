@@ -1,3 +1,4 @@
+import {landAt} from './strait.js';
 // Player controls, catch and ride state. Translation is solved in dynamics.js.
 // Metres, seconds, radians. Coefficients are chosen for play, not calibrated.
 import {swimPosture} from './swimmer.js';
@@ -25,7 +26,7 @@ export const damp=(v,target,k,dt)=>mix(v,target,1-exp(-k*dt));
 // stationary paddler. Paddling changes which slope they intercept.
 const approaches={
   blacks:[.67,5.7],swamis:[.70,4.35],pipeline:[.96,6.1],wedge:[.72,6.1],
-  mavericks:[1.62,5.95],teahupoo:[.81,5.9],nazare:[1.32,5],jaws:[1.55,5.5]
+  mavericks:[1.62,5.95],teahupoo:[.81,5.9],nazare:[1.32,5],jaws:[1.525,5.5]
 };
 function paddleStart(site,board){
   const [a,lead]=approaches[site.id];
@@ -60,8 +61,9 @@ export function makeRide(preview=false,board={turn:1,drag:1,paddle:1},launchStat
     apparentVector:new Vector3(),
     foilWet:0,foilLift:0,foilBank:0,rope:null,driver:null});
   if(open){
-    s.turn=-Math.PI/2;s.height=weather.waves;
-    s.position=new Vector3();s.velocity=new Vector3(0,0,preview?8:0);
+    // Leave East Beach sailing north. Crissy uses east +X, south +Z.
+    s.turn=site.id==='crissy'&&!tow?Math.PI/2:-Math.PI/2;s.height=weather.waves;
+    s.position=new Vector3();s.velocity=new Vector3(0,0,preview?-8*sin(s.turn):0);
     s.developed=0;s.pocket=50;s.lean=0;
   }
   if(!preview){
@@ -178,7 +180,10 @@ function posture(s,dt,steer,power,toggle,back){
   transferWeight(s,s.wantStand&&!s.kick?steer:0,dt);
   // Fore-aft weight shift, a critically damped response. Back takes
   // priority when a paddler keeps Up held through a bottom turn.
-  const target=s.wantStand&&!s.kick&&!s.wing?(back?-1:+power)*s.stand:0;
+  // Follow the hand stroke with front-foot pressure and unload during
+  // recovery. The ordinary trim response below delays that transfer.
+  const pressure=s.wing?.07*(s.pullRate||0):back?-1:+power;
+  const target=s.wantStand&&!s.kick?pressure*s.stand:0;
   const rate=22,u=s.trim-target,j=s.trimRate+rate*u,decay=exp(-rate*dt);
   s.trim=target+(u+j*dt)*decay;
   s.trimRate=(s.trimRate-rate*j*dt)*decay;
@@ -209,7 +214,8 @@ function riseFree(s,dt){
   if(s.wing){
     const up=new Vector3(0,1,0),nose=new Vector3(cos(s.turn),0,-sin(s.turn));
     const across=up.clone().cross(nose);
-    const {wing,wingSide,apparent}=aero(s,v,nose,across,up);
+    const {wing,wingSide,apparent,wingNewtons,pumpPower}=aero(s,v,nose,across,up);
+    s.wingNewtons=wingNewtons;s.pumpPower=pumpPower;
     const avg=v.clone().addScaledVector(wing,.5*dt);avg.y-=.5*g*dt;
     s.wingForce=wing.length();s.wingSide=wingSide;s.apparent=apparent;
     s.work.wing=dt*avg.dot(wing);
@@ -370,6 +376,11 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
   s.covered=!s.open&&!s.backside&&!s.kick&&covered(s);
   if(s.covered&&s.stage==='ride')s.barrel+=dt;
   s.risk=clamp(max(s.foam,1-s.stability));
+  if(!s.end&&s.open&&activeBreak().id==='crissy'){
+    const place=landAt(s.position.x,s.position.z);
+    // End a run at a solid shoreline or pier. Open sea has no limit.
+    if(place){s.end='land';s.cause={kind:'land',place,t:s.elapsed,value:s.speed}}
+  }
   if(!s.end)rideOut(s,r,dt);
   if(!s.end&&(riding(s)||s.outside||s.backside))s.message=guidance(s,steer,power);
 }

@@ -16,17 +16,31 @@ const clamp=(x,l,h)=>max(l,min(h,x));
 
 export function controls(s,dt,power,back){
   if(!s.wing)return;
-  // A recovering arm has to extend between strokes. Pulling a loaded wing
-  // increases its airspeed for the duration of the stroke. No speed bonus.
-  if(s.pullTime>0){
-    back=true;s.pullTime=max(0,s.pullTime-dt);
-  }
-  const holding=s.wantStand&&s.stand>.4;
-  const before=s.sheeting;
-  const target=!holding||power||s.flagged||s.driver?0:back?1:.29;
-  s.sheeting+=(target-s.sheeting)*(1-exp(-dt*(back?8:5)));
-  s.pump=max(0,(s.sheeting-before)/dt)/8;
-  s.pullRate=clamp((s.sheeting-before)/dt,-5,8);
+  // A tap commands one loaded pull. A hold leaves the wing sheeted
+  // until release. Let a short recovery limit the next stroke length.
+  const live=s.wantStand&&s.stand>.4&&!power&&!s.flagged&&!s.driver;
+  if((back&&!s.backHeld)||s.pullTime>0)s.strokeTime=.305;
+  s.pullTime=0;s.backHeld=back;
+  const pull=live&&(back||s.strokeTime>0);
+  s.strokeTime=live?max(0,(s.strokeTime||0)-dt):0;
+  // The exact critically damped update preserves both position and
+  // velocity across input reversals. No repeated kicks while held.
+  const q=s.handPull||0,v=s.handSpeed||0,t=+pull,k=10;
+  const j=v+k*(q-t),decay=exp(-k*dt);
+  s.handPull=t+(q-t+j*dt)*decay;
+  s.handSpeed=(v-k*j*dt)*decay;
+  s.pullRate=s.flagged||s.driver||s.stand<.4?0:(s.handPull-q)/dt;
+  s.pump=max(0,s.pullRate)/(k/Math.E);
+  // The rear hand trims the sheet separately. Keep tension in the wing
+  // during a short forward reach. Ease deliberately to unload it fully.
+  const rest=live?.29:0;
+  s.trimSheet=rest+((s.trimSheet??.29)-rest)*exp(-8*dt);
+  const target=pull?1:0,w=pull?12:live?3.4:12;
+  const b=(s.sheetBend||0)-target,u=s.sheetSpeed||0,c=u+w*b,r=exp(-w*dt);
+  s.sheetBend=clamp(target+(b+c*dt)*r,0,1);
+  s.sheetSpeed=(u-w*c*dt)*r;
+  if(s.sheetBend===0||s.sheetBend===1)s.sheetSpeed=0;
+  s.sheeting=s.trimSheet+(1-s.trimSheet)*(.64*s.sheetBend+.36*s.handPull);
 }
 
 const loadBuffer=new Float64Array(wasm.memory.buffer,wasm.foil_ptr(),32);
@@ -36,7 +50,8 @@ export function aero(s,velocity,nose,across,up){
   across.toArray(loadBuffer,6);up.toArray(loadBuffer,9);
   wasm.foil_aero(w.angle*PI/180,w.wind*knot,s.board?.kg||mass,s.stand,
     !!s.flagged,s.pullRate||0,s.sheeting,s.wingSide??0);
-  return {wing:V().fromArray(loadBuffer),wingSide:loadBuffer[3]||s.wingSide,apparent:loadBuffer[4]};
+  return {wing:V().fromArray(loadBuffer),wingSide:loadBuffer[3]||s.wingSide,apparent:loadBuffer[4],
+    wingNewtons:V().fromArray(loadBuffer,5),pumpPower:loadBuffer[8]};
 }
 
 // A tow approaches from the outside shoulder. The run-up clock gives

@@ -396,3 +396,22 @@ body #sheet[data-card=help] .eyebrow{flex-shrink:0}
 @media(orientation:landscape) and (max-height:590px){
   body #sheet[open][data-card=help]{width: min(770px,96vw);padding:9px 14px}
 }
+
+/* Instruments share the trim row and don't intercept camera gestures. */
+#powerGauge{pointer-events:auto;touch-action:manipulation;padding:0 0 0 8px;border:0;border-left:1px solid #ffffff40;border-radius:0;background:none;display:block;box-shadow:none}
+#powerGauge canvas{display:block;position:static;inset:auto;width:154px;height:auto}
+#gripForce{position:fixed;top:0;left:0;pointer-events:none;transform-origin:left center;height:3px;filter:drop-shadow(0 1px 2px #012338);background:currentColor;border-radius:5px}
+#gripForce:before,#gripForce:after{content:'';display:block;position:absolute;top:50%;transform:translateY(-50%)}
+#gripForce:before{left:-4px;width:5px;height:5px;border-radius:50%;border:2px solid white;background:#0c2b48}
+#gripForce:after{right:-6px;border:6px solid transparent;border-left:10px solid currentColor;border-right:0}
+body:not([data-mode=play]) #gripForce,body:has(dialog[open]) #gripForce,#gripForce[hidden],#powerGauge[hidden]{display:none}
+@media (max-width:860px),(max-height:520px){
+  #trimPanel{gap:6px}
+  #powerGauge{padding-left:5px}
+  #powerGauge canvas{width:129px}
+}
+@media(max-width:405px){
+  #trimPanel{font-size:10px;gap:4px;padding-inline:5px}
+  #powerGauge canvas{width:117px}
+  #flag{padding-inline:6px}
+}

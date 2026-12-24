@@ -1,11 +1,11 @@
 import {wasm,begin,end} from './native.js';
-import {publish,prepareSources} from './spray-state.js';
+import {sprayAir,publish,prepareSources} from './spray-state.js';
 // The outer and inner splash-up sheets are cross sections of the same
 // volume flux as the solver's airborne parcels, sampled at finer X spacing.
 // Age runs across each sheet. An empty launch leaves an actual hole.
 import {droplets} from './daylight.js';
 import * as T from './vendor/three.module.min.js';
-const cols=225,rows=44,size=rows*cols+1024;
+const cols=225,rows=44,size=rows*cols+1220;
 export function makeSplash(scene,uniforms){
   const g=new T.BufferGeometry();
   const pos=new T.BufferAttribute(new Float32Array(2*size*3),3);
@@ -27,7 +27,7 @@ export function makeSplash(scene,uniforms){
         gl_PointSize=clamp(diameter*frameHeight*.5*projectionMatrix[1][1]/max(.01,-mv.z),1.,.42*frameHeight);
         water.y*=smoothstep(.36,2.67,-mv.z);
       }`,
-    fragmentShader:droplets+`
+    fragmentShader:droplets+sprayAir+`
       uniform vec3 board,foamTint,uSun;
       uniform sampler2D uNoise;
       uniform float time,travel;
@@ -53,7 +53,7 @@ export function makeSplash(scene,uniforms){
         float light=.23*abs(dot(N,uSun))+.19*N.y+.22*water.w+.88*lace;
         vec3 white=mix(vec3(.078,.42,.48),vec3(.99,1.,.987),smoothstep(.15,.97,light));
         white+=.14*(grains.g-.48);
-        gl_FragColor=vec4(mistLight(white*foamTint),opacity);
+        gl_FragColor=vec4(sprayLight(white*foamTint,length(view)),opacity);
 
       }`
   });

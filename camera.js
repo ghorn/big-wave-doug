@@ -25,7 +25,58 @@ export function frameResult(camera,hand){
   const w=innerWidth,h=innerHeight,portrait=h>=w;
   camera.setViewOffset(w,h,portrait?0:-.23*w*hand,portrait?.27*h:0,w,h);
 }
+// Two distances along the same sailing line. A small windward offset
+// leaves the patch of water straight ahead beside the sail. Follow yaw
+// independently of tack, so changing hands never turns the horizon.
+function wingCamera(camera){
+  const track=followAxis(11,2.6),side=followAxis(6.5,2.3);
+  const vertical=followAxis(13),bank=followAxis(15,2.6);
+  const look=new T.Vector3();
+  let prior,turn;
+  return (s,mode,dt,p,windSide)=>{
+    const cut=s!==prior,wide=mode===0,profile=mode===2;
+    prior=s;
+    const narrow=clamp((1.1-camera.aspect)/.66);
+    if(cut)turn=s.turn;
+    turn+=Math.atan2(Math.sin(s.turn-turn),Math.cos(s.turn-turn));
+    const course=track(turn,dt,cut);
+    const tack=side(windSide||1,dt,cut);
+    const range=(profile?5.55:wide?9.1:5.9)*(1+.48*narrow);
+    const bearing=course+tack*(profile?1.15:.19-.062*narrow);
+    const ahead=profile?.46:range*.59;
+    const y=s.open?vertical(p.y,dt,cut):p.y;
+    const eye=camera.position;
+    eye.set(-range*Math.cos(bearing),range*(profile?.087:wide?.275:.172),range*Math.sin(bearing));
+    look.set(ahead*Math.cos(course),profile?.95:range*.14,-ahead*Math.sin(course));
+    if(s.open){
+      // Raise the lens only as far as needed to clear intervening crests.
+      let floor=-Infinity;
+      for(let i=2;i<=10;i++){
+        const u=i/10;
+        const h=seaHeight(s.position.x+eye.x*u,s.position.z+eye.z*u,s.elapsed,s.weather);
+        floor=Math.max(floor,p.y+(h-p.y)/u+.34-y);
+      }
+      eye.y+=.5*(floor-eye.y+Math.hypot(eye.y-floor,.18));
+    }else{
+      // Rotate the boom up the face when descending. Fade back to a
+      // level reference over the crest, where the deck is free in air.
+      const r=section(0,s,true,true);
+      const slope=s.kick||s.backside?0:Math.asin(slopeAt(s.a,r).sine);
+      const angle=bank(slope,dt,cut);
+      const c=Math.cos(angle),b=Math.sin(angle);
+      eye.set(eye.x,eye.y*c-eye.z*b,eye.y*b+eye.z*c);
+      look.set(look.x,look.y*c-look.z*b,look.y*b+look.z*c);
+      eye.z+=p.z;look.z+=p.z;
+    }
+    eye.y+=y;look.y+=y;
+    camera.fov=(wide?57:profile?56:60)+10*narrow;
+    camera.lookAt(look);
+    camera.updateProjectionMatrix();
+  };
+}
+
 export function ridingCamera(camera){
+  const sail=wingCamera(camera);
   // Translate with the board. Swing around the tracking point without
   // copying short steering, lip and turbulence transients to the lens.
   const yaw=followAxis(4.3,1.2),pitch=followAxis(4.5,.94),shoulder=followAxis(6,1.5);
@@ -35,6 +86,7 @@ export function ridingCamera(camera){
   const inside=new T.Vector3();
   let previous=null,tube=0,wall=0;
   return function follow(s,mode,dt,p,windSide=s.wingSide){
+    if(s.wing&&s.stage!=='preview')return sail(s,mode,dt,p,windSide);
     if(s.open){
       const cut=previous!==s;
       previous=s;

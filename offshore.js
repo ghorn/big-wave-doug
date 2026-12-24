@@ -1,3 +1,4 @@
+import {gateScene} from './golden-gate.js';
 import {solar,daylight,cloudLight,droplets} from './daylight.js';
 // Open water. Geometry samples the same seaHeight used for hull and
 // foil contact. Capillaries, foam, cloud and horizon layers are visual.
@@ -17,11 +18,12 @@ uniform sampler2D grain,panorama;
 uniform vec2 along,origin;
 uniform float wind,clockT,current,waveHeight;
 uniform vec3 sun;
-uniform float maui,south;
+uniform float maui,south,strait;
 float sat(float x){return clamp(x,0.,1.);}
 float noiseScreen(){return fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;}
 ${daylight}
 vec4 land(vec3 d) {
+  if(strait>.5)return vec4(0.);
   float u=atan(-d.x,d.z)*.159154943+.615;
   vec2 uv=vec2(u,.094+d.y*2.173);
   // Longitude wraps at ±π. Differentiate along the short arc so a
@@ -44,7 +46,8 @@ void main(){
   col=mix(col,mist,.65*fog*(1.-smoothstep(.035,.14,v.y)));
   vec4 coast=land(v);
   col=mix(col,mix(coast.rgb,mist,.23*fog),coast.a);
-  col=mix(mist*.62,col,smoothstep(-.025,-.007,v.y));
+  vec3 farWater=mix(seaLight(vec3(.04,.245,.31)),mist,.59);
+  col=mix(farWater,col,smoothstep(-.002,.00015,v.y));
   gl_FragColor=vec4(col+.01*noiseScreen(),1.);
 }`;
 
@@ -98,6 +101,19 @@ void main(){
   vec4 coast=land(r);
   vec3 reflection=mix(vec3(.08,.27,.38),airLight(r,sun),smoothstep(-.012,.061,r.y));
   reflection=mix(reflection,coast.rgb,.79*coast.a*smoothstep(-.034,.018,r.y));
+  if(strait>.5){
+    // Reflected rays against the main span and both towers in map metres.
+    vec2 norm=vec2(.99203,-.126);
+    vec2 offset=wp.xz+origin+vec2(2466.,1287.);
+    float range=-dot(offset,norm)/min(-.0001,dot(r.xz,norm));
+    if(dot(r.xz,norm)>.0001)range=-dot(offset,norm)/dot(r.xz,norm);
+    float u=abs(dot(offset+range*r.xz,vec2(norm.y,-norm.x)));
+    float level=wp.y+range*r.y;
+    float tower=(1.-smoothstep(12.,22.,abs(u-640.)))*(1.-smoothstep(218.,230.,level));
+    float road=(1.-smoothstep(6.,12.,abs(level-70.)))*(1.-smoothstep(875.,1060.,u));
+    float reflectance=max(road,tower)*step(0.,range)*smoothstep(-1.,5.,level)*(1.-smoothstep(160.,2300.,range));
+    reflection=mix(reflection,lightTint()*vec3(.46,.145,.093),.8*reflectance);
+  }
   color=mix(seaLight(color),reflection,.072+.76*fres);
   color+=shine*lightTint()+lightTint()*.105*pow(glint,19.);
   color+=.17*(small.x+small.y);
@@ -123,12 +139,50 @@ void main(){
   shade+=.15*wing*exp(-.67*dot(shadow,shadow));
   color*=1.-shade;
   color=mix(color,airLight(-v,sun),smoothstep(62.,480.,dist)*.64);
+  color=mix(color,mix(seaLight(vec3(.04,.245,.31)),airLight(-v,sun),.59),smoothstep(190.,505.,dist));
   gl_FragColor=vec4(color+.014*noiseScreen(),1.);
 }`;
+
+// An interleaved view of the native crest tracers. One draw for the strait.
+function spindrift(scene,uniforms){
+  const data=new T.InterleavedBuffer(new Float32Array(wasm.memory.buffer,
+    wasm.open_caps(),wasm.open_capacity()*5),5).setUsage(T.DynamicDrawUsage);
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.InterleavedBufferAttribute(data,3,0));
+  g.setAttribute('sizeFog',new T.InterleavedBufferAttribute(data,2,3));
+  const mat=new T.ShaderMaterial({uniforms,transparent:true,depthWrite:false,vertexShader:`
+    attribute vec2 sizeFog;
+    varying float density;
+    uniform float pixels;
+    void main(){
+      vec4 p=modelViewMatrix*vec4(position,1.);
+      gl_Position=projectionMatrix*p;
+      gl_PointSize=clamp(pixels*sizeFog.x*projectionMatrix[1][1]/max(.3,-p.z),1.,107.);
+      density=sizeFog.y*smoothstep(.15,1.7,-p.z);
+    }`,fragmentShader:`
+    varying float density;
+    ${droplets}
+    void main(){
+      vec2 d=gl_PointCoord*2.-1.;
+      float m=max(0.,1.-dot(d,d));
+      gl_FragColor=vec4(mistLight(vec3(.88,.96,1.)),density*m*m*.85);
+    }`});
+  const points=new T.Points(g,mat);
+  points.onBeforeRender=r=>uniforms.pixels.value=.5*r.domElement.height;
+  points.frustumCulled=false;scene.add(points);
+  return (x,z,t,p,w)=>{
+    const n=wasm.open_spindrift(x,z,t,w.current*knot,w.wind*knot);
+    points.visible=n>0;
+    if(!n)return;
+    points.position.set(p.x,0,p.z);g.setDrawRange(0,n);
+    data.clearUpdateRanges();data.addUpdateRange(0,n*5);data.needsUpdate=true;
+  };
+}
 
 // Concentrate vertices in the manoeuvring area. Diverging intervals
 // outside it stand in for successively longer waves at the horizon.
 function surface(scene,uniforms){
+  const caps=spindrift(scene,uniforms);
   const row=wasm.open_init(),len=row*row;
   const grid=new T.BufferGeometry(),indices=[];
   const attribute=ptr=>new T.BufferAttribute(new Float32Array(wasm.memory.buffer,ptr,len*3),3)
@@ -155,6 +209,7 @@ function surface(scene,uniforms){
     const start=begin();
     seaGrid(x,z,t,weather);
     end('water.openMesh',start);
+    const capStart=begin();caps(x,z,t,p,weather);end('water.openSpray',capStart);
     pos.needsUpdate=slope.needsUpdate=true;
   };
 }
@@ -304,14 +359,14 @@ export function offshore(scene){
   canvas.width=8192;canvas.height=600;
   const panorama=new T.CanvasTexture(canvas);
   panorama.wrapS=T.RepeatWrapping;
-  let site=null;
+  let site=null,gate=null;
   const uniforms={
     panorama:{value:panorama},grain:{value:oceanNoise()},
     along:{value:new T.Vector2()},origin:{value:new T.Vector2()},
     board:{value:new T.Vector2()},direction:{value:new T.Vector2()},
     hour:{value:1},sun:{value:new T.Vector3()},clearance:{value:0},wing:{value:0},
     clockT:{value:0},wind:{value:0},current:{value:0},waveHeight:{value:1},
-    south:{value:0},maui:{value:0}
+    pixels:{value:1},strait:{value:0},south:{value:0},maui:{value:0}
   };
   const dome=new T.Mesh(new T.BoxGeometry(924,924,924),
     new T.ShaderMaterial({side:T.BackSide,uniforms,depthWrite:false,fragmentShader:sky,vertexShader:`
@@ -326,10 +381,15 @@ export function offshore(scene){
   function update(s,p,camera){
     const {id}=activeBreak(),{weather:w}=s;
     if(site!==id){
-      site=id;paintBay(canvas.getContext('2d'),id);panorama.needsUpdate=true;
+      site=id;
+      if(id==='crissy')gate??=gateScene(scene,uniforms);
+      else{paintBay(canvas.getContext('2d'),id);panorama.needsUpdate=true}
+      uniforms.strait.value=Number(id==='crissy');
+      if(gate)gate.visible=!!uniforms.strait.value;
       uniforms.maui.value=Number(site==='hookipa');
       uniforms.south.value=Number(site==='third');
     }
+    if(gate?.visible)gate.position.set(-s.position.x,0,-s.position.z);
     uniforms.hour.value=solar(s,uniforms.sun.value);
     uniforms.origin.value.set(s.position.x,s.position.z);
     uniforms.along.value.set(cos(w.angle*PI/180),sin(w.angle*PI/180));

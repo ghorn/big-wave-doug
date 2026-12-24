@@ -1,61 +1,69 @@
 import {wasm,begin,end} from './native.js';
-import {publish,prepareSources} from './spray-state.js';
-// Aerated roller behind a pitching front. The volume of jet water
-// recently deposited per metre comes from the impact grid. Expansion,
-// spreading and decay are fitted, not a second mass source for the grid.
-import {smooth} from './shape.js';
+import {sprayAir,publish,prepareSources} from './spray-state.js';
 import {droplets} from './daylight.js';
+import {transmission} from './transmission.js';
 import * as T from './vendor/three.module.min.js';
-const {max,sqrt,exp}=Math;
-export function aeratedCrest(r,water){
-  if(!water||!r.broken)return 0;
-  const mixed=water.mixed(r.u);
-  const flood=1-exp(-2.6*mixed/max(.5,r.h));
-  const rise=smooth(r.broken/.45);
-  return rise*(1-.49*smooth((r.broken-.55)/.45))*r.h*(.33+1.8*flood);
-}
+
+// Match the lateral mixing kernel in spray.rs, then query the same
+// return-plume section used for the skin and shedding droplets.
 export function rollerTop(r,water,z){
-  const a=(z/r.rz-.16)/1.03;
-  return Math.abs(a)<1?aeratedCrest(r,water)*sqrt(1-a*a):0;
+  if(!water||!r.broken||r.d<=-51)return 0;
+  const d=.85+.13*r.h;
+  const mixed=.5*water.mixed(r.u)+.25*(water.mixed(r.u-d)+water.mixed(r.u+d));
+  return wasm.roller_top(r.h,r.broken,r.d,mixed,z/r.rz);
 }
 
-// Corrugated front of the same plume. The foam turns up and spills
-// toward shore. Coarse lobes deform in metres, fine bubbles advect.
 export function makeWhitewater(scene,uniforms){
-  const nx=104,nz=44;
-  const geometry=new T.PlaneGeometry(1,1,nx,nz);
+  const geometry=new T.PlaneGeometry(1,1,136,52);
   const p=geometry.attributes.position;
+  const foam=new T.BufferAttribute(new Float32Array(4*p.count),4);
+  geometry.setAttribute('foam',foam);
+  for(const a of [p,foam,geometry.attributes.normal])a.setUsage(T.DynamicDrawUsage);
   const mat=new T.ShaderMaterial({side:T.DoubleSide,uniforms,
+    transparent:true,depthWrite:true,forceSinglePass:true,
     vertexShader:`
-      varying vec3 world,dir;
+      attribute vec4 foam;
+      varying vec3 world,dir; varying vec2 flow;
+      varying vec4 mass;
       void main(){
-        dir=normal;world=position;
+        dir=normal;world=position;mass=foam;flow=uv;
         gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
       }`,
-    fragmentShader:droplets+`
-      varying vec3 world,dir;
+    fragmentShader:droplets+sprayAir+transmission+`
+      varying vec3 world,dir; varying vec2 flow;
+      varying vec4 mass;
       uniform float time,travel;
       uniform sampler2D uNoise;
-      uniform vec4 coastMix;
+      uniform vec4 coastMix,surf;
+      uniform vec3 uSun;
       void main(){
         vec3 eye=cameraPosition-world;
-        float dist=length(eye);
-        vec3 V=eye/max(.001,dist);
+        vec3 V=normalize(eye);
         vec3 N=normalize(dir);
         if(dot(N,V)<0.)N=-N;
+        // Two crossing projections keep bubbles round over the folding
+        // surface. Advect large curls ahead of the returning small foam.
         vec3 uv=vec3(world.x+travel,world.y+time*2.15,world.z-time*3.65);
-        vec2 a=vec2(uv.x+.36*uv.y+.17*uv.z,uv.z-.62*uv.y);
-        vec3 cloud=texture2D(uNoise,a*.019).rgb;
-        vec3 fold=texture2D(uNoise,.069*a+.023*cloud.gr).rgb;
-        vec3 fizz=texture2D(uNoise,.27*a+.031*fold.br).rgb;
-        float fringe=.4*cloud.g+.3*fold.r+.19*fold.b+.11*fizz.g;
-        float angle=clamp(.35+.42*N.y+.19*N.z+.1*N.x,0.,1.);
-        float sky=smoothstep(-.45,4.,world.y);
-        float tone=clamp(.27*angle+.4*sky+.35*smoothstep(.22,.78,fringe)+.26*(fizz.r-.5),0.,1.);
-        vec3 foam=mix(vec3(.12,.32,.39),vec3(.96,1.,.99),tone);
-        foam+=.17*pow(fold.g,3.)+.14*(fizz.g-.5);
-        foam+=vec3(.07,.01,-.06)*coastMix.z;
-        gl_FragColor=vec4(mistLight(foam),1.);
+        vec2 a=vec2(uv.x,(.5-flow.y)*3.23*surf.w-3.91*time);
+        vec2 b=mat2(.86,-.51,.51,.86)*a+.37*uv.xy;
+        vec3 cloud=texture2D(uNoise,a*.022).rgb;
+        vec3 fold=texture2D(uNoise,.062*b+.039*cloud.gr).rgb;
+        vec3 fizz=texture2D(uNoise,.163*a+.041*fold.br).rgb;
+        vec3 grain=texture2D(uNoise,.37*b+.026*fizz.gr).rgb;
+        float gas=.27*cloud.r+.2*fold.r+.21*fold.g+.18*fizz.r+.14*grain.g;
+        float air=mass.w*.26+.55*gas+.19*mass.z;
+        float coverage=smoothstep(.09,.83,mass.x+1.08*(gas-.52))*smoothstep(.01,.18,flow.y+.135*(air-.5));
+        if(coverage<.025)discard;
+        float high=smoothstep(.28,4.2,mass.y);
+        float scatter=clamp(.38+.17*N.y+.121*dot(N,uSun)+.12*high
+          +.46*(gas-.5)+.17*air+.16*(fizz.g-.5)+.16*(grain.r-.5),0.,1.);
+        vec3 pale=mix(vec3(.092,.32,.47),vec3(1.,.996,.966),scatter);
+        pale+=vec3(.047,.022,-.026)*coastMix.z;
+        float rim=.17*pow(1.-max(0.,dot(N,V)),3.);
+        pale+=vec3(.78,.97,1.)*(rim+.24*smoothstep(.47,.78,gas)+.12*(grain.g-.5));
+        pale*=vec3(.90,.979,1.)+vec3(.09,.021,0.)*high;
+        vec3 color=throughWater(sprayLight(pale,length(eye)),world,.65+.3*air);
+        gl_FragColor=vec4(color,coverage*(.88+.12*smoothstep(.17,.7,air)));
       }`
   });
   const mesh=new T.Mesh(geometry,mat);
@@ -66,7 +74,7 @@ export function makeWhitewater(scene,uniforms){
     const start=begin();
     prepareSources(water);
     wasm.spray_whitewater();
-    publish(p.count,p,null,geometry.attributes.normal);
+    publish(p.count,p,foam,geometry.attributes.normal);
     end('spray.whitewater',start);
   };
 }

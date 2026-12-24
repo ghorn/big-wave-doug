@@ -159,6 +159,7 @@ export function wipeout(view,s,front,trace=null) {
       camera.lookAt(aim.sub(shift));camera.updateProjectionMatrix();
       view.ocean(wave,(free?.position||doll.center).clone().sub(shift),side);
       if(complete())frameResult(camera,s.handedness);
+      view.transmit?.(camera,rig,wave,aim.copy(doll.center).sub(shift));
       renderer.render(scene,camera);
       splash=.82*smooth((covered-.18)/.57);
     }else{

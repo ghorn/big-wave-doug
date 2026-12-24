@@ -3,6 +3,8 @@
 // directly, so screen resolution, draw frequency and camera never steer.
 import {ARC,particles,current} from './eddies.js';
 import {smooth} from './shape.js';
+import {plunge} from './plunge.js';
+import {sprayState} from './spray-state.js';
 import {wasm,begin,end} from './native.js';
 const {min,floor}=Math;
 export const W=256,H=192,SCALE=4,BASE=10;
@@ -74,7 +76,12 @@ export function makeFoam(){
     const {a,f}=particles((s.t-1)*(s.stage==='preview'?.2:1));
     seeds.set(a);
     index=1-index;
-    wasm.foam_step(index,a.length/8,f,s.developed,region.offset,dx,dt,init);
+    // Update the wave chart before projecting the moving patch, even
+    // during a manual seek where the camera hasn't drawn a frame yet.
+    const layers=s.developed>=.48?plunge(s)?.mesh:null;
+    if(layers)sprayState(s);
+    wasm.foam_step(index,a.length/8,f,s.developed,region.offset,dx,dt,init,
+      layers?.nx||0,layers?.leftA||0,layers?.leftB||0,layers?.f||0);
     prev=fields[index];
     pixels.set(packed);
     end('water.foam',t0);

@@ -1,5 +1,5 @@
 import {wasm,begin,end} from './native.js';
-import {publish,prepareSources} from './spray-state.js';
+import {sprayAir,publish,prepareSources} from './spray-state.js';
 import * as T from './vendor/three.module.min.js';
 import {droplets} from './daylight.js';
 import {airVelocity} from './wind-art.js';
@@ -30,11 +30,11 @@ function makeSpray(scene,uniforms,count,order,billows=false) {
     transparent:true,depthWrite:false,uniforms,
     vertexShader:`
       uniform float frameHeight;
-      attribute vec4 fx; varying vec4 vfx;
+      attribute vec4 fx; varying vec4 vfx;varying float distanceM;
       ${billows?'attribute vec3 bank; uniform vec3 board; uniform vec4 coastMix; varying vec3 tangent; varying vec4 focus;':''}
       void main(){
         vec4 p=modelViewMatrix*vec4(position,1.);
-        gl_Position=projectionMatrix*p;
+        gl_Position=projectionMatrix*p;distanceM=length(p.xyz);
         float size=fx.x*frameHeight*projectionMatrix[1][1]*.5/max(.01,-p.z);
         vfx=vec4(fx.w,fx.y*clamp(size,0.,1.),fx.z,fx.x);
         gl_PointSize=clamp(size,1.,frameHeight*.52);
@@ -45,17 +45,17 @@ function makeSpray(scene,uniforms,count,order,billows=false) {
         // Keep a thin veil in front of him as it passes the camera.
         vec4 rider=modelViewMatrix*vec4(board+vec3(0.,.38,0.),1.);
         float ratio=rider.z/min(-.01,p.z);
-        float veil=coastMix.x>.5 ? 1. : smoothstep(-.3,.45,p.z-rider.z);
+        float veil=smoothstep(-.3,.45,p.z-rider.z);
         focus=vec4(p.xy*ratio-rider.xy,fx.x*ratio,veil);
-        if(coastMix.x<.5)vfx.y*=smoothstep(.12,1.55,-p.z);
+        vfx.y*=smoothstep(.32,.96+fx.x*.52,-p.z);
         `:''}
       }`,
     fragmentShader:`
-      ${droplets}
+      ${droplets}${sprayAir}
       uniform sampler2D uNoise;
       uniform float time;
       uniform float flipped;
-      varying vec4 vfx;
+      varying vec4 vfx;varying float distanceM;
       ${billows?'varying vec3 tangent; varying vec4 focus;':''}
       void main(){
         vec2 p=gl_PointCoord-.5;
@@ -75,12 +75,12 @@ function makeSpray(scene,uniforms,count,order,billows=false) {
         vec3 roll=texture2D(uNoise,uv+.011*n.rg).rgb;
         vec3 grains=texture2D(uNoise,uv*4.1-.022*roll.gr).rgb;
         float vapor=.33*roll.r+.24*roll.g+.22*n.g+.21*grains.r;
-        float contour=r2+.99*(.5-vapor);
+        float contour=r2+1.45*(.5-vapor);
         float cloud=1.-smoothstep(.065,.89,contour);
         float rim=smoothstep(.18,.68,contour);
-        float key=clamp(.27+.47*vfx.z-.40*p.y-.17*p.x*flipped+.51*(roll.r-.5)+.28*rim,0.,1.);
-        color=mix(vec3(.245,.455,.555),vec3(1.,.991,.943),key);
-        color+=.32*(vapor-.5)+.13*(grains.g-.5);
+        float key=clamp(.155+.59*vfx.z-.39*p.y-.14*p.x*flipped+.78*(roll.r-.5)+.23*rim,0.,1.);
+        color=mix(vec3(.116,.395,.57),vec3(1.,.994,.98),key);
+        color+=.43*(vapor-.5)+.22*(grains.g-.5);
         float gap=dot(tangent.xy,p)+tangent.z+.34*(grains.x-.5);
         alpha=cloud*(1.-smoothstep(.56,.99,r2))*(.51+.49*vapor)*smoothstep(-.15,.68,gap);
         if(vfx.w<.15){
@@ -91,7 +91,8 @@ function makeSpray(scene,uniforms,count,order,billows=false) {
         float distanceToRider=length(focus.xy+focus.z*vec2(p.x,-p.y));
         alpha*=mix(1.,.08+.92*smoothstep(1.28,2.85,distanceToRider),focus.w);
         `:''}
-        gl_FragColor=vec4(mistLight(color),vfx.y*alpha);
+        float visibility=1.-.58*smoothstep(44.,168.,distanceM);
+        gl_FragColor=vec4(sprayLight(color,distanceM),vfx.y*alpha*visibility);
       }`
   }));
   points.frustumCulled=false;
@@ -105,13 +106,13 @@ export function makeSpraySystem(scene,uniforms) {
   const N=2400, L=4400, C=1800;
   const tails=makeSpray(scene,uniforms,N,5);
   const spray=makeSpray(scene,uniforms,L,4);
-  const rolling=makeSpray(scene,uniforms,1080,4,true);
+  const rolling=makeSpray(scene,uniforms,4100,4,true);
   const curtain=makeSpray(scene,uniforms,C,4);
   let seed=82781;
   function rnd(){return (seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296;}
   const pool=new Float64Array(wasm.memory.buffer,wasm.spray_seed(),L*7);
   for(let i=0;i<pool.length;i++)pool[i]=rnd();
-  const foam=makeSpray(scene,uniforms,2800,3,true);
+  const foam=makeSpray(scene,uniforms,4150,3,true);
   const jets=makeJets(scene,uniforms);
   const air=new T.Vector3();
   function draw(set,count){
@@ -136,11 +137,10 @@ export function makeSpraySystem(scene,uniforms) {
     wasm.spray_curtain(spilling,water?.velocityPtr??0,water?.offset??0);
     draw(curtain,C);
     if(spilling){
-      wasm.spray_front();
-      draw(foam,1072);
+      draw(foam,wasm.spray_front(wind));
     }else draw(foam,active?wasm.spray_impacts(wind,!!s.cross):0);
     end('spray.particles',start);
-    jets(water);
+    jets(water,s,air.x,air.z-waveSpeed());
   }
   return {update};
 }

@@ -22,7 +22,12 @@ export const beds={
   jaws:{kind:1,name:'Volcanic ledge',mist:[.02,.29,.39],haze:.112,sediment:.15,
     profile(x,z){return 18-8*smooth(-32,40,z-.12*x)+3.5*smooth(95,168,x)+1.5*n(x*.1,z*.08)}},
   crissy:{kind:0,name:'Bay sand',mist:[.078,.285,.26],haze:.24,sediment:.79,
-    profile(x,z){return 12+3*sin(z*.029)+2*n(x*.02,z*.04)}},
+    profile(x,z){
+      // Schematic strait, inner shoals and island shelf. Metres below datum.
+      const patch=(cx,cz,rx,rz)=>Math.exp(-(((x-cx)/rx)**2+((z-cz)/rz)**2));
+      return 13+55*patch(-2466,-1270,1280,412)-8*patch(-2360,-395,510,240)
+        -9*patch(-2130,-1880,420,225)-9*patch(2435,-2026,400,335)+1.2*n(x*.02,z*.04);
+    }},
   third:{kind:0,name:'Bay silt',mist:[.16,.295,.236],haze:.29,sediment:.92,
     profile(x,z){return 4.9+4*smooth(12,90,z)+.7*sin(.13*z+.025*x)}},
   hookipa:{kind:3,name:'Outer reef',mist:[.013,.39,.47],haze:.095,sediment:.19,

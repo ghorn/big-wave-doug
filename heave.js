@@ -206,6 +206,7 @@ function integrate(s,start,dt){
     s.foilWet=e.foilWet;s.foilDepth=e.foilDepth;s.foilBank=e.bank||0;s.aoa=e.aoa||0;
     s.foilLift=e.lift||0;s.wingSide=e.wingSide??s.wingSide;
     s.wingForce=e.wing.length();s.apparent=e.apparent||0;s.rope=e.rope;
+    if(s.wing){s.wingNewtons=e.wingNewtons;s.pumpPower=e.pumpPower||0}
     s.fin+=e.fin||0;
     if(s.foil){
       s.airNose=e.nose;s.airAcross=e.across;

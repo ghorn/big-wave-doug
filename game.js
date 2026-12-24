@@ -1,3 +1,4 @@
+import {feedback} from './power.js';
 import {begin,end as finishTiming,nextFrame} from './native.js';
 import {makeStick,screenMode,multiTouchButtons} from './touch.js';
 import {makeGPS} from './gps.js';
@@ -75,6 +76,7 @@ const destinations=makeBreakPicker({
 let view;
 try {view=display(canvas);}
 catch(err){$('loading').textContent='Unable to load the 3D scene. Try a WebGL 2 browser.';throw err;}
+const meters=feedback(view);
 function showSurfer(){
   const rider=locals[surfer];
   $('surferName').textContent=rider.name;
@@ -122,7 +124,7 @@ function loadRecords(){
 }
 loadRecords();
 const mph=v=>Math.round(v*2.23694);
-const settled=()=>s.end==='late'||s.end==='rest';
+const settled=()=>s.end==='late'||s.end==='land'||s.end==='rest';
 function set(m){
   mode=m;document.body.dataset.mode=m;clearInputs();dirty=true;
   $('warning').hidden=true;$('status').hidden=true;$('wash').style.opacity=0;
@@ -341,7 +343,7 @@ document.addEventListener('click',e=>{
 $('stance').onclick=e=>{
   if(!e.detail&&!e.pointerType&&mode==='play'&&!sheet.open&&!destinations.open){press('click','stance');release('click')}
 };
-multiTouchButtons(document.querySelectorAll('nav button,#flag,#gps,#rideSetup'));
+multiTouchButtons(document.querySelectorAll('nav button,#flag,#gps,#rideSetup,#powerGauge'));
 const controls=document.querySelectorAll('[data-ride]');
 for(const b of controls){
   b.onpointerdown=e=>{
@@ -559,6 +561,7 @@ function frame(now){
       view.draw(s,mode==='ready'?options.preview:options.front,tick,mode==='ready'?title:null);
       finishTiming('scene.draw',drawStart);
       hud();
+      meters.update(s,mode==='play');
       if(mode==='play')gps.draw(s);
       if(s.end&&mode==='play'){
         award();

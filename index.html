@@ -17,9 +17,9 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/svg+xml" href="./logo.svg">
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./setup.css?v=690d16efb1">
+  <link rel="stylesheet" href="./setup.css?v=f48082e8d3">
   <link rel="stylesheet" href="./gps.css">
-  <link rel="stylesheet" href="./mobile.css?v=319a0ecb0c">
+  <link rel="stylesheet" href="./mobile.css?v=9080e96253">
   <link rel="manifest" href="./app.webmanifest">
   <link rel="apple-touch-icon" href="./icon-180.png">
   <meta name="mobile-web-app-capable" content="yes">
@@ -247,17 +247,45 @@
   </dialog>
   <dialog id="breaks" aria-labelledby="breakTitle">
     <header class="setupHeader">
+      <button id="setupBack" hidden><svg aria-hidden="true"><use href="#i-left"/></svg>Back</button>
       <h2 id="breakTitle">Set up your ride</h2>
-      <div class="setupTabs" role="tablist" aria-label="Ride setup">
-        <button role="tab" id="surferTab" aria-controls="lineup"><svg aria-hidden="true"><use href="#i-surfer"/></svg>Surfer</button>
-        <button role="tab" id="breakTab" aria-controls="spots"><svg aria-hidden="true"><use href="#i-wave"/></svg>Break</button>
-        <button role="tab" id="gearTab" aria-controls="gearPanel"><svg aria-hidden="true"><use href="#i-board"/></svg>Gear</button>
-        <button role="tab" id="weatherTab" aria-controls="weatherBlock" hidden><svg aria-hidden="true"><use href="#i-sun"/></svg>Weather</button>
-      </div>
       <button class="round" id="cancelBreak" aria-label="Cancel setup"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
     </header>
     <div class="setupGrid">
-      <section id="lineup" role="tabpanel" aria-labelledby="surferTab">
+      <section id="setupHome" aria-label="Ride setup">
+        <button data-menu="surfer" aria-controls="lineup" aria-keyshortcuts="S">
+          <span id="previewSurfer" class="portrait" aria-hidden="true"><span class="disc"></span><canvas width="576" height="496"></canvas></span>
+          <span><small>Surfer</small><strong></strong><span id="surferDetail"></span></span>
+        </button>
+        <button data-menu="break" aria-controls="destinations" aria-keyshortcuts="B">
+          <span id="previewBreak" class="vista" aria-hidden="true"></span>
+          <span><small>Surf breaks</small><strong></strong><span id="breakDetail"></span></span>
+        </button>
+        <button data-menu="open" aria-controls="openWater">
+          <span id="previewOpen" class="vista" aria-hidden="true"></span>
+          <span><small>Open water</small><strong></strong><span id="openDetail"></span></span>
+        </button>
+        <div id="rideOptions">
+          <button data-menu="gear" aria-controls="gearBlock">
+            <svg aria-hidden="true"><use href="#i-board"/></svg><span><small>Gear</small><strong></strong></span>
+          </button>
+          <button data-menu="launch" aria-controls="launchBlock">
+            <svg aria-hidden="true"><use href="#i-launch"/></svg><span><small>Launch</small><strong></strong></span>
+          </button>
+          <button data-menu="time" aria-controls="timeBlock">
+            <svg aria-hidden="true"><use href="#i-sun"/></svg><span><small>Time of day</small><strong></strong></span>
+          </button>
+          <button data-menu="weather" aria-controls="weatherBlock" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8h8a3 3 0 1 0-3-3M2 12h17a3 3 0 1 0-3-3M4 16h10a3 3 0 1 1-3 3"/></svg>
+            <span><small>Weather</small><strong></strong></span>
+          </button>
+          <button data-menu="feedback" aria-controls="feedbackBlock" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20V13M10 20V4M16 20V9M22 20V16"/></svg>
+            <span><small>Feedback</small><strong></strong></span>
+          </button>
+        </div>
+      </section>
+      <section id="lineup" aria-labelledby="breakTitle" hidden>
         <div class="pageTools">
           <button id="castPrev" class="pageArrow" aria-label="Previous surfers"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
           <div class="riderBio" aria-live="polite"><strong id="riderMeta"></strong><span id="riderQuip"></span></div>
@@ -266,24 +294,19 @@
         </div>
         <div class="cast"></div>
       </section>
-      <section id="spots" role="tabpanel" aria-labelledby="breakTab" hidden>
+      <section id="spots" aria-labelledby="breakTitle" hidden>
         <div class="pageTools">
           <button id="surfPrev" class="pageArrow" aria-label="Previous breaks"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
-          <div class="waters" role="group" aria-label="Water type">
-            <button id="surfChoice" aria-controls="destinations">Breaking waves</button>
-            <button id="openChoice" aria-controls="openWater">Open water</button>
-          </div>
           <span id="surfPage" class="pageReadout" aria-live="polite"></span>
           <button id="surfNext" class="pageArrow" aria-label="Next breaks"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
         </div>
-        <div id="destinations" role="group" aria-labelledby="surfChoice"></div>
-        <div id="openWater" role="group" aria-labelledby="openChoice"></div>
+        <div id="destinations" role="group" aria-label="Surf breaks"></div>
+        <div id="openWater" role="group" aria-label="Open water"></div>
       </section>
-      <section id="gearPanel" role="tabpanel" aria-labelledby="gearTab" hidden>
+      <section id="gearPanel" aria-labelledby="breakTitle" hidden>
         <div id="localSpot"><strong id="setupSpot"></strong><span id="setupPlace"></span></div>
         <div id="gearBlock">
-          <h3 id="gearTitle">Gear <small id="fixedKit" hidden>Change surfer for other gear</small></h3>
-          <div id="gearSet" class="segment" role="group" aria-labelledby="gearTitle">
+          <div id="gearSet" class="segment" role="group" aria-labelledby="breakTitle">
             <button data-gear="body" hidden><svg viewBox="0 0 48 30" aria-hidden="true"><path d="M2 25q5-5 11 0t11 0 11 0 11 0M6 20l9-6 11 3-8-9 13-4"/><circle cx="34" cy="15" r="4"/></svg>Bodysurf</button>
             <button data-gear="boogie" hidden><svg viewBox="0 0 48 30" aria-hidden="true"><path d="M5 16Q16 9 36 3Q41 4 44 14Q43 19 10 27Q11 21 5 16Z" fill="currentColor" fill-opacity=".25"/><path d="M12 16L36 7M16 22L39 14M8 20Q22 17 13 26"/></svg>Boogie board</button>
             <button data-gear="float" hidden>
@@ -304,20 +327,26 @@
           </div>
         </div>
         <div id="launchBlock">
-          <h3 id="launchTitle">Launch</h3>
-          <div id="launchSet" class="segment" role="group" aria-labelledby="launchTitle">
+          <div id="launchSet" class="segment" role="group" aria-labelledby="breakTitle">
             <button data-launch="swim" hidden>Swim in</button>
-            <button data-launch="paddle">Paddle in</button>
-            <button data-launch="sail">Wing start</button>
-            <button data-launch="tow">Tow in</button>
+            <button data-launch="paddle"><svg aria-hidden="true"><use href="#i-wave"/></svg>Paddle in</button>
+            <button data-launch="sail"><svg aria-hidden="true"><use href="#i-flag"/></svg>Wing start</button>
+            <button data-launch="tow"><svg aria-hidden="true"><use href="#i-launch"/></svg>Tow in</button>
           </div>
         </div>
         <div id="timeBlock">
-          <h3 id="timeTitle">Time of day</h3>
-          <div id="timeSet" class="segment" role="group" aria-labelledby="timeTitle">
+          <div id="timeSet" class="segment" role="group" aria-labelledby="breakTitle">
             <button data-time="dawn"><i aria-hidden="true"></i>Dawn</button>
             <button data-time="day"><i aria-hidden="true"></i>Day</button>
             <button data-time="sunset"><i aria-hidden="true"></i>Sunset</button>
+          </div>
+        </div>
+        <div id="feedbackBlock" hidden>
+          <div id="feedbackSet" class="segment" role="group" aria-labelledby="breakTitle">
+            <button data-feedback="pull"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h19m-7-7 7 7-7 7M3 6v12"/></svg>Pull</button>
+            <button data-feedback="work"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 13h5l3-9 4 16 3-9h5"/></svg>Work</button>
+            <button data-feedback="upwind"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21V3m-7 7 7-7 7 7M5 15l7-7 7 7"/></svg>Upwind</button>
+            <button data-feedback="off"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/></svg>Off</button>
           </div>
         </div>
         <div id="setAdvice">
@@ -326,7 +355,7 @@
           <p id="setupGuide"></p>
         </div>
       </section>
-      <section id="weatherBlock" role="tabpanel" aria-labelledby="weatherTab" hidden>
+      <section id="weatherBlock" aria-labelledby="breakTitle" hidden>
         <div class="weatherHeader">
           <label for="weatherPreset">Conditions</label>
           <select id="weatherPreset"></select>
@@ -344,7 +373,7 @@
   <div id="loading"><svg><use href="#i-wave"/></svg><div>Setting up the wave…</div></div>
 </main>
 <script src="./sound.js"></script>
-<script type="importmap">{"imports":{"./bail.js":"./bail.js?v=145030be8b","./balance.js":"./balance.js?v=bc402ba507","./bathymetry.js":"./bathymetry.js?v=3d40b86f5e","./bay-coast.js":"./bay-coast.js?v=9247764de1","./break-picker.js":"./break-picker.js?v=bb4f019651","./breaks.js":"./breaks.js?v=97a17e10f5","./camera.js":"./camera.js?v=6b6f111942","./cause.js":"./cause.js?v=298201affc","./coast.js":"./coast.js?v=75db480c25","./conditions.js":"./conditions.js?v=e1bacd41bd","./crest.js":"./crest.js?v=852718db18","./daylight.js":"./daylight.js?v=d7358cfd9c","./display.js":"./display.js?v=9d285e7ebc","./draft.js":"./draft.js?v=43b80d3987","./dynamics.js":"./dynamics.js?v=d769066e38","./eddies.js":"./eddies.js?v=3852ae5484","./equipment.js":"./equipment.js?v=fc7c422cf4","./fall.js":"./fall.js?v=e9bad441fd","./flock.js":"./flock.js?v=e7c83bc32e","./foam.js":"./foam.js?v=a19969487f","./foil.js":"./foil.js?v=3d8982ab56","./gear-art.js":"./gear-art.js?v=1378e2fe21","./gps.js":"./gps.js?v=8971af76a7","./heave.js":"./heave.js?v=500f5beab7","./hull.js":"./hull.js?v=85b2688c65","./impact.js":"./impact.js?v=44a4ba0eaf","./jets.js":"./jets.js?v=1b5c3c7be2","./lineup.js":"./lineup.js?v=40e7b838a4","./loose-board.js":"./loose-board.js?v=70c6fb548a","./native.js":"./native.js?v=c40de3d763","./offshore.js":"./offshore.js?v=57398ebf38","./pilot.js":"./pilot.js?v=cd5e5cb09e","./plunge.js":"./plunge.js?v=800d4bc4d7","./poolside.js":"./poolside.js?v=f68fddc05f","./ragdoll.js":"./ragdoll.js?v=6b9891dd78","./rear.js":"./rear.js?v=9c2dde3ae7","./reef.js":"./reef.js?v=414a97a646","./refreshment.js":"./refreshment.js?v=ed9f6e34b7","./ride.js":"./ride.js?v=9e06ed61a4","./sea.js":"./sea.js?v=6d5243c8d9","./shape.js":"./shape.js?v=5c1b84269f","./sheet-pages.js":"./sheet-pages.js?v=1de4c7f1e4","./spill.js":"./spill.js?v=851910623f","./splash.js":"./splash.js?v=9dd9a80e7f","./spray-state.js":"./spray-state.js?v=1096bba1a9","./spray.js":"./spray.js?v=69990dae67","./steering.js":"./steering.js?v=fde071c4d3","./surfer.js":"./surfer.js?v=aec9b515db","./swell.js":"./swell.js?v=72d8c0b895","./swimmer.js":"./swimmer.js?v=a6052d5094","./title-camera.js":"./title-camera.js?v=4354758dbb","./touch.js":"./touch.js?v=95301e56ce","./trace.js":"./trace.js?v=f57c0a71a6","./traffic.js":"./traffic.js?v=1d666c461f","./wake.js":"./wake.js?v=74af8b5e1c","./wash.js":"./wash.js?v=e1e9d445ba","./whitewater.js":"./whitewater.js?v=ee2eb3c3d9","./wind-art.js":"./wind-art.js?v=db96528279"}}</script>
-<script type="module" src="./game.js?v=814c288996"></script>
+<script type="importmap">{"imports":{"./bail.js":"./bail.js?v=145030be8b","./balance.js":"./balance.js?v=bc402ba507","./bathymetry.js":"./bathymetry.js?v=f3dfd19dbd","./bay-coast.js":"./bay-coast.js?v=26f1e48e01","./break-picker.js":"./break-picker.js?v=c64147e780","./breaks.js":"./breaks.js?v=97a17e10f5","./breeze.js":"./breeze.js?v=a4025812bb","./camera.js":"./camera.js?v=0e5c94e92f","./cause.js":"./cause.js?v=fd87a1ec0f","./coast.js":"./coast.js?v=b48dd117a8","./conditions.js":"./conditions.js?v=33d52571fe","./crest.js":"./crest.js?v=5d412348b7","./daylight.js":"./daylight.js?v=1dcf2a317f","./display.js":"./display.js?v=90191fb8be","./draft.js":"./draft.js?v=43b80d3987","./dynamics.js":"./dynamics.js?v=d769066e38","./eddies.js":"./eddies.js?v=3852ae5484","./equipment.js":"./equipment.js?v=a7a4bc7b30","./fall.js":"./fall.js?v=018787d125","./flock.js":"./flock.js?v=e7c83bc32e","./foam.js":"./foam.js?v=7a7cfc22c5","./foil.js":"./foil.js?v=3d8982ab56","./gear-art.js":"./gear-art.js?v=1238097044","./golden-gate.js":"./golden-gate.js?v=5f90eb817f","./gps.js":"./gps.js?v=bf03506af6","./heave.js":"./heave.js?v=a62d5b3cfe","./hull.js":"./hull.js?v=85b2688c65","./impact.js":"./impact.js?v=44a4ba0eaf","./jets.js":"./jets.js?v=828eef53eb","./lineup.js":"./lineup.js?v=40e7b838a4","./loose-board.js":"./loose-board.js?v=70c6fb548a","./native.js":"./native.js?v=c40de3d763","./offshore.js":"./offshore.js?v=76a1728183","./pilot.js":"./pilot.js?v=cd5e5cb09e","./plunge.js":"./plunge.js?v=ea3ecd92d4","./poolside.js":"./poolside.js?v=f68fddc05f","./power.js":"./power.js?v=df89076b81","./ragdoll.js":"./ragdoll.js?v=6b9891dd78","./rear.js":"./rear.js?v=9c2dde3ae7","./reef.js":"./reef.js?v=414a97a646","./refreshment.js":"./refreshment.js?v=ed9f6e34b7","./ride.js":"./ride.js?v=a4baac142e","./sea.js":"./sea.js?v=70a215d269","./shape.js":"./shape.js?v=5c1b84269f","./sheet-pages.js":"./sheet-pages.js?v=1de4c7f1e4","./spill.js":"./spill.js?v=2a813be186","./splash.js":"./splash.js?v=b0e2a827a5","./spray-state.js":"./spray-state.js?v=29b5dbc813","./spray.js":"./spray.js?v=7adba5317e","./steering.js":"./steering.js?v=fde071c4d3","./strait.js":"./strait.js?v=cb0f5c160f","./surfer.js":"./surfer.js?v=aec9b515db","./swell.js":"./swell.js?v=72d8c0b895","./swimmer.js":"./swimmer.js?v=a6052d5094","./title-camera.js":"./title-camera.js?v=4354758dbb","./touch.js":"./touch.js?v=95301e56ce","./trace.js":"./trace.js?v=f57c0a71a6","./traffic.js":"./traffic.js?v=1d666c461f","./transmission.js":"./transmission.js?v=2a3adef14d","./wake.js":"./wake.js?v=74af8b5e1c","./wash.js":"./wash.js?v=e1e9d445ba","./whitewater.js":"./whitewater.js?v=4a7fb4c594","./wind-art.js":"./wind-art.js?v=db96528279"}}</script>
+<script type="module" src="./game.js?v=3d24b3cb7c"></script>
 </body>
 </html>

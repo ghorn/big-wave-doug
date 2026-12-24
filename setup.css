@@ -42,11 +42,8 @@
 #breaks h2{margin:0 auto 0 0;font:italic 900 clamp(22px,2.7vw,32px)/1 var(--display);text-transform:uppercase;white-space:nowrap}
 #cancelBreak,.pageArrow{width:44px;height:44px;flex:none}
 #cancelBreak svg{width:20px}
-.setupTabs,.waters{display:flex;align-items:stretch;gap:4px}
-.setupTabs button,.waters button,.pageArrow{
+.pageArrow{
  color:#c4e5ef;min-height:44px;border-radius:14px;padding:0 14px;font-size:16px;line-height:1.05;gap:6px}
-.setupTabs button[aria-selected=true],.waters button[aria-pressed=true]{background:#94ede4;color:#03263c;font-weight:800}
-.setupTabs svg{width:20px}
 .pageArrow{background:#1a5269;border-radius:50%;border:1px solid #80d9db62;padding:0}
 .pageArrow[id$=Next] svg{transform:rotate(180deg)}
 .setupGrid{container:ride-settings / size;min-width:0;min-height:0;padding:var(--gap) var(--pad) calc(var(--gap) + 4px)}
@@ -56,9 +53,6 @@
 .riderBio{font-size:15px;color:#c2e0e8;font-weight:500;gap:20px}
 .riderBio strong{color:#9af2e7}
 .riderBio span{font-style:italic}
-.waters{background:#021d2fa6;border-radius:14px}
-.waters button{font-size:15px;padding-inline:22px}
-#surfChoice[aria-pressed=true]{background:#ffce69}
 .cast,#destinations,#openWater{
  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--gap);grid-auto-rows:minmax(0,1fr)}
 #openWater{grid-template-columns:repeat(3,minmax(0,1fr));max-height:325px;align-self:center;height:100%}
@@ -98,8 +92,7 @@
 .courseMeters{white-space:nowrap}
 #breaks #gearPanel,#breaks #weatherBlock{
  grid-template-rows:none;align-content:center;gap:clamp(12px,2.75dvh,28px);max-width:680px;margin:auto}
-#breaks h3,.weatherHeader label{font-size:13px;text-transform:uppercase;letter-spacing:1.2px;color:#ffd16c;font-weight:800;line-height:1.15;margin:0 0 6px}
-#fixedKit{margin-left:10px;font-size:13px;color:#c5e5ec;letter-spacing:0;text-transform:none}
+.weatherHeader label{font-size:13px;text-transform:uppercase;letter-spacing:1.2px;color:#ffd16c;font-weight:800;line-height:1.15;margin:0 0 6px}
 #localSpot{display:flex;align-items:center;gap:12px}
 #setupSpot{font:italic 900 26px/1.08 var(--display);text-transform:uppercase}
 #setupPlace{font-size:14px;color:#c2e6ef}
@@ -135,7 +128,6 @@
 #setupGuide:empty{display:none}
 @media(pointer:coarse),(max-width:839px){#confirmBreak kbd{display:none}}
 @media(max-width:930px){
- .setupTabs button{font-size:14px;padding-inline:9px}
  #breaks h2{font-size:22px}
  .locale>span{font-size:10px}
 }
@@ -143,9 +135,6 @@
  #breaks{height:100dvh;width:100vw;border-radius:0;border:none;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
  .setupHeader,.setupFooter{padding-block:7px;gap:7px}
- #breaks h2{position:absolute;clip-path:inset(50%);width:1px;overflow:hidden}
- .setupTabs{flex:1}
- .setupTabs button{flex:1}
  #summaryRig{font-size:12px}
  #summaryPair{font-size:15px}
  #breaks #confirmBreak{font-size:16px;min-height:44px;padding:8px 15px}
@@ -155,7 +144,6 @@
 }
 @media(max-width:699px),(max-height:579px){
  .pageTools{justify-content:space-between;gap:6px}
- .waters{margin:auto}
  .pageReadout{font-size:12px}
  .riderBio{margin:auto}
  .rider strong,.locale strong{font-size:clamp(14px,2.65vw,19px)}
@@ -168,11 +156,7 @@
  #openWater .breakCard{grid-template-columns:42% 1fr;grid-template-rows:1fr;text-align:left;align-items:center}
  #openWater .vista{height:100%}
  #openWater .locale{padding:0 8px}
- .setupHeader{flex-wrap:wrap;padding-top:4px}
- #breaks h2{position:static;clip-path:none;width:auto;font-size:24px}
- .setupTabs{order:1;flex-basis:100%}
- .setupTabs button{padding-inline:4px;gap:4px}
- .waters button{font-size:13px;padding-inline:10px}
+ .setupHeader{padding-top:4px}
  .rider strong,.locale strong{font-size:clamp(15px,4.6vw,20px)}
  #setupSummary{max-width:60%}
  #summaryPair{font-size:14px}
@@ -181,27 +165,18 @@
  .segment button{font-size:14px}
 }
 @media(max-width:450px){
- .setupTabs{gap:2px}
- .setupTabs button{font-size:13px}
- .setupTabs svg{width:16px}
  .pageReadout{display:none}
- .waters button{font-size:12px;padding-inline:7px}
  .riderBio{font-size:12px}
  .weatherHeader label{font-size:11px}
  #setupSpot,#setupPlace{display:none}
 }
 @media(max-width:395px){
- .setupTabs svg{display:none}
- .setupTabs button{padding-inline:2px}
- .waters{gap:0}
- .waters button{font-size:12px;padding-inline:6px}
  .locale>span{font-size:10px}
  .riderBio{font-size:11px}
  #summaryPair{font-size:13px}
  #summaryRig{font-size:11px}
  #breaks #confirmBreak{font-size:14px;padding-inline:9px}
  #weatherControls label{font-size:13px}
- #fixedKit{font-size:12px}
  .segment button{font-size:13px}
 }
 @media(max-height:675px){
@@ -224,23 +199,15 @@
  .rider small,.locale small{padding-bottom:3px}
 }
 @media(max-height:505px){
- #breaks h2{position:absolute;clip-path:inset(50%);width:1px;overflow:hidden}
  .setupHeader{flex-wrap:nowrap}
- .setupTabs{order:0;flex-basis:auto}
- #breaks h3{font-size:11px;margin-bottom:4px}
  .riderBio span,.rider small,.locale small{display:none}
  #weatherControls label{min-height:34px}
  #weatherControls input{height:32px}
 }
 @media(max-height:439px){
  #breaks{--pad:14px;--gap:8px}
- #gearBlock,#launchBlock,#timeBlock{display:flex;align-items:center;gap:8px}
- #breaks #gearPanel h3{width:94px;flex:none;margin:0}
- #fixedKit{display:block;margin:2px 0 0;font-size:11px}
  .segment{flex:1}
- .segment button{flex-direction:row;gap:6px;font-size:14px}
  .segment svg{width:32px;height:24px}
- #timeSet i{width:40%;height:29px;border-radius:5px}
  #breaks #weatherBlock{grid-template-columns:1fr 1fr;grid-template-rows:repeat(3,minmax(0,1fr));grid-auto-flow:column;align-items:center;gap:4px 24px;max-width:860px}
  .weatherHeader{grid-area:1/1}
  #weatherControls{display:contents}
@@ -255,20 +222,18 @@
  .rider strong,.locale>span+strong{font-size:15px}
  #summaryPair{font-size:14px}
  #summaryRig{font-size:12px}
- .waters button{padding-inline:14px;font-size:14px}
 }
 @media(max-height:360px),(max-height:439px) and (max-width:639px){
  #breaks{--gap:6px;--pad:10px}
  #breaks #gearPanel{gap:6px}
  .rider small,.locale small,.riderBio span{display:none}
  .setupHeader,.setupFooter{padding-block:2px}
- .setupTabs button{padding-inline:4px}
- .segment svg,#timeSet i{display:none}
+
  .rider strong,.locale>span+strong{font-size:14px}
  .riderBio{font-size:12px}
  #breaks #weatherBlock{gap:2px 15px}
  #weatherControls label{font-size:12px}
- .setupTabs button,.segment button{font-size:13px}
+ .segment button{font-size:13px}
  #summaryPair{font-size:13px}
  #summaryRig{font-size:11px}
  #breaks #confirmBreak{font-size:14px}
@@ -279,8 +244,149 @@
  #setAdvice{display:none}
 }
 @container ride-settings (max-height:145px){
- #breaks #gearPanel{gap:4px;grid-template-rows:repeat(3,minmax(0,1fr))}
- #gearPanel .segment button,#weatherPreset{min-height:36px}
- #gearPanel .segment{height:100%}
  #weatherControls input{height:24px}
+}
+
+/* Setup is a single level of choices. The travel posters show who
+   and where, and the lower group only contains settings that can change. */
+#setupBack{
+ min-height:44px;padding:0 14px 0 9px;gap:3px;
+ color:#9cf4e9;background:#115064;border:1px solid #72cdd185;border-radius:13px}
+#setupBack svg{width:18px;stroke-width:2.5}
+#breaks[data-page=setup]{height:min(655px,96dvh)}
+#breaks[data-page=setup] .setupFooter{justify-content:flex-end}
+#breaks #setupHome{
+ grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:minmax(0,1.8fr) minmax(0,1fr);gap:var(--gap)}
+#rideOptions{grid-column:1/-1;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--gap)}
+#setupHome button{
+ --inset:clamp(13px,2cqw,24px);
+ position:relative;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;
+ min-height:0;min-width:0;border:1px solid #81dbda73;border-radius:18px;
+ padding:var(--inset);text-align:left;line-height:1.13;
+ box-shadow:0 5px 0 #00172888;background:linear-gradient(137deg,#175167,#0b3a50);
+ gap:clamp(5px,1.9cqh,16px);color:#fff;overflow:hidden}
+#setupHome button:after{
+ content:"";position:absolute;right:var(--inset);width:9px;height:9px;
+ border:solid #8decdf;border-width:3px 3px 0 0;transform:rotate(45deg)}
+#setupHome button:active{transform:translateY(2px);box-shadow:none}
+#setupHome button>svg{width:clamp(24px,6cqh,38px);height:auto;aspect-ratio:1;color:#95ece3}
+#setupHome small{display:block;color:#ffcb5b;letter-spacing:1.2px;font-size:clamp(12px,1.6cqw,15px);font-weight:800;text-transform:uppercase}
+#setupHome strong{display:block;margin-top:5px;font-weight:800;font-size:clamp(16px,2.5cqw,25px)}
+#setupHome button>span:last-child{padding-right:15px}
+#setupHome>button{display:grid;grid-template-rows:minmax(0,1fr) auto;grid-template-columns:1fr;
+ align-items:stretch;padding:0;gap:0;border-color:#b6e5ef9c}
+#setupHome>button>span:last-child{padding:clamp(9px,2.6cqh,17px) calc(var(--inset) + 14px) clamp(9px,2.6cqh,17px) var(--inset)}
+#setupHome>button:after{align-self:center;grid-row:2}
+#setupHome>button strong{font:italic 900 clamp(17px,3.1cqw,31px)/1.02 var(--display);text-transform:uppercase}
+#surferDetail,#breakDetail,#openDetail{display:block;color:#bfe0eb;font-size:clamp(13px,1.7cqw,16px);line-height:1.3;margin-top:5px}
+#previewSurfer .disc{width:auto;height:122%;left:50%;transform:translateX(-50%);top:8%}
+#previewSurfer canvas{padding:4px}
+@media(hover:hover){
+ #setupHome button:hover,.segment button:not([aria-pressed=true]):hover,#setupBack:hover{background:#1c5c70;border-color:#97fff1}
+}
+#breaks #spots:has(.pageTools[hidden]){grid-template-rows:minmax(0,1fr)}
+#spots .pageTools{justify-content:center;gap:16px}
+#spots .pageReadout{display:inline}
+#setupHome [aria-current]{border-color:#ffbe43;box-shadow:0 0 0 1px #ffbe43,0 5px 0 #00172888}
+#setupHome [aria-current] small:after{content:" ✓"}
+#setupHome [data-menu=open]{background:linear-gradient(130deg,#096366,#08424b)}
+#setupHome [data-menu=open] small{color:#a0fff4}
+/* Short landscape screens keep one row of travel posters. */
+@container ride-settings (max-height:345px){
+ #breaks #setupHome{grid-template-rows:minmax(0,1.6fr) minmax(0,1fr)}
+ #setupHome button{--inset:11px;border-radius:13px}
+ #setupHome>button strong{font-size:clamp(16px,2.7cqw,24px)}
+ #setupHome small{font-size:12px;letter-spacing:.7px}
+ #setupHome strong{font-size:clamp(15px,2.3cqw,19px);margin-top:3px}
+ #setupHome button>svg{width:22px}
+ #breakDetail,#openDetail,#setupHome:has([data-menu=gear]:not([hidden])) #surferDetail{display:none}
+ #surferDetail{font-size:12px;margin-top:3px}
+ #setupHome button:after{width:7px;height:7px;border-width:2px 2px 0 0}
+ #setupHome>button>span:last-child{padding-block:7px}
+}
+@container ride-settings (max-height:255px){
+ #setupHome button{--inset:9px}
+ #rideOptions button{flex-direction:row;align-items:center;justify-content:flex-start;padding-block:4px}
+ #setupHome>button>span:last-child{padding-block:5px}
+}
+@container ride-settings (max-width:800px) and (max-height:345px){
+ #rideOptions button>svg{display:none}
+ #setupHome small{font-size:11px}
+ #setupHome strong{font-size:clamp(13px,2.5cqw,16px)}
+ #surferDetail,#breakDetail,#openDetail{font-size:11px}
+}
+/* A single column leaves room for long spot names and the full thumbnail. */
+@container ride-settings ((max-width:560px) and (min-height:346px)) or ((max-width:450px) and (min-height:280px)){
+ #breaks #setupHome{grid-template-columns:1fr;grid-template-rows:1fr 1fr 1fr 2fr}
+ #setupHome button{--inset:14px}
+ #setupHome>button>span:last-child{padding-block:4px}
+ #setupHome>button{grid-template-columns:36% 1fr;grid-template-rows:1fr;align-items:center}
+ #setupHome>button>span:first-child{height:100%;width:100%}
+ #setupHome>button:after{grid-row:1}
+ #setupHome>button strong{font-size:clamp(18px,5.6cqw,27px)}
+ #setupHome strong{font-size:clamp(16px,4.8cqw,21px);margin-top:3px}
+ #rideOptions{grid-auto-flow:row;grid-auto-rows:minmax(0,1fr)}
+ #rideOptions button{flex-direction:row;align-items:center;justify-content:flex-start;gap:16px;padding-block:5px}
+ #setupHome button>svg{width:clamp(22px,6.5cqw,32px)}
+ #setupHome button:after{width:7px;height:7px;border-width:2px 2px 0 0}
+ #breakDetail,#surferDetail,#openDetail{font-size:12px}
+}
+@container ride-settings ((max-width:560px) and (min-height:346px) and (max-height:440px)) or ((max-width:450px) and (min-height:280px) and (max-height:345px)){
+ #breaks #setupHome{grid-template-rows:repeat(3,minmax(0,1fr)) minmax(0,1.75fr);gap:7px}
+ #rideOptions{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+ #rideOptions button{--inset:9px}
+ #rideOptions button>svg{display:none}
+ #rideOptions strong{font-size:14px}
+ #rideOptions small{font-size:11px}
+ #setupHome>button>span:last-child{padding-block:2px}
+ #setupHome>button strong{font-size:17px}
+ #breakDetail,#openDetail,#surferDetail{font-size:11px;margin-top:1px}
+ #rideOptions:has([data-menu=weather][hidden]) [data-menu=time]{grid-column:1/-1}
+ #rideOptions:has([data-menu=gear][hidden]){grid-template-columns:1fr}
+}
+@media(max-width:780px),(max-height:579px){
+ #breaks[data-page=setup]{height:100dvh}
+ #breaks h2{font-size:clamp(19px,4.7vw,25px)}
+ #setupBack{font-size:15px}
+}
+@media(max-width:579px){
+ #breaks[data-page=setup] #confirmBreak{width:100%;max-width:none}
+}
+
+/* Give each choice room to show its silhouette or lighting swatch. */
+#breaks .segment button{min-height:clamp(64px,35cqh,175px);gap:clamp(4px,2.6cqh,14px);
+ font-size:clamp(14px,3cqw,21px);border-radius:15px}
+#breaks .segment svg{width:clamp(50px,13cqw,100px);height:clamp(32px,16cqh,78px);stroke-width:1.5}
+#breaks #timeSet i{height:clamp(32px,22cqh,126px);border-radius:11px 11px 4px 4px}
+#breaks #timeSet button{justify-content:flex-start;padding:4px 4px 10px}
+#breaks #timeSet i{flex:1}
+@container ride-settings (max-width:445px) and (min-height:320px){
+ .segment{flex-direction:column}
+ #breaks .segment button{min-height:clamp(62px,16cqh,95px);font-size:17px;flex-direction:row;gap:18px}
+ #breaks #timeSet button{padding:4px 22px 4px 4px;justify-content:space-between}
+ #breaks #timeSet i{flex:none;width:57%;height:clamp(56px,16cqh,92px);border-radius:10px 4px 4px 10px}
+}
+
+/* The wing adds a fifth setting. Use a wide final tile on compact portrait screens. */
+@container ride-settings (max-width:560px) and (min-height:346px){
+ #rideOptions:has([data-menu=feedback]:not([hidden])){grid-template-columns:repeat(2,minmax(0,1fr))}
+ #rideOptions:has([data-menu=weather]:not([hidden])) [data-menu=feedback]{grid-column:1/-1}
+ #rideOptions:has([data-menu=feedback]:not([hidden])) button{gap:9px;--inset:10px}
+}
+@container ride-settings (max-width:560px) and (max-height:440px) and (min-height:280px){
+ #breaks #setupHome:has([data-menu=feedback]:not([hidden])){grid-template-rows:repeat(3,minmax(0,1fr)) minmax(0,2.65fr)}
+ #rideOptions:has([data-menu=feedback]:not([hidden])) [data-menu=time]{grid-column:auto}
+ #rideOptions:has([data-menu=weather]:not([hidden])) [data-menu=feedback]{grid-column:1/-1}
+ #setupHome:has([data-menu=feedback]:not([hidden])) :is(#surferDetail,#breakDetail,#openDetail){display:none}
+}
+@container ride-settings (max-width:490px) and (min-height:280px){
+ #rideOptions:has([data-menu=feedback]:not([hidden])) button>svg{display:none}
+ #rideOptions:has([data-menu=feedback]:not([hidden])){grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container ride-settings ((max-width:665px) and (max-height:345px)) or ((min-width:561px) and (max-width:700px)){
+ #rideOptions:has([data-menu=feedback]:not([hidden])) button{--inset:6px}
+ #rideOptions:has([data-menu=feedback]:not([hidden])) button>span{padding-right:8px}
+ #rideOptions:has([data-menu=feedback]:not([hidden])) small{font-size:10px;letter-spacing:.3px}
+ #rideOptions:has([data-menu=feedback]:not([hidden])) strong{font-size:13px}
+ #rideOptions:has([data-menu=feedback]:not([hidden])) button:after{width:5px;height:5px}
 }

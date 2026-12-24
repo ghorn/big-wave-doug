@@ -1,6 +1,8 @@
+import {activeBreak} from './breaks.js';
+import {shores,southPier,northPier,span as bridge,rock} from './strait.js';
 // GPS uses horizontal position and ground speed. The water and the camera can
 // move independently. +Z is up the chart, and right-hand breaks mirror X.
-const {cos,sin,PI,min,max,hypot,round}=Math;
+const {cos,sin,PI,min,max,hypot,round,abs}=Math;
 const mph=3600/1609.344;
 const ramp=['#62aaff','#24f4ec','#83f399','#ffde50','#ff7056'];
 const colors=Array.from({length:41},(_,i)=>{
@@ -20,7 +22,7 @@ export function makeGPS(){
   button.append(canvas);
   document.querySelector('main').append(button);
   const ctx=canvas.getContext('2d');
-  let w=0,h=0;
+  let w=0,h=0,bay=false,overview=false;
   // The other HUD elements also change every frame. Avoid forcing layout
   // after each of those updates just to measure this canvas.
   const resize=new ResizeObserver(([entry])=>{
@@ -29,23 +31,33 @@ export function makeGPS(){
   resize.observe(canvas);
   function expand(on){
     button.setAttribute('aria-expanded',String(on));
-    button.setAttribute('aria-label',on?'Minimize GPS track':'Show GPS track');
-    button.title=on?'GPS · Launch ring, board heading and speed over ground. Wind points downwind. Click to minimize.':'Show GPS track';
+    button.setAttribute('aria-label',!on?'Show GPS track':overview?'Zoom in on GPS track':'Minimize GPS track');
+    button.title=on&&overview?'San Francisco Bay · North up · Click to zoom to the local track':on?'GPS · Launch ring, board heading and speed over ground. Wind points downwind. Click to minimize.':'Show GPS track';
   }
   // Start folded on phones so the player can see past the right thumb.
   expand(!matchMedia('(pointer:coarse) and (max-height:550px), (pointer:coarse) and (max-width:550px)').matches);
   button.onclick=()=>{
-    expand(button.getAttribute('aria-expanded')==='false');
+    const opening=button.getAttribute('aria-expanded')==='false';
+    const zoom=overview&&!opening;
+    overview=bay&&opening;
+    expand(zoom||opening);
     document.getElementById('scene').focus({preventScroll:true});
   };
 
   // Keep eight minutes of fixes at 5 Hz. The launch point and extent survive
   // indefinitely, even after the rolling window wraps during a long session.
-  const fixes=new Array(2400);
+  const fixes=new Array(2400),passage=[];
+  // Keep decimated fixes on long Bay trips after the detailed plot wraps.
+  // Thin in place when the history fills, keeping the original launch.
+  let interval;
   let count,next,launch,x0,x1,y0,y1;
-  function reset(){count=next=0;launch=null}
+  function reset(){
+    count=next=0;launch=null;interval=10;passage.length=0;
+    bay=activeBreak().id==='crissy';overview=bay;
+    expand(button.getAttribute('aria-expanded')==='true');
+  }
   reset();
-  const fix=s=>({x:-s.position.x*s.handedness,y:-s.position.z,
+  const fix=s=>({x:bay?s.position.x:-s.position.x*s.handedness,y:bay?s.position.z:-s.position.z,
     speed:hypot(s.velocity.x,s.velocity.z)*mph});
   function record(s){
     if(s.elapsed+1e-7<next)return;
@@ -53,6 +65,13 @@ export function makeGPS(){
     if(!launch){
       launch=p;
       x0=x1=p.x;y0=y1=p.y;
+    }
+    if(bay&&count%interval===0){
+      if(passage.length>=2400){
+        for(let i=0;i<1200;i++)passage[i]=passage[2*i];
+        passage.length=1200;interval*=2;
+      }
+      passage.push(p);
     }
     fixes[count++%fixes.length]=p;
     next=s.elapsed+.2;
@@ -77,12 +96,13 @@ export function makeGPS(){
     const width=w-28,height=h-2*band-26;
     const left=min(x0,here.x),right=max(x1,here.x),topY=min(y0,here.y),base=max(y1,here.y);
     const fit=min(width/max(28,right-left),height/max(28,base-topY));
-    const scale=max(min(width,height)/260,fit);
+    const scale=overview?min((w-17)/max(6210,2*abs(here.x)+600),
+      (h-2*band-9)/max(3890,2*abs(here.y+1300)+400)):max(min(width,height)/260,fit);
     const follow=max(.35,fit/scale);
     const center=(a,b,v,span)=>v+max(-span/2,min((a+b)/2-v,span/2))*follow;
-    const cx=center(left,right,here.x,width/scale),cy=center(topY,base,here.y,height/scale);
-    const X=p=>w/2+(p.x-cx)*scale,Y=p=>h/2+(p.y-cy)*scale;
-    const x=X(here),y=Y(here),ox=X(launch),oy=Y(launch);
+    const cx=overview?0:center(left,right,here.x,width/scale),cy=overview?-1300:center(topY,base,here.y,height/scale);
+    const X=x=>w/2+(x-cx)*scale,Y=y=>h/2+(y-cy)*scale;
+    const x=X(here.x),y=Y(here.y),ox=X(launch.x),oy=Y(launch.y);
     const span=(small?21:34)/scale;
     const step=10**Math.floor(Math.log10(span));
     const metres=step*(span>=5*step?5:span>=2*step?2:1);
@@ -93,9 +113,31 @@ export function makeGPS(){
     for(let i=ox%grid;i<w;i+=grid){ctx.moveTo(i,band);ctx.lineTo(i,h-band)}
     for(let i=oy%grid;i<h;i+=grid){ctx.moveTo(0,i);ctx.lineTo(w,i)}
     ctx.lineWidth=1;ctx.strokeStyle='#a7f3f527';ctx.stroke();
+    if(bay){
+      const pen=(p,move=false)=>ctx[move?'moveTo':'lineTo'](X(p[0]),Y(p[1]));
+      ctx.strokeStyle='#86b6af';ctx.lineWidth=1.15;ctx.fillStyle='#54807888';
+      shores.forEach(path=>{
+        ctx.beginPath();pen(path[0],true);
+        for(const p of path)pen(p);
+        ctx.closePath();ctx.fill();ctx.stroke();
+      });
+      ctx.beginPath();pen(bridge(-1145),true);pen(bridge(900));
+      ctx.strokeStyle='#ff8d57';ctx.lineWidth=2;ctx.stroke();
+      for(const [px,py] of [southPier,northPier]){
+        ctx.fillStyle='#ffb349';
+        ctx.fillRect(X(px)-2,Y(py)-1,4,3);
+      }
+      if(overview){
+        ctx.font='bold '+(w<140?9:11)+'px system-ui';ctx.fillStyle='#fff';
+        ctx.textAlign='center';ctx.textBaseline='middle';
+        ctx.fillText('Gate',max(13,X(southPier[0])),Y(southPier[1])+8);
+        ctx.fillText('Alcatraz',min(w-(w<140?20:26),X(rock[0])),Y(rock[1])-10);
+        ctx.fillText('Crissy',X(0),min(h-band-6,Y(0)+13));
+      }
+    }
     const sailing=s.wing||s.open;
     const windy=sailing&&s.weather.wind>0,angle=s.weather.angle*PI/180;
-    const wind=Math.atan2(-sin(angle),-s.handedness*cos(angle));
+    const wind=bay?angle:Math.atan2(-sin(angle),-s.handedness*cos(angle));
     if(windy){
       ctx.save();ctx.translate(x,y);ctx.rotate(wind);
       ctx.setLineDash([4,5]);ctx.strokeStyle='#7bffe185';
@@ -111,9 +153,10 @@ export function makeGPS(){
     // Batch adjacent segments with the same speed swatch.
     let prev=null,px,py,paint=null;
     ctx.lineWidth=small?2.7:3.6;
-    for(let i=max(0,count-fixes.length);i<=count;i++){
-      const p=i===count?here:fixes[i%fixes.length];
-      const nx=X(p),ny=Y(p);
+    const total=overview?passage.length:count;
+    for(let i=max(0,total-fixes.length);i<=total;i++){
+      const p=i===total?here:overview?passage[i]:fixes[i%fixes.length];
+      const nx=X(p.x),ny=Y(p.y);
       // Skip invisible segments of old tracks on long runs.
       if(prev&&max(nx,px)>=0&&min(nx,px)<=w&&max(ny,py)>=band&&min(ny,py)<=h-band){
         const color=colors[min(40,round((prev.speed+p.speed)/2))];
@@ -143,7 +186,7 @@ export function makeGPS(){
     ctx.fillStyle=ink;ctx.fill();ctx.strokeStyle='white';ctx.stroke();
     ctx.restore();
     ctx.save();
-    ctx.translate(x,y);ctx.rotate(-(s.turn+PI/2)*s.handedness);
+    ctx.translate(x,y);ctx.rotate(bay?PI/2-s.turn:-(s.turn+PI/2)*s.handedness);
     if(small)ctx.scale(.78,.78);
     ctx.beginPath();ctx.moveTo(0,-10);ctx.lineTo(6,7);ctx.lineTo(0,4);ctx.lineTo(-6,7);
     ctx.closePath();ctx.strokeStyle=ink;ctx.stroke();ctx.fillStyle='white';ctx.fill();
@@ -156,7 +199,7 @@ export function makeGPS(){
     ctx.font='bold '+(small?9:11)+'px "Avenir Next",Arial,sans-serif';
     ctx.fillStyle='white';
     const pad=small?6:11,top=band/2,bottom=h-top;
-    ctx.fillText('GPS',pad,top+.7);
+    ctx.fillText(overview?'N ↑':'GPS',pad,top+.7);
     const wx=w-(small?27:37);
     if(windy||!sailing){
       ctx.save();ctx.translate(wx,top);ctx.rotate(windy?wind:-PI/2);
@@ -168,7 +211,7 @@ export function makeGPS(){
     ctx.fillStyle=aqua;
     ctx.fillText(label,wx-(windy||!sailing?10:0)-ctx.measureText(label).width,top+.7);
     ctx.lineWidth=1.7;ctx.strokeStyle='white';
-    ctx.beginPath();ctx.moveTo(w-pad-8,top);ctx.lineTo(w-pad,top);ctx.stroke();
+    ctx.beginPath();if(overview){ctx.moveTo(w-pad-4,top-4);ctx.lineTo(w-pad-4,top+4)}ctx.moveTo(w-pad-8,top);ctx.lineTo(w-pad,top);ctx.stroke();
 
     // Exact scale bar and speed ramp. GPS speeds are mph like the main HUD.
     ctx.fillStyle='white';ctx.strokeStyle='#d8ffff';
@@ -176,7 +219,7 @@ export function makeGPS(){
     const mid=small?16:29,bar=bottom+(small?6:8);
     ctx.beginPath();ctx.moveTo(mid-grid/2,bar-2);ctx.lineTo(mid-grid/2,bar);
     ctx.lineTo(mid+grid/2,bar);ctx.lineTo(mid+grid/2,bar-2);ctx.stroke();
-    ctx.textAlign='center';ctx.fillText(metres+'m',mid,bottom-1.5);
+    ctx.textAlign='center';ctx.fillText(metres>=1000?metres/1000+'km':metres+'m',mid,bottom-1.5);
     if(small){
       ctx.fillText('40+',w-14,bottom-3);
       ctx.fillText('mph',w-14,bottom+4);

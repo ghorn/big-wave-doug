@@ -1,3 +1,4 @@
+import {transmission} from './transmission.js';
 import {wasm,begin,end} from './native.js';
 import {sprayState} from './spray-state.js';
 import {solar,daylight,cloudLight} from './daylight.js';
@@ -93,6 +94,8 @@ export function surface(x,a,s) {
 
 const common = /*glsl*/`
 uniform sampler2D uNoise;
+uniform sampler2D coast;
+uniform float shoreHand;
 uniform vec3 uSun;
 uniform float time;
 uniform float travel;
@@ -110,27 +113,37 @@ vec3 sky(vec3 d){
   vec3 marine=tint(vec3(.75,.833,.915),vec3(.74,.481,.568),vec3(.726,.687,.814));
   return mix(hue*skyTint,marine,haze*(.64-.31*max(0.,d.y)));
 }
+// Atlas spans ±128° around +Z. Reflect chart X only for a right break.
+// The transparent outer margins clamp to empty ocean on the offshore side.
+vec3 distantSea(vec3 ray){
+  float az=atan(ray.x,ray.z);
+  float y=abs(ray.y);
+  vec2 uv=vec2(.85*az,8.*y-.007*time);
+  float undulation=texture2D(uNoise,uv).r-.5;
+  vec3 skyEdge=sky(normalize(vec3(ray.x,.04+.05*undulation,ray.z)));
+  float sunPath=pow(max(0.,dot(ray.xz,normalize(uSun.xz))),62.);
+  float silver=sunPath*(.22+.31*undulation)*exp(-5.*uSun.y);
+  vec3 deep=seaLight(vec3(.041,.205,.28))+.085*undulation;
+  return mix(deep,skyEdge,.51+.20*exp(-18.*y))+silver*lightTint();
+}
+vec2 shoreUV(vec3 d){
+  return vec2(.5+atan(-d.x*shoreHand,d.z)/4.468,(d.y+.011)/.37);
+}
 `;
 const skyFrag = common + cloudLight + /*glsl*/`
-uniform sampler2D coast;
-uniform float flipped;
 void main() {
   vec3 d=normalize(vPos-cameraPosition);
   vec3 color=cloudscape(sky(d),d,uSun,uNoise,vec2(-time*.001,0.),haze*1.44+.11*coastMix.x);
   color=mix(color,sky(d),.31*coastMix.y);
-  float az=atan(d.z,-d.x*flipped);
-  float a=(az+.094)/1.04;
-  a=1.-abs(1.-a);
-  {
-    vec4 island=texture2D(coast,vec2(max(0.,1.-a),(d.y+.011)/.302));
-    color=mix(color,landLight(island.rgb,d,uSun),island.a*smoothstep(.01,.09,a));
-  }
+  if(d.y<.0001) color=mix(distantSea(d),color,smoothstep(-.002,.0001,d.y));
+  vec4 island=texture2D(coast,shoreUV(d));
+  color=mix(color,landLight(island.rgb,d,uSun),island.a*smoothstep(-.009,.001,d.y));
   gl_FragColor=vec4(color+.012*(randomScreen()-.5),1.);
 }
 `;
 
-const oceanFrag = common + /*glsl*/`
-varying vec3 vn;
+const oceanFrag = common + transmission + /*glsl*/`
+varying vec2 vJet; varying vec3 vn;
 varying vec4 vField; varying vec2 vCap; varying vec3 vHit;
 uniform vec3 board;
 uniform float wash;
@@ -169,18 +182,6 @@ void main(){
   float edge=vField.y;
   float height=vField.z;
   float depth=vField.w;
-  // During an actual passage through the curtain, dither just the
-  // intervening water. The depth test still covers the rest of the scene.
-  float crossing=a>3.15 ? max(throughJet,smoothstep(.26,.59,-boardA)) : 0.;
-  // Briefly soften only the water between the camera and an emerging rider.
-  if(a>1.7)crossing=max(crossing,kickOut);
-  if(crossing>0.){
-    vec3 ray=board+vec3(0.,.74,0.)-cameraPosition;
-    float fraction=dot(-eye,ray)/dot(ray,ray);
-    float overlap=length(eye+fraction*ray)/max(.0001,fraction);
-    float fade=(1.-smoothstep(.62,1.42,overlap))*(1.-smoothstep(.97+.08*throughJet,1.10+.09*throughJet,fraction));
-    if(randomScreen()<fade*crossing*.94)discard;
-  }
   float x=vPos.x+travel;
   float z=vPos.z;
   float d=lead+vPos.x;
@@ -237,6 +238,7 @@ void main(){
   vec2 wakeUV=.5+vec2(vPos.x,(a-boardA)*${ACROSS.toFixed(1)})/${(2*RANGE).toFixed(1)};
   vec4 track=texture2D(trail,wakeUV+.0044*(chop.rg-.5)+.0025*(ripple.rg-.5));
   vec2 crestSlope=(track.ba*255.-128.)/82.;
+  track*=1.-smoothstep(2.7,3.15,a);
   float wakeEnergy=max(track.r,track.g);
   N=normalize(N-.27*(B*crestSlope.x+T*crestSlope.y));
   N=normalize(N+perturb*(B*slope.x+T*slope.y));
@@ -277,6 +279,11 @@ void main(){
   water+=vec3(.19,.09,.045)*surf.y*smoothstep(.14,.98,height)*(.26+.51*beam.x);
   water=seaLight(water);
   vec3 skyR=sky(R);
+  // Wind-roughened water resolves only broad shapes in the skyline.
+  if(R.y>-.022 && R.y<.36 && R.z>-.60){
+    vec4 coastR=textureLod(coast,shoreUV(R),3.4);
+    skyR=mix(skyR,landLight(coastR.rgb,R,uSun),.76*coastR.a*smoothstep(-.022,.018,R.y));
+  }
   float horizon=smoothstep(-.07,.22,R.y);
   vec3 reflection=mix(vec3(.019,.205,.31)+.061*wind,skyR,horizon);
   float skyVisible=smoothstep(-.38,.34,R.z+.32*lit-.37*cover-.30*over);
@@ -308,7 +315,7 @@ void main(){
     float sand=smoothstep(-.54,.75,.5-a+1.65*bend.y+.31*wind);
     float trough=1.-smoothstep(.02,.83,a);
     vec3 atlantic=mix(vec3(.012,.078,.164),vec3(.014,.274,.367),sunlight+.2*flush);
-    vec3 cold=mix(vec3(.067,.081,.091),vec3(.345,.401,.414),sunlight);
+    vec3 cold=mix(vec3(.018,.118,.122),vec3(.122,.438,.346),sunlight+.15*flush);
     vec3 wedge=mix(vec3(.018,.184,.209),vec3(.115,.432,.322),sunlight+.34*flush);
     wedge=mix(wedge,vec3(.376,.305,.249)+.21*shafts,.56*sand);
     vec3 pipe=mix(vec3(.014,.096,.232),vec3(.013,.346,.473),sunlight);
@@ -316,7 +323,7 @@ void main(){
     vec3 localWater=atlantic*coastMix.x+cold*coastMix.y+wedge*coastMix.z+pipe*coastMix.w;
     float heavy=dot(coastMix,vec4(.76,.82,.70,.76));
     localWater*=1.-.32*barrel-.09*over;
-    localWater+=dot(coastMix,vec4(.32,.36,.48,.47))*(gleam-.39);
+    localWater+=dot(coastMix,vec4(.32,.27,.48,.47))*(gleam-.39);
     float reflected=sat(.46*fresnel+.24*offshore+.47*trough);
     localWater=mix(seaLight(localWater),skyR,.41*reflected);
     water=mix(water,localWater,heavy);
@@ -330,7 +337,8 @@ void main(){
   float breakers=vHit.x*(.22+.33*grain.g+.36*lace.g);
   float boiling=vHit.x;
   float border=1.-smoothstep(.01,1.7,edge+wind*1.68+streak*1.59-.75*eddy);
-  float churn=border*(.17+.86*formation)+.17*cover*formation+breakers*formation
+  border*=smoothstep(.025,.44,depth);
+  float churn=border*(.17+.86*formation)+.17*cover*formation*depth+breakers*formation
         +boiling*.37*(1.-smoothstep(13.,22.,z))+foot*(.02+.24*(1.-lit))+.64*eddy;
   // The heavily aerated water behind a breaker drains across the
   // trough, thinning into broken chains of bubble rafts.
@@ -406,12 +414,12 @@ void main(){
     +.24*(bubbles.g-.5)+.21*(cells.g-.5),headroom);
   water*=1.-.18*sat(-4.*vHit.y);
   // Foam remains as the hollow section closes into a turbulent bore.
-  float collapseFoam=smoothstep(.035,.8,vHit.z+.34*(cells.x-.5)+.23*(bubbles.r-.5));
+  float collapseFoam=smoothstep(.05,.88,vHit.z*(1.-smoothstep(1.56,3.14,a))+.43*(cells.x-.5)+.32*(bubbles.r-.5));
   foam+=collapseFoam*(.55+.42*holes+.38*bubbles.g+.16*filament);
   white=mix(white,vec3(.73,.87,.90)+.26*(cells.r-.4)+.22*(bubbles.g-.45),collapseFoam*.73);
   white=mistLight(white);
   water=mix(water,white,sat(foam)*(1.-.12*offshore));
-  water=mix(water,vec3(.006,.244,.345)+.10*wind+.50*skyR*fresnel,smoothstep(4.9,7.5,a)*.78);
+  water=mix(water,seaLight(vec3(.022,.21,.29))+.10*wind+.49*skyR*fresnel,smoothstep(4.9,7.5,a)*.61);
   ${crestShading}
   // Upwind spray seeds a ragged line just below the broad Atlantic crown.
   if(coastMix.x>.5){
@@ -445,9 +453,10 @@ void main(){
   }
   vec2 dx=vec2(vPos.x, (board.z-vPos.z)*.87+(vPos.y-board.y)*.73);
   dx=vec2(dot(dx,boardAxis),dot(dx,vec2(-boardAxis.y,boardAxis.x)));
-  float shade=exp(-sq(dx.x*.94)-sq(dx.y*2.8));
+  float nearHull=1.-smoothstep(1.,2.5,length(vPos-board));
+  float shade=nearHull*exp(-sq(dx.x*.94)-sq(dx.y*2.8));
   water*=1.-.56*shade;
-  water+=vec3(.17,.062,.011)*exp(-sq(dx.x*2.+surface)-sq((dx.y+.51)*.92))*(1.-foam);
+  water+=nearHull*vec3(.17,.062,.011)*exp(-sq(dx.x*2.+surface)-sq((dx.y+.51)*.92))*(1.-foam);
   // Short ripples at the wet rails as the long spray trail dies away.
   if(railWash.z>0. && shade>.01){
     float along=dx.x/railWash.x;
@@ -457,9 +466,15 @@ void main(){
   }
   // Retain the contrast of the face across the long shore lens.
   float airDistance=dist*(1.-.82*coastMix.x);
-  float fog=1.-exp(-max(airDistance-15.,0.)*(.006+.003*surf.x));
-  water=mix(water,sky(-V),fog*.77);
+  float fog=1.-exp(-max(airDistance-15.,0.)*(.0033+.002*surf.x));
+  water=mix(water,sky(-V),fog*.55);
   water=mix(water,seaLight(vec3(.62,.704,.78)),haze*smoothstep(12.,120.,airDistance));
+  if(glassStrength>0. && (a>.26||vHit.x>.08||vHit.z>.05||surf.y>.5)){
+    float hazeDepth=.32*sat(foam)+.31*abs(vCap.y)+.24*(1.-facing)+.27*barrel;
+    water=throughWater(water,vPos,hazeDepth);
+  }
+  float span=max(abs(vPos.x),abs(vPos.z));
+  if(span>153.)water=mix(water,distantSea(-V),smoothstep(153.,304.,span));
   gl_FragColor=vec4(water+.014*(randomScreen()-.5),1.);
 }
 `;
@@ -474,6 +489,7 @@ export function makeSea(scene,land){
   trail.magFilter=T.LinearFilter;trail.minFilter=T.LinearFilter;
   let site=activeBreak().id;
   const uniforms={
+    glassEye:{value:new T.Vector3()},glassImage:{value:null},glassStrength:{value:0},glassMatrix:{value:new T.Matrix4()},
     coastMix:{value:new T.Vector4()},advance:{value:0},
     surf:{value:new T.Vector4()},
     hour:{value:1},skyTint:{value:new T.Vector3(1,1,1)},haze:{value:0},
@@ -483,7 +499,7 @@ export function makeSea(scene,land){
     trail:{value:trail},boardA:{value:0},throughJet:{value:0},frameHeight:{value:720},kickOut:{value:0},boardAxis:{value:new T.Vector2()},wash:{value:0},formation:{value:1},
     railWash:{value:new T.Vector3()},
     uNoise:{value:oceanNoise()}, uSun:{value:new T.Vector3(-1,.17,.06).normalize()},
-    coast:{value:map},flipped:{value:1}
+    coast:{value:map},shoreHand:{value:activeBreak().hand}
   };
   const sky=new T.Mesh(new T.SphereGeometry(720,32,20),new T.ShaderMaterial({
     uniforms,side:T.BackSide,depthWrite:false,vertexShader:`
@@ -493,14 +509,14 @@ export function makeSea(scene,land){
   sky.renderOrder=2;
   scene.add(sky);
 
-  const NX=230,NY=122;
+  const NX=wasm.sea_width()-1,NY=122;
   const geom=new T.PlaneGeometry(1,1,NX,NY+extraRows);
   // One breaking sea, one fixed Wasm allocation. Three reads the same
   // arrays after the batch, without an intermediate copy or per-point calls.
   const vertices=geom.attributes.position.count;
   const buffers=[];
   for(const [name,ptr,width] of [
-    ['position',wasm.sea_xyz(),3],['normal',wasm.sea_normals(),3],
+    ['jet',wasm.sea_jet(),2],['position',wasm.sea_xyz(),3],['normal',wasm.sea_normals(),3],
     ['field',wasm.sea_field(),4],['cap',wasm.sea_cap(),2],['hit',wasm.sea_hit(),3]
   ]){
     const attribute=new T.BufferAttribute(new Float32Array(wasm.memory.buffer,ptr,vertices*width),width);
@@ -509,10 +525,10 @@ export function makeSea(scene,land){
   }
   const material=new T.ShaderMaterial({uniforms,side:T.DoubleSide,
     vertexShader:`
-      attribute vec4 field; attribute vec2 cap; attribute vec3 hit;
-      varying vec3 vn; varying vec4 vField; varying vec2 vCap; varying vec3 vHit; varying vec3 vPos;
+      attribute vec2 jet; attribute vec4 field; attribute vec2 cap; attribute vec3 hit;
+      varying vec2 vJet; varying vec3 vn; varying vec4 vField; varying vec2 vCap; varying vec3 vHit; varying vec3 vPos;
       void main(){
-        vn=normal;
+        vn=normal;vJet=jet;
         vPos=position;
         vField=field;vCap=cap;vHit=hit;
         gl_Position=projectionMatrix*viewMatrix*vec4(vPos,1.);
@@ -539,6 +555,7 @@ export function makeSea(scene,land){
     pipeline:[[.96,1.03,1.05],[.71,.87,1.013],.019,.30,0]
   };
   function update(s,board,flip,hull){
+    uniforms.glassStrength.value=0;
     const id=activeBreak().id;
     if(id!==site){
       if(land.getContext)paintCoast(land.getContext('2d'));
@@ -572,7 +589,7 @@ export function makeSea(scene,land){
       const awash=smooth((depth-.3)/.7)*(1-smooth(depth-1));
       uniforms.railWash.value.set(hull.half,hull.beam,awash*clamp((s.wet||0)/2));
     }else uniforms.railWash.value.z=0;
-    uniforms.flipped.value=flip;
+    uniforms.shoreHand.value=activeBreak().hand;
     uniforms.hour.value=solar(s,uniforms.uSun.value);
     path.paint(s);
     trail.needsUpdate=true;

@@ -1,3 +1,5 @@
+import {breeze} from './breeze.js';
+import {transmissionView} from './transmission.js';
 import {drinkPose} from './refreshment.js';
 import {begin,end} from './native.js';
 import {makeFlock} from './flock.js';
@@ -130,7 +132,7 @@ export function display(canvas) {
   const sea=makeSea(surfGroup,land);
   const lineup=traffic(surfGroup,sea.mesh);
   const spray=makeSpraySystem(surfGroup,sea.uniforms,sea.waterAt),birds=seabirds(surfGroup);
-  const gear=gearArt(scene,sea.mesh);
+  const gear=gearArt(scene,sea.mesh),windTracers=breeze(scene);
   const riders=[];
   let doug;
   function select(index){
@@ -148,6 +150,7 @@ export function display(canvas) {
     submerged.visible=!s.body&&depth>0&&!!hull;
     submerged.material.uniforms.draft.value=depth;
     if(!hull)gear.hide(s);
+    windTracers(s,p,hull);
     bayGroup.visible=s.open;surfGroup.visible=!s.open;
     if(s.open){
       bay??=offshore(bayGroup);
@@ -165,6 +168,7 @@ export function display(canvas) {
     birds(s.t,flip);
     if(!hull)lineup(s,p,camera,canvas.height);
   }
+  const transmit=transmissionView(renderer,scene,sea);
   const follow=ridingCamera(camera);
   function draw(s,mode,dt,title=null) {
     const front=mode!==1;
@@ -185,9 +189,10 @@ export function display(canvas) {
       if(s.end==='rest'||s.end==='late')frameResult(camera,s.handedness);
     }
     if(!s.open)lineup(s,p,camera,canvas.height);
+    transmit(camera,doug.rig,s);
     const submit=begin();
     renderer.render(scene,camera);
     end('three.submit',submit);
   }
-  return {draw,resize,scene,reef,camera,get doug(){return doug},renderer,ocean,select};
+  return {draw,resize,transmit,scene,reef,camera,get doug(){return doug},renderer,ocean,select};
 }

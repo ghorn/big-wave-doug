@@ -10,7 +10,7 @@ import {section,runAt,runout,smooth,flatWater,stepSlope} from './shape.js';
 const {PI,sqrt,cos,sin,exp,min,max,floor,abs}=Math;
 const g=9.81;
 export const HZ=20,dx=1.25,dz=.625,depth=1.85;
-const dt=1/HZ,c=sqrt(g*depth),returnFlow=2.7;
+const dt=1/HZ,returnFlow=2.7;
 const nz=49,zero=20,half=zero*dz; // Z = -12.5 ... 17.5
 const blend=(a,b,t)=>a+t*(b-a);
 const calm={height:0,u:0,w:0,air:0};
@@ -139,11 +139,14 @@ function intercept(frame,x,z,y,height,motion,scale){
   return total;
 }
 export function impactDepth(s,r){
-  if(s.a>=1.6||s.developed<.48||s.shoreward||!s.stand)return 0;
+  // Only the shallow-water chart ends at the vertical tangent.
+  // The aerated return jet can still reach a rider high on the face.
+  if(s.developed<.48||s.shoreward||s.backside||s.kick||(!r.broken&&s.a>=1.6))return 0;
   const z=layerZ(s.a,r),water=plunge(s);
-  const y=baseY(z,r)+water.height(r.u,z)+s.gap;
-  const caught=max(0,min(s.stand*1.35,rollerTop(r,water,z)-y));
-  return water.intercept(r.u,z,y,s.stand*1.35)+.11*caught;
+  const y=r.h*(1-cos(max(0,s.a)))+flatWater(z,r)+layerWeight(s.a)*water.height(r.u,z)+s.gap;
+  const height=.27+1.08*s.stand;
+  const caught=max(0,min(height,rollerTop(r,water,z)-y));
+  return (s.stand?water.intercept(r.u,z,y,height):0)+.14*caught;
 }
 
 // The preview holds the break in the display window. Play and replays
@@ -172,7 +175,7 @@ function sourceAt(s,x){
     rate:blend((a||blank).rate,(b||blank).rate,f),energy:blend((a||blank).energy,(b||blank).energy,f)};
 }
 
-// A linearized shallow-water patch with open, damped boundaries. The
+// A nonlinear shallow-water patch with open, damped boundaries. The
 // four stored variables are surface elevation, X/Z current perturbations,
 // and a transported turbulent energy proxy. No board data enters here.
 const cells=nz*112;
@@ -269,8 +272,8 @@ export function makePlunge(preview=false,feed=1){
     }
     airborne.length=count;
     frame.pressure=P.slice();
-    // Rusanov flux for each wave direction, plus upwind transport in
-    // the translating trough. c*dt/dx+(c+returnFlow)*dt/dz < 0.74.
+    // Rust integrates mass and momentum using two-wave HLL fluxes
+    // in the translating trough. Fast bores subcycle within the tick.
     const t0=begin();
     waterBuffer.set(prev.grid,8*cells);
     waterBuffer.set(J,12*cells);waterBuffer.set(P,13*cells);

@@ -278,19 +278,19 @@ function grip(rig,center,axis,pull,spacing,swap,yaw,only=0,free=0){
 const wingNeutral=new T.Quaternion();
 function flyWing(s,rig,cloth,tack,flag,hand,vane){
   const {wing,focus}=cloth;
-  const sheet=unit(s.sheeting??.5),pump=s.pump||0;
+  const sheet=unit(s.sheeting??.5),pull=s.handPull||0,stroke=(s.pullRate||0)/3.68;
   const {group}=rig;
   const change=blend(flag/.32);
   const swap=(blend((tack+.33)/.66)*2-1)*(1-change)+change*hand;
   // Feather the canopy overhead as the hands change sides in a gybe.
   const held=s.rope?1:s.releasedAt?1-blend((s.elapsed-s.releasedAt)/.46):0;
-  const pitch=(1-held)*(.181+.13*(1-sheet)+.09*pump)+.10*held+.022*sin(2*s.t);
+  const pitch=(1-held)*(.181+.13*(1-sheet)-.068*stroke)+.10*held+.022*sin(2*s.t);
   const yaw=tack*(1-held)*(.32-.55*sheet);
   // Carry the wing higher until the hull lifts clear. The arms also
   // counter some of the deck bank. This is pose, not a tip collision.
   const low=1-blend((s.gap||0)/.4);
   const level=!s.open&&s.foilWet?.92*s.foilBank*group.scale.z:0;
-  const roll=level+tack*((1-held)*(.32+(.46-.14*low)*sheet+.05*pump)+.155*held);
+  const roll=level+tack*((1-held)*(.32+(.46-.14*low)*sheet+.045*stroke)+.155*held);
   wing.scale.set(1,1,1);
   wing.rotation.set(roll,yaw,pitch,'YZX');
   if(s.open){
@@ -319,8 +319,11 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane){
   }
   const axis=X.clone().applyQuaternion(wing.quaternion),normal=Y.clone().applyQuaternion(wing.quaternion);
   const overhead=1-tack*tack;
-  const reach=V(.12+.034*pump+.09*overhead,.526+.095*overhead-(.22+(.175-.09*low)*sheet)*tack*tack+.07*pump,
-    tack*(.43-.068*sheet-.064*pump));
+  // Drive back and down with both hands. Recover higher, with the
+  // wing pitched to spill air. IK limits the reach of each wrist.
+  const reach=V(.37-.25*pull+.09*overhead,
+    .55+.095*overhead-(.21+(.16-.09*low)*sheet+.055*stroke+.13*abs(s.edge))*tack*tack,
+    tack*(.49-.128*pull+.27*abs(s.edge)-.018*stroke));
   const upright=blend((s.stand-.45)/.49);
   const beside=V(-.12,-.197-min(.45,s.keel||0),tack*2.19);
   if(s.rope){
@@ -342,6 +345,7 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane){
   }else wing.position.copy(beside);
   if(upright<1)wing.quaternion.slerp(new T.Quaternion(),1-upright);
   if(wing.parent!==group)group.add(wing);
+  rig.windGrip=wing;
   wing.visible=true;
   focus.copy(rig.chest.position).add(rig.body.position).addScaledVector(Y,.22);
   group.localToWorld(focus);

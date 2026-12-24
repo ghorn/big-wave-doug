@@ -11,9 +11,9 @@ export function sprayState(s){
 // Render buffers share a staging area, so copy each completed batch before
 // asking the next kernel to write there. Three.js owns the published views.
 const view=(address,n)=>new Float32Array(wasm.memory.buffer,address,n);
-const pos=view(wasm.spray_xyz(),21848*3);
-const fx=view(wasm.spray_fx(),21848*4);
-const bank=view(wasm.spray_plane(),4725*3);
+const pos=view(wasm.spray_xyz(),22200*3);
+const fx=view(wasm.spray_fx(),22200*4);
+const bank=view(wasm.spray_plane(),(137*53)*3);
 export function publish(n,xyz,data,plane){
   if(!n)return;
   xyz.array.set(pos.subarray(0,n*3));xyz.needsUpdate=true;
@@ -51,3 +51,14 @@ export function prepareSources(state){
     }
   }
 }
+
+// Condensed form of the same marine haze as the ocean shader. Apply
+// this to the dense body and the finer detached mist in one colour space.
+export const sprayAir=/*glsl*/`
+uniform float haze;
+vec3 sprayLight(vec3 foam, float distanceM){
+  vec3 horizon=tint(vec3(.755,.834,.912),vec3(.74,.486,.576),vec3(.768,.655,.758));
+  float fog=smoothstep(40.,180.,distanceM)*(.50+.48*haze);
+  return mix(mistLight(foam),horizon,fog);
+}
+`;

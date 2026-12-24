@@ -17,7 +17,8 @@ export function presets(site){
       day('Wind against ebb',29,2.55,-3,6,10),
     day('Glass',0,0,0,6),
     day('Light breeze',9,.55,.5,4,-8),
-    day('Rolling swell',18,maui?2.9:1.85,-.6,maui?7:5,15)
+    day('Rolling swell',18,maui?2.9:1.85,-.6,maui?7:5,15),
+    ...(site.id==='crissy'?[{...day('Downwind lines',23,1.65,-1.6,4,6),id:'downwind'}]:[])
   ];
 }
 export function defaultSetup(site=activeBreak()){
@@ -65,7 +66,7 @@ export function getSetup(site=activeBreak(),preferBoard=false){
     settings.set(site.id,clean(site,saved));
   }
   const preview=previews.get(site.id);
-  if(preview&&!preferBoard)return structuredClone(preview);
+  if(preview&&(!preferBoard||!fixedLaunch(preview.gear)))return structuredClone(preview);
   const saved=settings.get(site.id);
   if(preferBoard&&fixedLaunch(saved.gear)){
     let prior;
@@ -92,13 +93,16 @@ export function recordSuffix(){
   return '.'+[gear,launch,...(activeBreak().open?[w.wind,w.waves,w.period,w.angle,w.current]:[])].join('_');
 }
 
-// Long swell plus a crossing wind sea in a translating current. The Rust
+// Directional waves in a translating current. Crissy uses a narrower
+// wind sea plus transmitted Pacific swell. The Rust
 // sampler adds a bound harmonic and a local spilling-crest approximation.
-// Intrinsic deep-water dispersion, no shoaling or tidal depth prediction.
+// Intrinsic deep-water dispersion, fitted shoals and no tide prediction.
 // Heights, orbital motion, mesh normals and the board use the same phases.
-const spectra=new WeakMap();
+const spectra=new WeakMap(),gateSpectra=new WeakMap();
 function spectrum(weather){
-  let terms=spectra.get(weather);
+  const gate=activeBreak().id==='crissy';
+  const cache=gate?gateSpectra:spectra;
+  let terms=cache.get(weather);
   if(terms)return terms;
   terms=[];
   const {waves,period,current,angle,wind}=weather;
@@ -115,6 +119,22 @@ function spectrum(weather){
   const mix=(a,b)=>a+(b-a)*groundswell;
   const windSea=min(.80*period,4.3);
   const cross=min(.61*period,3.35);
+  if(gate){
+    // Dominant wind sea with a narrow pair of dispersive sidebands.
+    // A 66-degree crossing train was as steep as the primary, replacing
+    // long ridges with isolated peaks. A weaker short sea remains.
+    const a=steep(waves*.49,period,.196);
+    component(a,period,angle,.32);
+    component(.21*a,period*1.083,angle-3.2,2.78);
+    component(.16*a,period*.904,angle+4.6,4.6);
+    component(steep(.068*waves,period*.69,.036),period*.69,angle-16,.59);
+    component(steep(.021*waves,2.32,.016),2.32,angle+32,2.55);
+    // Ocean set comes from outside the Gate, independent of local wind.
+    // Rust attenuates this train east of the strait. Glass stays flat.
+    component(min(1.32,.45*waves),11.65,4,1.12);
+    cache.set(weather,terms);
+    return terms;
+  }
   component(waves*mix(.384,.41),period,angle+9,.32);
   component(steep(waves*.23,windSea,mix(.13,.105)),windSea,angle-mix(66,33),2.47);
   component(steep(waves*.11,cross,mix(.09,.085)),cross,angle+mix(18,54),4.3);
@@ -125,12 +145,14 @@ function spectrum(weather){
   return terms;
 }
 // Keep setup and the bird model's primary-swell description in JS. Only
-// stage the five terms when changing weather or switching between replays.
-const termsView=new Float64Array(wasm.memory.buffer,wasm.open_spectrum(),5*8);
+// stage the spectral terms when changing weather or switching between replays.
+const termsView=new Float64Array(wasm.memory.buffer,wasm.open_spectrum(),6*8);
 const sampleView=new Float64Array(wasm.memory.buffer,wasm.open_result(),12);
-let staged;
+let staged,gateStage;
 function stageSpectrum(weather){
-  if(staged===weather)return;
+  const gate=activeBreak().id==='crissy';
+  if(staged===weather&&gate===gateStage)return;
+  gateStage=gate;
   const terms=spectrum(weather);
   let i=0;
   for(const c of terms){
@@ -140,7 +162,7 @@ function stageSpectrum(weather){
   }
   // Wind and opposing current make it easier for a steep crest to spill.
   const opposition=max(0,-weather.current*terms[0].x);
-  wasm.open_weather(.235-.045*min(1,weather.wind/28)-.011*opposition);
+  wasm.open_weather(.235-.045*min(1,weather.wind/28)-.011*opposition,gate);
   staged=weather;
 }
 export function seaHeight(x,z,t,weather){

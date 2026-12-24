@@ -4,9 +4,10 @@ export function paintBay(c,id) {
   const {width:W,height:H}=c.canvas;
   c.setTransform(W/8192,0,0,H/600,0,0);
   c.clearRect(0,0,8192,600);
+  if(id==='crissy')return; // Crissy uses the scene's world-space landmarks.
   let seed=84399;
   const rnd=()=>((seed=Math.imul(seed,16807)>>>0)/4294967296);
-  const {sin,cos,PI,max}=Math;
+  const {sin,cos,max,min}=Math;
   const rect=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(x,y,w,h)};
   const gradient=(y,h,...paint)=>{
     const g=c.createLinearGradient(0,y,0,y+h);
@@ -19,9 +20,10 @@ export function paintBay(c,id) {
     if(line){c.strokeStyle=color;c.lineWidth=line;c.stroke()}
     else {c.fillStyle=color;c.closePath();c.fill()}
   }
-  const top=552;
-  // Low afternoon haze over rolling East Bay hills.
-  const hills=id==='third'?.71:id==='hookipa'?.68:1;
+  // Matches offshore.js land() with the canvas texture's flipped V.
+  // 8192/(2*pi) and 600*2.173 are both ~1304 pixels per radian.
+  // +Z = x 5038, +X = 2990, -Z = 942, -X = 7086.
+  const top=545;
   const ridge=(keys,base,shade,light,rough=1)=>{
     const pts=[],heights=[],x0=keys[0][0],x1=keys.at(-1)[0];
     for(let i=0;i<keys.length-1;i++){
@@ -29,23 +31,35 @@ export function paintBay(c,id) {
       for(let x=a;x<m;x++){
         const h=b+(n-b)*(x-a)/(m-a);
         const noise=rough*(5.5*sin(x*.044)+2.3*cos(x*.116)+1.6*sin(x*.236)+2*rnd()-1);
-        const y=top-max(-7,h*hills+noise);
+        const y=top-max(-7,h+noise);
         pts.push([x,y]);heights.push(y);
       }
     }
     path(base,[...pts,[x1,600],[x0,600]]);
     // Interleaved spurs and shaded gullies, partially dissolved in haze.
     c.save();c.clip();
+    // Follow the sloping skyline down through successive rain shadows.
+    // Their longer wavelength at lower elevation softens the foothills.
+    for(let j=0;j<6;j++){
+      const band=[];
+      for(let x=x0;x<x1;x+=2){
+        const h=top-heights[x-x0],u=x*.016+j*.95;
+        const f=.88-.137*j+.125*sin(u)+.072*cos(2.61*u+j)+.025*sin(8*u);
+        band.push([x,top-max(0,h*f)]);
+      }
+      c.globalAlpha=.11+.085*rnd();
+      path(j%2?light:shade,[...band,[x1,top+1],[x0,top+1]]);
+    }
     for(let x=x0;x<x1;){
-      const y=heights[x-x0],down=top-y,arm=down*(.08+.7*rnd()),s=3+arm*rnd();
-      c.globalAlpha=.05+(.40+(rough>1?.10:0))*rnd();
-      path(shade,[[x-17,y-17],[x,y],[x+s*.22,y+arm*.32],[x+s*.34,y+arm*.59],[x+s*1.34,y+arm],
-        [x+s*1.7,top],[x+s*.51,top],[x+.16*s,y+.71*arm],[x-s*.54,y+.58*arm]]);
-      path(light,[[x-11,y-17],[x,y+2],[x-s*.24,y+arm*.36],[x-s,y+arm*.76],[x-s*.37,y+arm*.24]]);
-      x+=7+Math.floor(21*rnd());
+      const y=heights[x-x0],h=top-y,arm=h*(.14+.71*rnd());
+      const dir=sin(.014*x)+.36*sin(.07*x),s=dir*arm;
+      c.globalAlpha=.035+.15*rnd();
+      path(shade,[[x,y],[x+s*.22,y+arm*.32],[x+s*.34,y+arm*.59],[x+s,y+arm],
+        [x+s*.27-3,y+arm*.72],[x+s*.14-4,y+.47*arm],[x-9,y+.36*arm]]);
+      x+=3+Math.floor(17*rnd());
     }
     c.globalAlpha=1;
-    rect(x0,top-126,x1-x0,150,gradient(top-126,150,'#d9e0ee00','#e3dfbf24','#abcad366'));
+    rect(x0,top-148,x1-x0,150,gradient(top-148,150,'#d9e0ee00','#e3dfbf10','#7d9cb855'));
     c.restore();
   };
   function shore(x1,x2,base,sun,shade,trees=.5) {
@@ -86,89 +100,10 @@ export function paintBay(c,id) {
     }
     c.restore();
   }
-  function gate(){
-    const dark='#943f37',rust='#c74b32',sun='#fa8d59',fog='#a0b2bd';
-    // Three spans, two sets of suspenders and the trussed deck.
-    const spans=[[3680,103,4190,266,123],[4190,266,5390,203,484],[5390,203,5890,67,104]];
-    const deck=x=>top-80+.014*(x-4190)+.000008*(x-4670)**2;
-    for(const dx of [-8,8]){
-      for(const [a,h,b,k,sag] of spans){
-        const pts=[];
-        for(let i=0;i<=64;i++){
-          const t=i/64,x=a+(b-a)*t,y=top-h+(h-k)*t-sag*t*(t-1);
-          pts.push([x+dx,y]);
-          if(i%2===0)path(dx<0?'#964742ba':'#bf674fc4',[[x+dx,y],[x+dx,deck(x)]],1.6);
-        }
-        path(dx<0?dark:rust,pts,dx<0?3.7:3.2);
-        path('#ffd2a4',pts,.85);
-      }
-    }
-    for(const [x,h] of [[4190,266],[5390,203]]){
-      const m=h/260;
-      rect(x-28*m,top-12*m,56*m,16*m,fog);
-      rect(x-21*m,top-13*m,37*m,12*m,'#666f77');
-      for(let y=34;y<244;y+=35){
-        rect(x-15*m,top-m*y,30*m,8*m,rust);
-        rect(x-15*m,top-m*y+6*m,30*m,2*m,dark);
-        rect(x-15*m,top-m*y,30*m,1*m,sun);
-      }
-      for(const dir of [-1,1]){
-        const X=x+dir*15*m;
-        rect(X-5*m,top-h-6*m,10*m,h-6*m,dark);
-        rect(X-4*m,top-h-6*m,6*m,h-6*m,rust);
-        rect(X-4*m,top-h-6*m,1.5*m,h-6*m,sun);
-        for(let i=0;i<8;i++)rect(X-m*(4+i*.36),top-h+m*32*i,m*(8+i*.72),m*2,rust);
-        rect(X-3*m,top-h-9*m,6*m,3*m,sun);
-      }
-    }
-    for(let x=3670;x<5890;x+=16){
-      const a=deck(x),b=deck(x+16);
-      path(dark,[[x,a],[x+16,b]],5);
-      path('#753e39',[[x,a+10],[x+16,b+10]],3);
-      path(rust,[[x,a+10],[x+8,a+1],[x+16,b+10]],2.8);
-      path('#fbb579',[[x,a-2],[x+16,b-2]],1);
-      if(rnd()<.38)rect(x,a-5,5,3,rnd()<.8?'#e3e3d1':'#364453');
-    }
-    for(let x=3800;x<4090;x+=84)rect(x,deck(x)+8,7,90,dark);
-    for(let x=5520;x<5830;x+=77)rect(x,deck(x)+8,6,75,dark);
-  }
-  function highrise(){
-    // Hayward side recedes into the haze. The darker girder flares
-    // down into either side of the channel piers.
-    const y=x=>top-15-63*Math.exp(-(((x-4830)/608)**2))-.008*(x-4800);
-    const spans=[3610];
-    for(let x=3610;x<6480;){
-      x+=x<4180?45:x<4550?67:x<5080?190:x<5450?119:93;
-      spans.push(x);
-    }
-    for(let j=0;j<spans.length-1;j++){
-      const x=spans[j],z=spans[j+1],y0=y(x),y1=y(z),h=top-y0;
-      const w=x<4180?4.5:x<4550?7:10;
-      const girder=z-x>=150?18:z-x>=100?11:6;
-      const dark='#475b6a',light='#d0ccbb';
-      path(dark,[[x,y0],[z+.5,y1],[z+.5,y1+girder],[z-(z-x)*.15,y1+8],[x+(z-x)*.25,y0+6],[x,y0+girder]]);
-      path(light,[[x,y0],[z+.5,y1]],4);
-      path('#707a82',[[x,y0-2],[z+.5,y1-2]],1.3);
-      for(let i=0;i<2;i++){
-        const m=x+i*w*1.58;
-        rect(m-w*.6,y0+4,w*.85,h,dark);
-        rect(m-w*.1,y0+4,w*.47,h,'#aaa8a0');
-      }
-      rect(x-w*.85,top-10,3.42*w,13,dark);
-      rect(x-w*.85,top-10,3.42*w,2,light);
-      rect(x-w*.78,y0+girder,w*2.8,4,dark);
-      const count=Math.ceil((z-x)/56);
-      for(let i=0;i<count;i++){
-        const t=i/count,q=x+t*(z-x),r=y0+(y1-y0)*t;
-        path('#657584',[[q,r],[q,r-11],[q+4,r-12]],1.3);
-        if(rnd()<.8)rect(q+7,r-6,10,4,rnd()<.6?'#e7ddd7':'#8d8b84');
-      }
-    }
-  }
-  function palms(a,b) {
+  function palms(a,b,lift=0) {
     for(let x=a;x<b;x+=9+40*rnd()){
       const h=15+36*rnd(),r=h*.4,bend=(rnd()-.46)*20;
-      const y=top-h,X=x+bend;
+      const y=top-h-lift,X=x+bend;
       path('#3a5c50',[[x-2,top],[x+bend*.24-1,y+.48*h],[X-1,y],[X+1,y],[x+bend*.24+2,y+.48*h],[x+2,top]]);
       for(let i=0;i<10;i++){
         const t=(i+rnd())*.63,dx=cos(t)*r,dy=sin(t)*r*.5;
@@ -179,63 +114,186 @@ export function paintBay(c,id) {
       }
     }
   }
-  function sail(x,size,tint) {
-    c.save();c.translate(x,top);c.scale(size,size);
-    path(tint,[[-22,-7],[22,-7],[13,-1],[-18,-1]]);
-    path('#fffbea',[[0,-54],[0,-10],[-18,-10]]);
-    path('#efeee4',[[3,-46],[20,-11],[3,-13]]);
-    path('#516174',[[1,0],[1,-58]],1.2);
-    c.restore();
-  }
-  const gold=gradient(345,215,'#8b8478','#b59570','#b8a284');
-  if(id==='crissy'){
-    ridge([[720,0],[1210,52],[1650,104],[1720,83],[2210,44],[2440,64],[3340,188],[3830,96],[4040,-5]],
-      '#8194a1','#536c88','#d2ada0');
-    ridge([[1620,0],[2360,60],[2720,112],[3020,78],[3390,99],[3840,131],[3980,13],[4180,-5]],
-      '#6e887e','#405671','#d6be8d');
-    ridge([[5040,-5],[5270,104],[5620,187],[5900,139],[6140,237],[6580,111],[6800,67],[7140,133],[7440,-4]],
-      '#8294a2','#4c6a7e','#b7a695',1.5);
-    ridge([[5120,-5],[5360,35],[5600,124],[5790,96],[6060,159],[6430,80],[6630,0]],gold,'#585e63','#e8b980',.72);
-    skyline(2060,1.65);shore(1080,3360,13,'#cfc6ad','#697d79',.42);
-    shore(3280,3860,29,'#737e63','#4d6c65',.9);shore(5540,6430,16,'#767060','#4c6e72',.85);
-    c.save();c.translate(4760,top);c.scale(.69,.65);c.translate(-4760,-top);gate();
-    path('#6c443c',[[3680,top-102],[3680,top-46],[3480,top-32],[3480,top-82]]);
-    c.restore();
-    ridge([[5450,-8],[5510,37],[5560,54],[5760,76],[6120,57],[6410,-8]],'#776f63','#454e53','#cb976d',.8);
-    shore(5780,6330,20,'#847960','#475e55',.9);
-    ridge([[3280,-8],[3410,109],[3610,98],[3990,79],[4040,52],[4080,27],[4130,-8]],'#546a64','#415650','#918a62',.63);
-    sail(4750,.68,'#4f6580');sail(5620,.47,'#a85a43');
-    sail(6030,.55,'#674d48');sail(3820,.42,'#4f6580');
-    // Alcatraz beyond the eastern reach.
-    ridge([[7730,-3],[7840,23],[8050,20],[8110,-4]],'#838a81','#5f737b','#edd9b6',.45);
-    rect(7860,top-39,97,18,'#c8bca8');rect(7968,top-55,8,36,'#f7e7be');rect(7966,top-56,12,4,'#575961');
-  }else if(id==='third'){
-    ridge([[0,70],[380,94],[760,81],[1130,163],[1710,119],[2250,168],[2720,125],[3270,171],[3870,84],[3960,90],[4420,107],[5000,98],[5230,118],[5480,98],[6100,176],[6600,125],[7080,181],[7610,93],[8192,70]],
-      '#9ba5ae','#71859d','#bdb4aa',.51);
-    ridge([[0,32],[380,49],[1090,68],[1480,99],[1880,72],[2430,152],[2850,91],[3210,111],[3560,63],[3810,16],[4250,58],[4470,43],[4850,36],[5230,74],[5460,47],[5780,57],[6080,95],[6430,63],[7040,133],[7780,42],[8192,32]],gold,'#747376','#ffcf82',.48);
-    shore(0,8192,6,'#bec1bf','#839494',.5);
-    skyline(1820,1.1);
-    // Foster City's low office blocks, levee and eucalyptus groves.
-    for(let x=2300;x<3660;x+=57+rnd()*84){
-      const h=12+33*rnd(),w=37+68*rnd();
-      rect(x,top-h,w,h,'#b6b9b6');
-      for(let y=5;y<h;y+=6)rect(x+1,top-h+y,w-9,3,'#738795');
+  function rocks(a,b,level,n=8){
+    for(let x=a;x<b;){
+      const y=top-level(x),h=.7+n*rnd(),w=h*(.8+rnd());
+      path(rnd()<.52?'#39454c':'#4e5453',[[x-w*.35,top+4],[x,y-h*.7],[x+w*.56,y-h],[x+w,y-h*.42],[x+w*1.6,top+5]]);
+      path('#a0958277',[[x,y-h*.7],[x+w*.56,y-h],[x+w,y-h*.42],[x+w*.45,y-h*.72]]);
+      x+=w*.85;
     }
-    shore(2300,3610,23,'#b7a279','#465f60',.85);
+  }
+  function cars(a,b,level){
+    const paint=['#fff5e0','#f9f5ec','#6392ac','#ed964b','#526478','#b5b8b1'];
+    for(let x=a;x<b;x+=12+12*rnd()){
+      const y=top-level,h=3+rnd()*3;
+      rect(x,y-h,12,h,paint[Math.floor(6*rnd())]);
+      rect(x+3,y-h-2,7,2,'#f4efe0');
+      rect(x+4,y-h-1,5,2,'#47505b');
+      rect(x+1,y-1,2,2,'#283642');rect(x+9,y-1,2,2,'#283642');
+    }
+  }
+  function highrise(){
+    // View from offshore at Baywinds. Long, low Hayward causeway to
+    // the east, then a clear navigation span and a shallow descent to
+    // Foster City. Spacings foreshorten toward the distant east end.
+    const deck=u=>top-6-33*Math.exp(-(((u-2810)/535)**2));
+    function span(x,z,scale,rise){
+      const y=deck(x),y2=deck(z),s=z-x;
+      const girder=rise?6:2;
+      const g=scale*girder;
+      const pier=rise?scale*4:1.5;
+      const shade=rise?'#4d5663':'#727f8c';
+      path(shade,[[x,y],[z+.3,y2],[z+.3,y2+g+1],[z-s*.22,y2+.48*g+1],[x+s*.22,y+.48*g+1],[x,y+g+1]]);
+      path(rise?'#cc8b70':'#c8c4b8',[[x,y],[z,y2]],1.3*scale+.8);
+      path('#f1e8d3',[[x,y-1],[z,y2-1]],.84*scale);
+      rect(x-pier,y+g,pier*2,top-y-g+1,shade);
+      rect(x-pier,y+g,pier*.7,top-y-g+1,'#c7c6bd');
+      if(!rise)return;
+      rect(x-pier*1.7,y+g,pier*3.4,2*scale,'#8b9294');
+      rect(x-pier*1.8,top-pier,pier*3.6,pier,'#65717d');
+      for(let i=0;i<s/45;i++){
+        const t=i*45/s,q=x+t*s,r=y+(y2-y)*t;
+        if(rnd()<.67)rect(q+6,r-3,6*scale,1.7*scale,rnd()<.5?'#e6ded7':'#4e6074');
+        if(i%2===0)path('#8e9493',[[q,r],[q,r-8*scale],[q+3*scale,r-9*scale]],.9);
+      }
+    }
+    for(let x=1630;x<2085;){
+      const z=min(2085,x+5+(x-1630)*.045);
+      span(x,z,.47,false);x=z;
+    }
+    let x=2085;
+    for(const z of [2127,2177,2238,2306,2383,2460,2542,2636,2741,2895,3001,3094,3179,3258,3330,3396,3451]){
+      span(x,z,.76+.38*sin(Math.PI*(x-2085)/1366),true);x=z;
+    }
+    for(;x<3597;x+=21)span(x,x+21,.8,false);
+  }
+  function office(x,width,height,rows){
+    const y=top-height;
+    rect(x,y,width,height,'#e2ddcd');
+    rect(x+width*.71,y,width*.29,height,'#abaea9');
+    rect(x+width*.18,y-3,width*.32,3,'#dadcdb');
+    for(let i=0;i<rows;i++){
+      const row=y+4+i*(height-5)/rows;
+      for(let q=x+3;q<x+width-4;q+=6){
+        rect(q,row,4.3,(height-8)*.6/rows,rnd()<.11?'#c1d2da':q>x+width*.71?'#546576':'#748595');
+      }
+    }
+    rect(x-1,y,width+2,1.7,'#fffadf');
+  }
+  if(id==='third'){
+    // +Z faces the Peninsula (SW), +X toward the San Mateo bridge (SE).
+    // Across the channel the East Bay reads as two long, low ridges.
+    ridge([[0,39],[380,43],[545,37],[960,47],[1130,37],[1460,34],[1820,42],[2250,55],[2550,41],[3100,35],[3310,46],[3720,31],[4010,39],[4800,81],[5050,66],[5390,85],[5740,61],[6010,57],[6520,73],[6750,54],[7110,25],[7370,12],[7600,21],[7960,35],[8192,39]],
+      '#8ca4bc','#6b87a3','#c9c4bc',.42);
+    ridge([[0,19],[390,22],[670,34],[850,30],[1220,21],[1700,28],[1960,20],[2090,31],[2450,26],[2750,11],[3340,19],[3600,10],[4190,25],[4310,37],[4780,39],[5320,46],[5730,38],[5950,50],[6140,34],[6700,47],[7060,14],[7370,1],[7660,7],[8192,19]],
+      '#9fa7ab','#7c8b97','#e1d5b7',.32);
+    for(let x=0;x<8192;x+=5+17*rnd()){
+      const h=1+4*rnd();
+      rect(x,top-h,2+10*rnd(),h,rnd()>.4?'#b5bcc4':'#a0a5ac');
+    }
+    // San Francisco is far beyond SFO to the northwest.
+    c.globalAlpha=.69;skyline(7440,.23);c.globalAlpha=1;
     highrise();
-    shore(6040,7060,14,'#b4aa87','#546760',.78);
-    sail(4280,.43,'#687984');sail(5400,.36,'#a95f43');
-  }else{
-    ridge([[1160,-5],[1710,111],[2310,198],[2790,255],[3330,173],[3760,157],[4080,91],[4610,-6]],
-      gradient(277,274,'#638597','#8ca6b2','#bad2ce'),'#456576','#bac3b3',1.4);
-    ridge([[3570,-5],[3970,58],[4210,101],[4530,267],[4640,255],[4780,341],[4860,328],[4980,366],[5100,287],[5240,321],[5340,257],[5520,231],[5680,128],[6040,46],[6220,-5]],
-      gradient(165,378,'#658499','#426b79','#568c77','#82a98c'),'#23475f','#88a78c',1.13);
-    ridge([[3590,-5],[4060,43],[4290,129],[4430,102],[4530,148],[4650,94],[4920,89],[5050,130],[5320,157],[5530,117],[5940,28],[6010,-5]],
-      gradient(358,204,'#305f6b','#407a68','#709b70'),'#224654','#94bf7b',.8);
-    shore(1780,5540,13,'#89a082','#3e7567',.86);
-    for(const [a,b] of [[3130,3690],[3940,4380],[4660,4840],[5290,5550]]){
-      shore(a,b,17,'#608a54','#2e604c',.91);palms(a,b);rect(a,top-4,b-a,5,'#f2dfae');
+    // Cream office block at the west end of the girder span and the
+    // smaller blocks set behind the levee along the Foster City edge.
+    for(const x of [4260,4600,4780,5670,5730,6090,6590]){
+      office(x,55+49*rnd(),18+20*rnd(),3+Math.floor(rnd()*3));
     }
-    sail(5820,.57,'#a95a44');sail(6050,.36,'#3b6b8d');
+    office(3796,174,52,6);
+    office(3979,70,36,5);
+    shore(3510,4470,6,'#b5af84','#586b60',.76);
+    shore(4490,5960,12,'#878b62','#465d51',.88);
+    shore(5950,6830,6,'#888d72','#526862',.68);
+    // Mariners Point driving range netting, the busy launch, the gap
+    // in the riprap down to the water and the windsock at the point.
+    for(let x=4790;x<5350;x+=43){
+      rect(x,top-59,1.8,49,'#586a70');
+      path('#627778aa',[[x,top-58],[x+21,top-55],[x+43,top-58]],.86);
+      rect(x,top-55,42,37,'#46687125');
+    }
+    cars(4750,5090,13);cars(5220,5480,13);
+    rect(4090,top-10,2290,13,'#8d845f');
+    rocks(3830,5060,()=>2,6);rocks(5170,6440,()=>2,6);
+    path('#c1b09a',[[5045,top],[5083,top-11],[5148,top-11],[5188,top]]);
+    rect(5268,top-55,1.6,47,'#434f50');
+    path('#fff9dc',[[5268,top-55],[5239,top-51],[5239,top-47],[5268,top-46]]);
+    rect(5250,top-52,7,5,'#e38554');
+    rect(5262,top-54,6,8,'#e38554');
+    return;
   }
+
+  function pavilion(x,y){
+    for(let i=0;i<5;i++)rect(x-20+i*10,y,2,17,'#755544');
+    rect(x-22,y+2,43,4,'#463b34');
+    path('#a07754',[[x-28,y+2],[x-17,y-8],[x+10,y-8],[x+26,y+2]]);
+    path('#735a4b',[[x-28,y+2],[x-17,y-8],[x-7,y+2]]);
+    rect(x-28,y+2,54,2,'#473f3e');
+    rect(x-21,y+13,42,2,'#e8daba');
+  }
+  function lookout(x){
+    for(const k of [-9,9])path('#d9c6a1',[[x+k,top-10],[x+k*.62,top-33]],2.7);
+    path('#f7efd7',[[x-8,top-28],[x+8,top-28],[x+10,top-44],[x-10,top-44]]);
+    rect(x-9,top-43,18,7,'#374c52');
+    rect(x-12,top-45,24,3,'#e1c89a');rect(x-12,top-31,24,3,'#d6a26a');
+    rect(x+6,top-60,1.2,15,'#f0eee8');
+    path('#e95238',[[x+6,top-60],[x+17,top-58],[x+6,top-54]]);
+  }
+  // At Ho‘okipa the launch looks out at a clear ocean to the north.
+  // The West Maui massif sits behind the headland off to the west.
+  // Repeat the same seeded coastline over the panorama seam at ESE.
+  function maui(){
+    ridge([[1610,-6],[2000,58],[2150,63],[2230,85],[2390,102],[2540,96],[2710,110],[2780,95],[2890,91],[3040,68],[3270,37],[3530,5],[3620,-5]],
+      gradient(430,112,'#7591aa','#8daac0','#bed3d3'),'#456484','#a0b8c6',.65);
+    ridge([[1740,-5],[2080,28],[2320,34],[2390,42],[2480,35],[2760,26],[3090,15],[3280,4],[3520,-5]],
+      '#7c95a5','#5b728e','#b9bcc3',.32);
+    // Broad shoulder of Haleakalā above the fields inland.
+    ridge([[-1690,-6],[-1210,26],[-945,58],[-180,123],[140,156],[330,179],[560,172],[760,166],[1000,161],[1370,134],[1860,74],[2100,35],[2400,-5]],
+      gradient(350,200,'#6f91ab','#7d9da6','#94bdad'),'#567889','#9eb49d',.38);
+    ridge([[-1340,-7],[-1080,18],[-860,22],[-480,50],[-330,45],[100,77],[600,92],[1240,75],[1600,48],[1780,26],[2100,34],[2270,24],[2690,-7]],
+      gradient(423,120,'#3b716b','#789352','#aaa756'),'#426f54','#dfc76a',.4);
+    // Ochre cane fields, scattered trees and the thin road behind
+    // the sand. The eastern lookout cliff is steeper than the west.
+    for(let x=-820;x<1950;x+=rnd()*31+13){
+      const y=top-39-23*sin((x+800)*.00113);
+      const size=2+10*rnd(),bend=rnd()*8-4;
+      path('#665e43',[[x,y+4],[x+1,y+3],[x+bend+1,y-size*1.2],[x+bend-1,y-size]]);
+
+      for(let k=0;k<4;k++){
+        c.beginPath();c.ellipse(x+bend+size*(rnd()-.5),y-size*(1+rnd()),size*(.4+.37*rnd()),size*(.5+.6*rnd()),.1,0,6.29);
+        c.fillStyle=k<2?'#48664d':'#617e4c';c.fill();
+      }
+    }
+    ridge([[-1070,-6],[-920,49],[-760,55],[-490,53],[-200,47],[380,51],[815,49],[1310,48],[1770,39],[2200,24],[2480,0]],
+      '#b4ad62','#818343','#fff59c',.25);
+    // Vegetated edges, a winding local road and wind-pruned palms.
+    shore(-830,2000,22,'#79904a','#385e42',.95);
+    shore(-510,1860,16,'#627d43','#224934',.93);
+    cars(-230,340,20);cars(1080,1320,20);cars(1510,1680,20);
+    for(const [a,b] of [[-610,-380],[110,220],[370,665],[760,870],[1390,1550],[1730,1840]]){
+      palms(a,b,18);
+    }
+    // Sand, dark basalt shelf and the retaining wall along the park.
+    for(let x=-705;x<1905;x++){
+      const h=14+2*sin(.008*x)+cos(.026*x)+rnd();
+      rect(x,top-h,1,h+5,'#efd195');
+      rect(x,top-h,1,1+3*rnd(),'#c1a26377');
+      rect(x,top-4,1,2+3*rnd(),'#a2986d91');
+    }
+    path('#4a5046',[[-270,top-21],[540,top-22],[542,top-14],[-269,top-11]]);
+    for(const x of [-90,115,277,650,863])pavilion(x,top-37);
+    lookout(512);lookout(1380);
+    ridge([[-1310,-5],[-1150,11],[-1080,40],[-1010,63],[-880,67],[-770,64],[-576,56],[-455,35],[-370,28],[-312,0]],
+      '#54653f','#393c37','#8b9261',.85);
+    ridge([[1640,-6],[1790,15],[1920,28],[2120,32],[2240,24],[2390,20],[2440,7],[2510,-6]],
+      '#68723e','#544a36','#c2aa6a',.55);
+    ridge([[-1310,-5],[-1160,11],[-1030,29],[-960,24],[-808,35],[-680,28],[-470,14],[-312,0]],
+      '#4e5553','#232f38','#866f68',1.16);
+    rocks(-1290,-300,x=>3+5*max(0,1-Math.abs((x+860)/410)),12);
+    rocks(1570,2520,x=>5+8*max(0,1-Math.abs((x-1990)/390)),10);
+    rocks(-380,60,()=>2,7);rocks(185,350,()=>2,6);rocks(670,1110,()=>2,5);
+    for(let x=-1270;x<2500;x+=4+17*rnd())rect(x,top-3-2*rnd(),rnd()*23,.6+rnd()*1.6,'#e4fdf6bb');
+  }
+  const initial=seed;
+  maui();
+  c.save();c.translate(8192,0);seed=initial;maui();c.restore();
 }
