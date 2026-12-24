@@ -228,12 +228,12 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     $('lineStart').textContent=site.shoreward?'Pick a shoulder. Hold':'On the drop, hold';
     $('lineVerb').textContent=site.shoreward?'to angle':'to carve';
     $('lineTurn').textContent=site.shoreward?'out':right?'right':'left';
-    $('rigHint').textContent=rider.float?(touch?'Kick to move or Brake to drag your feet. Both trigger a sip. Steer left or right. Hold Sip to bail.':
+    $('rigHint').textContent=rider.float?(touch?'Push up to kick or down to brake. Both trigger a sip. Steer left or right. Hold Sip to bail.':
       '↑ kicks and ↓ drags your feet. Both trigger a sip. Steer with ← →. Tap Space to sip or hold to bail.'):
-      body?(touch?'Hold Swim to swim, then glide at speed.':'Hold ↑ to swim. Keep holding to glide at speed. No Space needed.') :
+      body?(touch?'Push up to swim. Keep holding to glide at speed.':'Hold ↑ to swim. Keep holding to glide at speed. No Space needed.') :
       rider.bodyboard?'Hold '+(touch?'Kick':'↑')+' for about 4–7 seconds. Tap '+(touch?'Grip':'Space')+' to grab the rails. Tap again to loosen your grip. Hold to bail.':
       (tow?'Let the ski build speed. '+(touch?'Tap Release tow. ':'Tap Space to release. '):'')+
-      (wing?(touch?'Tap Sheet in to pump. Flag the wing to surf.':'Hold ↓ for power. Use ↑ to ease and G to flag.'):
+      (wing?(touch?'Pull down for power, tap down to pump or push up to ease. Tap Flag to surf.':'Hold ↓ for power. Use ↑ to ease and G to flag.'):
         'Turn '+(right?'right':'left')+' down the line.');
     $('setupGuide').textContent=gear==='foil'?'Build speed for lift. Ease into turns to keep flying.':
       site.shoreward?'Your split is measured toward shore.':'';

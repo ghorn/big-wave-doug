@@ -1,0 +1,142 @@
+// Right stick and Space have independent pointer owners. Use the ordinary
+// input path for fore/aft edges (wing pumps, kicks, brake and sipping).
+export function makeStick(pad, {press,release,enabled}){
+  const knob=pad.querySelector('.stickGrip');
+  let owner=null, box, steer=0, fore=0;
+  function vertical(next){
+    if(next===fore)return;
+    if(fore)release('stickY');
+    fore=next;
+    if(next)press('stickY',next>0?'forward':'back');
+  }
+  function move(e){
+    if(e.pointerId!==owner)return;
+    const radius=box.width/2;
+    const dx=(e.clientX-box.left-radius)/radius,dy=(e.clientY-box.top-radius)/radius;
+    const norm=Math.max(1,Math.hypot(dx,dy));
+    const x=dx/norm,y=dy/norm;
+    // Forgive sideways wobble while paddling. A diagonal can still reach
+    // full rail pressure. Quantization limits needless new load forecasts.
+    const pressure=Math.min(1,Math.max(0,(Math.abs(x)-.16)/.51));
+    steer=-Math.sign(x)*Math.round(pressure*24)/24;
+    // The smaller release threshold keeps thumb jitter from pumping a wing.
+    const upThreshold=fore===1 ? .23 : .38;
+    const downThreshold=fore===-1 ? .23 : .38;
+    vertical(y < -upThreshold ? 1 : y > downThreshold ? -1 : 0);
+    knob.style.transform='translate('+x*85+'%,'+y*85+'%)';
+  }
+  function clear(){
+    if(owner===null)return;
+    const id=owner;
+    owner=null;steer=0;vertical(0);
+    pad.classList.remove('tracking');
+    knob.style.transform='';
+    if(pad.hasPointerCapture(id))pad.releasePointerCapture(id);
+  }
+  pad.addEventListener('pointerdown',e=>{
+    if(!enabled()||e.button!==0||owner!==null)return;
+    e.preventDefault();
+    box=pad.getBoundingClientRect();
+    pad.setPointerCapture(e.pointerId);
+    owner=e.pointerId;
+    pad.classList.add('tracking');
+    move(e);
+  });
+  pad.addEventListener('pointermove',move);
+  for(const event of ['pointerup','pointercancel','lostpointercapture']){
+    pad.addEventListener(event,e=>{if(e.pointerId===owner)clear()});
+  }
+  pad.addEventListener('contextmenu',e=>e.preventDefault());
+  return {clear,get steer(){return steer}};
+}
+
+// Fullscreen requires a user gesture. Never block a ride on an unavailable
+// browser API. Standalone launches use the web app manifest's orientation.
+export function screenMode(touch,button,menuButton,announce,onExit){
+  const root=document.documentElement;
+  const fullscreen=()=>document.fullscreenElement||document.webkitFullscreenElement;
+  const installed=()=>navigator.standalone||matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches&&!fullscreen();
+  const enter=root.requestFullscreen||root.webkitRequestFullscreen;
+  const exit=document.exitFullscreen||document.webkitExitFullscreen;
+  const supported=!!(enter&&exit&&(document.fullscreenEnabled??document.webkitFullscreenEnabled));
+  let session=0,locked=false,playing=false,wasFull=false;
+  function unlock(){
+    if(locked){try{screen.orientation.unlock()}catch{}}
+    locked=false;
+  }
+  async function landscape(id){
+    if(!touch.matches||!screen.orientation?.lock||id!==session||locked)return;
+    try{
+      await screen.orientation.lock('landscape');
+      locked=true;
+      if(id!==session)unlock();
+    }catch{} // iOS and some embedded browsers leave rotation to the player.
+  }
+  function update(){
+    const full=!!fullscreen();
+    button.hidden=!supported||installed();
+    button.querySelector('use').setAttribute('href',full?'#i-shrink':'#i-expand');
+    const label=full?'Exit full screen':'Full screen';
+    button.setAttribute('aria-label',label);
+    button.dataset.tip=menuButton.textContent=label;
+    menuButton.hidden=button.hidden||!touch.matches;
+    if(!full&&wasFull){
+      session++;
+      unlock();
+      if(playing&&touch.matches)onExit();
+    }
+    wasFull=full;
+  }
+  async function request(auto){
+    const id=++session;
+    if(supported&&!fullscreen()&&!installed()){
+      try{await enter.call(root,{navigationUI:'hide'})}
+      catch{if(!auto)announce('Full screen unavailable')}
+    }
+    if(id===session)await landscape(id);
+  }
+  async function leave(){
+    session++;
+    unlock();
+    if(fullscreen()&&exit){
+      // Delayed fullscreenchange for Quit must not pause a new ride.
+      wasFull=false;
+      try{await exit.call(document)}catch{update()}
+    }
+  }
+  for(const event of ['fullscreenchange','webkitfullscreenchange'])document.addEventListener(event,update);
+  button.onclick=menuButton.onclick=()=>fullscreen()?leave():request(false);
+  touch.addEventListener('change',update);
+  update();
+  return {
+    play(){
+      if(!playing&&touch.matches)request(true);
+      playing=true;
+    },
+    quit(){
+      playing=false;
+      if(touch.matches)leave();
+    }
+  };
+}
+
+// Only the primary touch normally gets a compatibility click. Allow a
+// second thumb to operate e.g. Flag without releasing the steering thumb.
+export function multiTouchButtons(buttons){
+  for(const b of buttons){
+    let finger=null;
+    b.addEventListener('pointerdown',e=>{
+      if(e.pointerType!=='touch'||e.isPrimary||finger!==null)return;
+      e.preventDefault();
+      finger=e.pointerId;
+      b.setPointerCapture(finger);
+    });
+    b.addEventListener('pointerup',e=>{
+      if(finger!==e.pointerId)return;
+      finger=null;
+      e.preventDefault();
+      if(b.contains(document.elementFromPoint(e.clientX,e.clientY)))b.click();
+    });
+    b.addEventListener('lostpointercapture',e=>{if(finger===e.pointerId)finger=null});
+  }
+}

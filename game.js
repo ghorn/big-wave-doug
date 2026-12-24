@@ -1,4 +1,5 @@
 import {begin,end as finishTiming,nextFrame} from './native.js';
+import {makeStick,screenMode,multiTouchButtons} from './touch.js';
 import {makeGPS} from './gps.js';
 import {knot,getSetup,recordSuffix} from './conditions.js';
 import {releaseTow} from './equipment.js';
@@ -23,7 +24,11 @@ const gps=makeGPS(),inputs=new Map();
 // Queue edges separately so a quick tap between frames survives until a
 // simulation step. Restarts and modal dialogs cannot inherit a pending tap.
 let stanceTaps=0,stanceTicks=0,pendingKick=false,pendingBrake=false;
+const touchControls=matchMedia('(pointer: coarse)');
+const stick=makeStick($('stick'),{press,release,enabled:()=>touchControls.matches&&mode==='play'&&!sheet.open&&!destinations.open});
+const screenView=screenMode(touchControls,$('full'),$('screenMode'),announce,away);
 function clearInputs(){
+  stick.clear();
   inputs.clear();pendingKick=pendingBrake=false;stanceTaps=stanceTicks=0;
   s.bailHold=0;s.pullTime=0;
 }
@@ -92,12 +97,6 @@ function openSetup(group,event){
 for(const id of ['openSetup','changeSetup','rideSetup']){
   $(id).onclick=event=>openSetup('setup',event);
 }
-const touchControls=matchMedia('(pointer:coarse)');
-if(touchControls.matches){
-  document.querySelector('.command').textContent='Paddle';
-  document.querySelector('.standCommand').textContent='Tap Stand';
-
-}
 let best=0,fastest=0,record='',splitBest=false;
 // Keep earlier Heave records separate from the new San Diego breaks.
 function scoreKey(stat){
@@ -131,6 +130,7 @@ function set(m){
   }
 }
 function reset(home=false){
+  if(!home)screenView.play();
   showSurfer();splitBest=false;
   if(trace){trace.length=0;fallTrace.length=0}
   if(fall)fall.clear();
@@ -201,6 +201,11 @@ function show(type){
   $('restart').hidden=mode==='ready'||mode==='end';
   $('instructions').hidden=info||mode==='fall';
   $('home').hidden=mode==='ready';
+  $('home').textContent=touchControls.matches?'Quit ride':'Main menu';
+  $('thumbHelp').textContent=touchControls.matches?
+    'Right thumb · Push the stick up or down. Slide sideways to steer or diagonally to combine both.'+
+    (s.body?'':' Left thumb · Tap the action button or hold it to bail.'):'';
+  $('thumbHelp').hidden=!touchControls.matches;
   $('changeSetup').hidden=info;
   $('spot').textContent=locals[surfer].name+' · '+activeBreak().name+' · '+activeBreak().place;
   if(!sheet.open)sheet.showModal();
@@ -214,7 +219,7 @@ function closeSheet(){
 }
 function dismiss(){
   if(dialog==='help'&&mode==='end')return show('end');
-  if(mode==='end')reset(true);
+  if(mode==='end')quitRide();
   else closeSheet();
   dirty=true;
 }
@@ -227,7 +232,10 @@ $('start').onclick=()=>reset();
 $('skip').onclick=$('restart').onclick=()=>reset();
 $('continue').onclick=resume;
 $('close').onclick=dismiss;
-$('home').onclick=()=>reset(true);
+// Switching gear may return to the title while staying in the same
+// fullscreen session. Only an explicit quit gives up the screen.
+function quitRide(){screenView.quit();reset(true)}
+$('home').onclick=quitRide;
 $('help').onclick=$('instructions').onclick=()=>show('help');
 $('pause').onclick=()=>show('pause');
 function announce(message){
@@ -239,14 +247,6 @@ $('camera').onclick=()=>{
   options[cameraMode]=(options[cameraMode]+1)%3;dirty=true;
   announce(["Wide view","Chase view","View from the shoulder"][options[cameraMode]]);
 };
-$('full').hidden=!document.fullscreenEnabled;
-$('full').onclick=async()=>{
-  try{
-    if(document.fullscreenElement)await document.exitFullscreen();
-    else await document.documentElement.requestFullscreen();
-  }catch{announce('Full screen unavailable')}
-};
-document.onfullscreenchange=()=>{$('full').querySelector('use').setAttribute('href',document.fullscreenElement?'#i-shrink':'#i-expand')};
 $('sound').onclick=()=>{
   const active=options.audio=sound.enable(!options.audio);
   $('sound').querySelector('use').setAttribute('href',active?'#i-on':'#i-off');
@@ -326,10 +326,11 @@ document.addEventListener('click',e=>{
 $('stance').onclick=e=>{
   if(!e.detail&&!e.pointerType&&mode==='play'&&!sheet.open&&!destinations.open){press('click','stance');release('click')}
 };
+multiTouchButtons(document.querySelectorAll('nav button,#flag,#gps,#rideSetup'));
 const controls=document.querySelectorAll('[data-ride]');
 for(const b of controls){
   b.onpointerdown=e=>{
-    if(e.button!==0)return;
+    if(e.button!==0||touchControls.matches&&b.parentElement.id==='stick')return;
     e.preventDefault();
     b.setPointerCapture(e.pointerId);press(e.pointerId,b.dataset.ride);
   };
@@ -338,6 +339,10 @@ for(const b of controls){
   b.oncontextmenu=e=>e.preventDefault();
 }
 window.onresize=()=>{view.resize();dirty=true};
+matchMedia('(orientation: landscape)').addEventListener('change',()=>{
+  if(touchControls.matches)clearInputs();
+});
+touchControls.addEventListener('change',clearInputs);
 function away(){
   clearInputs();
   if((mode==='play'||mode==='fall')&&!sheet.open&&!destinations.open)show('pause');
@@ -348,7 +353,8 @@ const write=(id,value)=>{if($(id).textContent!==String(value))$(id).textContent=
 function hud(){
   const paddle=s.stage==='paddle',free=s.stage==='ride';
   const up=s.wantStand;
-  for(const b of controls)b.classList.toggle('active',held(b.dataset.ride));
+  for(const b of controls)b.classList.toggle('active',held(b.dataset.ride)||
+    b.id==='left'&&stick.steer>0||b.id==='right'&&stick.steer<0);
   $('bearing').classList.toggle('easing',s.assist<.95&&!s.end);
   const sailing=s.wing&&s.wantStand;
   const aft=$('hard'),fore=$('pump');
@@ -438,10 +444,12 @@ function hud(){
   const touch=touchControls.matches;
   const kick=s.message.includes('Hold left to kick out');
   let tip=kick?(touch?'Hold Left alone to kick out':'Hold ← alone to kick out'):s.message;
-  if(touch)tip=tip.replace('Space releases','Tap Release tow').replace('Hold ↑ to kick','Hold Kick').replace('← → Steer · ↓ Back','Steer or lean back').replace('Hold ↑ to swim','Hold Swim').replace('Keep holding ↑','Keep holding Swim').replace('← → Guide','Steer').replace('← → Guide · ↓ Streamline','Steer or glide').replace('Hold ↑ to paddle','Hold Paddle to catch the swell').replace('Space to stand','Tap Stand')
-    .replace('Space to get down','Tap Get down').replace('Space to grab the board','Tap Grab');
-  if(touch)tip=tip.replace('Space to release the line','Tap Release tow').replace('Space to release','Tap Release tow').replace('G to regrip','Tap Regrip').replace('G to flag','Tap Flag').replace('Tap ↓','Tap Sheet in').replace('↓ Sheet in · ↑ Ease','Sheet in · Ease').replace('pump ↓','pump');
-  if(touch&&s.float)tip=tip.replace('Tap Space','Tap Sip').replace('Space','Sip').replace('← → Steer · ↓ Brake','Steer · Brake');
+  if(touch)tip=tip.replace('Space releases','Tap Release tow').replace('Hold ↑ to kick','Push ↑ to kick')
+    .replace('Hold ↑ to swim','Push ↑ to swim').replace('Hold ↑ to paddle','Push ↑ to paddle')
+    .replace('Space to stand','Tap Stand').replace('Space to get down','Tap Get down')
+    .replace('Space to grab the board','Tap Grab').replace('Space to release the line','Tap Release tow')
+    .replace('Space to release','Tap Release tow').replace('G to regrip','Tap Regrip').replace('G to flag','Tap Flag')
+    .replace('↓ Sheet in · ↑ Ease · Tap ↓ to pump','Pull ↓ for power · Tap ↓ to pump');
   if(charging)tip='Release to '+(tap==='Cancel'?'cancel pop-up':tap.toLowerCase())+' · Hold to bail';
   write('warning',tip);
   $('phase').hidden=mode!=='play';
@@ -471,7 +479,8 @@ function frame(now){
       clock+=tick;
       const previousSplit=s.completedAt;
       while(clock>=1/120&&!s.end){
-        const direction=Number(held('left'))-Number(held('right')),power=pendingKick||held('forward'),back=pendingBrake||held('back');
+        const keys=Number(held('left'))-Number(held('right'));
+        const direction=keys||stick.steer||0,power=pendingKick||held('forward'),back=pendingBrake||held('back');
         pendingKick=pendingBrake=false;
         if(held('stance'))stanceTicks++;
         s.bailHold=stanceTicks/holdTicks;

@@ -32,7 +32,8 @@ export function makeGPS(){
     button.setAttribute('aria-label',on?'Minimize GPS track':'Show GPS track');
     button.title=on?'GPS · Launch ring, board heading and speed over ground. Wind points downwind. Click to minimize.':'Show GPS track';
   }
-  expand(true);
+  // Start folded on phones so the player can see past the right thumb.
+  expand(!matchMedia('(pointer:coarse) and (max-height:550px), (pointer:coarse) and (max-width:550px)').matches);
   button.onclick=()=>{
     expand(button.getAttribute('aria-expanded')==='false');
     document.getElementById('scene').focus({preventScroll:true});
