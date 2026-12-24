@@ -62,8 +62,18 @@ export function balanceRoll(s,dt,b){
   // roll stiffness from the waterplane, plus assumed active righting from
   // planing and the rider. Weak support lets small disturbances grow.
   if(!s.stand||s.stage==='down')return;
+  // During a pop-up the hands initially share the load. If dynamic
+  // support is weak, shift weight nearer the stringer and stay low on
+  // bent knees. As support returns, straighten more slowly than flexing.
+  // Heights and response rates are estimates. Keep the full rider mass,
+  // heave, planing and any subsequent impact in the force calculation.
+  const shift=weightTransfer(s);
+  const deficit=max(0,1-(s.plane+max(0,s.foilLift||0)/g)/.8);
+  const flex=s.kneeBend||0,target=shift*deficit;
+  s.kneeBend=target+(flex-target)*Math.exp(-(target>flex?9:2.4)*dt);
+  const height=balanceHeight-.48*(1-s.stand)-.29*s.stand*s.kneeBend;
   wasm.physics_roll(dt,s.rollRate,s.rollError,s.reserve||0,s.freeboard,b.righting,
-    weightTransfer(s),s.load,b.planing,s.wet,s.slip||0,s.foam,s.sheet||0,s.plane,
-    s.foilLift||0,s.side,b.line.radius,balanceHeight,rollInertia);
+    shift*(1-.76*deficit),s.load,b.planing,s.wet,s.slip||0,s.foam,s.sheet||0,s.plane,
+    s.foilLift||0,s.side,b.line.radius,height,rollInertia);
   s.rollRate=physics[67];s.rollError=physics[68];s.stability=physics[69];
 }

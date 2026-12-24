@@ -4,10 +4,10 @@ import {Vector3 as V} from './vendor/three.module.min.js';
 import {frame,geometry,sheetVelocity,forces,waterLoad,swell} from './dynamics.js';
 import {balanceHeight,g,balanceRoll,physics,riderMode,mass} from './draft.js';
 import {layerWeight,layerZ,plunge,contactEdge} from './plunge.js';
-import {section,profile,slopeAt} from './shape.js';
+import {section,profile,slopeAt,smooth,backScale} from './shape.js';
 import {nearby,ARC} from './eddies.js';
 import {loadLimit,overload,rideGap} from './cause.js';
-import {rearPoint,rearChop,rearScale} from './rear.js';
+import {rearPoint,rearChop,rearScale,reach} from './rear.js';
 import {seaHeight} from './conditions.js';
 import {deckContact} from './contact.js';
 import {sampleImpact} from './impact.js';
@@ -51,8 +51,7 @@ function loungeFootprint(q,f,s){
       const y=seaHeight(q.x+x,-8*a,q.t,s.weather);
       height=(y-f.p.y-x*f.X.y-da*f.A.y)*f.n.y;
     }else if(s.backside){
-      const point=rearPoint(q.x+x,a,q.t);
-      point.y+=rearChop(q.x+x,(Math.PI-a)*rearScale,q.t);
+      const point=rearStation(q,x,da);
       height=point.sub(f.p).dot(f.n);
     }else height=faceHeight(x,a,wave,field,bore);
     sum+=weight*height;total+=weight;highest=max(highest,height);
@@ -67,6 +66,22 @@ function faceHeight(x,a,wave,field,bore){
   const slope=slopeAt(a,r),phi=max(0,a),d=head(field,r.d,a,wave.developed);
   const rise=bore&&a<1.6?layerWeight(a)*bore.height(r.u,layerZ(a,r)):0;
   return (p.y-base.y+rise+d*cos(phi))*slope.cosine+(p.z-base.z+d*sin(phi))*slope.sine;
+}
+// Use the same offshore blend as sea.rs. Stations straddling an
+// unbroken crest sample its broad curvature, not a falling free jet.
+function rearStation(q,x,da){
+  const a=q.a+da,z=(Math.PI-a)*rearScale,u=q.x+x;
+  const p=rearPoint(u,a,q.t),chop=rearChop(u,z,q.t);
+  const wave=swell(q.t,u),r=section(0,wave,true);
+  const d=reach(r,z),width=3.4+1.6*r.shelf;
+  const join=(1-smooth(d/width))*smooth(backScale(r)/width);
+  p.y+=chop;
+  if(join>0){
+    const span=Math.max(1,backScale(r));
+    const y=2*r.h-.5*r.h*(Math.min(0,d)/span)**2+faceHeight(0,Math.PI,wave,null,null);
+    p.y+=(y-p.y)*join;
+  }
+  return p;
 }
 function footprint(q,f,s){
   if(s.float)return loungeFootprint(q,f,s);
@@ -89,8 +104,7 @@ function footprint(q,f,s){
       const arm=j*.135*length,weight=(1-.055*j*j)*(1+.17*j*(s.trim||0));
       const x=arm*cos(q.turn)/f.X.dot(f.line);
       const da=(arm*sin(q.turn)-x*f.X.dot(f.up))/f.A.length();
-      const p=rearPoint(q.x+x,q.a+da,q.t);
-      p.y+=rearChop(q.x+x,(Math.PI-q.a-da)*rearScale,q.t);
+      const p=rearStation(q,x,da);
       const d=p.sub(f.p).dot(f.n);
       sum+=weight*d;total+=weight;
       highest=max(highest,d-.05*(j/3)**2);
@@ -107,7 +121,9 @@ function footprint(q,f,s){
   for(let j=-3;j<=3;j++){
     const arm=j*.135*length,weight=(1-.055*j*j)*(1+.17*j*(s.trim||0));
     const x=arm*c/line,a=q.a+(arm*v-skew*x)/radius;
-    const height=faceHeight(x,a,wave,field,bore);
+    // A station on the offshore half of a straddling board sees
+    // the crest chop, not the reversed normal of the underside.
+    const height=faceHeight(x,a>Math.PI&&backScale(section(x,wave,true))>0?Math.PI:a,wave,field,bore);
     sum+=weight*height;
     highest=max(highest,height-.05*(j/3)**2);lowest=min(lowest,height);
     total+=weight;

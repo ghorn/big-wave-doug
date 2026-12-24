@@ -1062,7 +1062,11 @@ export function createDoug(THREE,variant=0) {
     const breathe=sin(t*2.36), flex=sin(t*3.83+.3);
     // Soften the knees and reach out as support fades. This precedes
     // balancePose so the loaded axis and both ankle contacts still hold.
-    const c=Math.max(0,Math.min(1,crouch+.28*brace)), w=wipe;
+    // Rear-arm pull drives front-foot pressure and extends the legs.
+    // Recovery tucks the knees. The same filtered trim sets the foil's
+    // pressure centre and incidence demand, including partial strokes.
+    const extension=stance?.27*Math.tanh(6*trim):0;
+    const c=Math.max(0,Math.min(1,crouch+.28*brace-extension)), w=wipe;
     // Transfer the support point between the feet while keeping
     // the mass axis above it aligned with the measured reaction.
     supportPoint.x=-.075+.13*trim;

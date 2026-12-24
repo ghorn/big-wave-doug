@@ -280,7 +280,7 @@ function rearPull(rig,twist,side,stroke){
 const wingNeutral=new T.Quaternion();
 function flyWing(s,rig,cloth,tack,flag,hand,vane){
   const {wing,focus}=cloth;
-  const sheet=unit(s.sheeting??.5),pull=unit(s.handPull||0);
+  const sheet=unit(s.sheeting??.5),pull=unit(s.rearReach??s.handPull??0);
   const {group}=rig;
   const change=blend(flag/.32);
   const swap=max(-1,min(1,tack/.49))*(1-change)+change*hand;

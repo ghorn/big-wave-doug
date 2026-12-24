@@ -29,21 +29,26 @@ function makeSpray(scene,uniforms,count,order,billows=false) {
   const points=new T.Points(geometry,new T.ShaderMaterial({
     transparent:true,depthWrite:false,uniforms,
     vertexShader:`
-      uniform float frameHeight;
+      uniform float frameHeight; uniform vec3 sprayFocus;
       attribute vec4 fx; varying vec4 vfx;varying float distanceM;
-      ${billows?'attribute vec3 bank; uniform vec3 board; uniform vec4 coastMix; varying vec3 tangent; varying vec4 focus;':''}
+      ${billows?'attribute vec3 bank; uniform vec4 coastMix; varying vec3 tangent; varying vec4 focus;':''}
       void main(){
         vec4 p=modelViewMatrix*vec4(position,1.);
         gl_Position=projectionMatrix*p;distanceM=length(p.xyz);
         float size=fx.x*frameHeight*projectionMatrix[1][1]*.5/max(.01,-p.z);
         vfx=vec4(fx.w,fx.y*clamp(size,0.,1.),fx.z,fx.x);
         gl_PointSize=clamp(size,1.,frameHeight*.52);
+        vec3 view=position-cameraPosition,ray=sprayFocus-cameraPosition;
+        float f=clamp(dot(ray,view)/max(.01,dot(ray,ray)),0.,1.);
+        float corridor=length(view-f*ray);
+        vfx.y*=mix(.09,1.,smoothstep(.34,.97+.31*fx.x,corridor));
+        vfx.y*=smoothstep(.18,.67+.25*fx.x,-p.z);
         ${billows?`
         vec3 face=mat3(viewMatrix)*vec3(0.,bank.xy);
         tangent=vec3(face.xy*vec2(1.,-1.)*fx.x,bank.z);
         // Project the front bank of mist to the plane through Doug.
         // Keep a thin veil in front of him as it passes the camera.
-        vec4 rider=modelViewMatrix*vec4(board+vec3(0.,.38,0.),1.);
+        vec4 rider=modelViewMatrix*vec4(sprayFocus,1.);
         float ratio=rider.z/min(-.01,p.z);
         float veil=smoothstep(-.3,.45,p.z-rider.z);
         focus=vec4(p.xy*ratio-rider.xy,fx.x*ratio,veil);
@@ -89,7 +94,7 @@ function makeSpray(scene,uniforms,count,order,billows=false) {
           color=mix(vec3(.81,.93,.99),vec3(1.,1.,.95),vfx.z);
         }
         float distanceToRider=length(focus.xy+focus.z*vec2(p.x,-p.y));
-        alpha*=mix(1.,.08+.92*smoothstep(1.28,2.85,distanceToRider),focus.w);
+        alpha*=mix(1.,.045+.955*smoothstep(.74,2.22,distanceToRider),focus.w);
         `:''}
         float visibility=1.-.58*smoothstep(44.,168.,distanceM);
         gl_FragColor=vec4(sprayLight(color,distanceM),vfx.y*alpha*visibility);
@@ -154,11 +159,16 @@ export function seabirds(scene) {
   birds.renderOrder=3;birds.frustumCulled=false;
   scene.add(birds);
   const offsets=[[0,0,1],[3.4,1.55,.75],[4.6,-1.1,.67],[7.6,.5,.53],[-3.8,-.83,.72],[-5.78,.6,.49]];
-  return function draw(t,flip){
+  // Fly a fixed arc along the coast. Camera angle is not a position.
+  return function draw(s){
+    const t=s.t,phase=(t-1)*.083;
+    const originX=-65+80*sin(phase)-s.travel;
+    const originZ=5+52*(1-cos(phase))-waveSpeed()*(t-1);
     let j=0;
     for(let i=0;i<n;i++){
       const [dx,dy,size]=offsets[i];
-      const x=-flip*86,y=22+dy+1.48*sin(t*.31+i)+cos(t*.09+i),z=5+dx+sin(t*.16)*3.58;
+      const x=originX-.48*Math.abs(dx),y=(s.shoreward?42:22)+dy+1.48*sin(t*.31+i)+cos(t*.09+i);
+      const z=originZ+dx+sin(t*.16)*3.58;
       const sweep=sin(i*2+t*.45)*.82;
       const tilt=sin(t*.72+i)*.21;
       const flap=.21+pow(max(0.,sin(t*1.3+i)),5)*.55*sin(t*5.8+i);

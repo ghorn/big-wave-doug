@@ -4,19 +4,25 @@
 // through space. a is a chart coordinate here, not the curl angle.
 import {Vector3} from './vendor/three.module.min.js';
 import {waveSpeed} from './breaks.js';
-import {section,runAt,smooth} from './shape.js';
+import {section,runAt,smooth,jetSlope} from './shape.js';
 import {swell} from './swell.js';
 const {PI,sin,exp,max,min,sqrt}=Math;
 export const rearScale=10;
 export const rearA=(z,t)=>PI+(waveSpeed()*t-z)/rearScale;
 export const reach=(r,z)=>-runAt(PI,r)-z;
 export function rearHeight(r,z){
-  const d=max(0,reach(r,z));
+  const d=reach(r,z);
   const scale=sqrt((r.h+2)/8);
   // The far shoulder has inertia. Following the rapidly pitching
   // tip here creates a spurious spike in the normal acceleration.
   const mass=smooth((r.shape-.41)/.31);
   const cap=mass*scale*(.41+(.64+.64*r.slab)*r.breaking);
+  // Travel on the exposed top of the jet. Never continue a flat
+  // crown shoreward across the barrel. The chart ends at the nose.
+  if(d<0){
+    const c=-d/jetSlope(r);
+    return r.h*(2-.58*c*c)+cap/(1+1.6*c*c);
+  }
   const width=r.datum?27:19;
   return r.datum+(2*r.h+cap-r.datum)*exp(-((d/(width*scale))**2));
 }

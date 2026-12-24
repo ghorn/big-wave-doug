@@ -32,31 +32,49 @@ export function controls(s,dt,power,back){
   if(!s.wing)return;
   // A tap commands one loaded pull. A hold leaves the wing sheeted
   // until release. Let a short recovery limit the next stroke length.
-  const fresh=(back&&!s.backHeld)||s.pullTime>0;
+  // A fractional stick hold trims only. The touch handler queues a
+  // full stroke separately so a small adjustment never fires a pump.
+  const fresh=(back===true&&!s.backHeld)||s.pullTime>0;
   s.pullTime=0;s.backHeld=back;
   const available=s.wantStand&&!s.driver;
   if(fresh&&available&&s.flagged)s.flagged=false;
   transfer(s,dt);
   // Buffer one tap through the reach for the rear handle. Holding ↓
-  // through G is not a fresh stroke. Ease, flag or sit to cancel.
+  // while flagging is not a fresh stroke. Ease, flag or sit to cancel.
   if(!available||power||s.flagged)s.grabPump=0;
   else s.grabPump=fresh?1.45:max(0,s.grabPump-dt);
-  const live=available&&s.stand>.4&&!power&&!s.flagged&&s.flagFraction<.16&&s.gripPower>.17;
+  const ready=available&&s.stand>.4&&!s.flagged&&s.flagFraction<.16&&s.gripPower>.17;
+  const live=ready&&!power;
+  const partial=ready&&((back>0&&back<1)||(power>0&&power<1));
   if(live&&s.grabPump>0){s.strokeTime=.305;s.grabPump=0}
+  if(partial)s.strokeTime=0; // a drag overrides the brief tap buffer
   const pull=live&&(back||s.strokeTime>0);
   s.strokeTime=live?max(0,(s.strokeTime||0)-dt):0;
   // The exact critically damped update preserves both position and
   // velocity across input reversals. No repeated kicks while held.
-  const q=s.handPull||0,v=s.handSpeed||0,t=pull?s.gripPower:0,k=10;
+  const amount=partial?+back:1;
+  const q=s.handPull||0,v=s.handSpeed||0,t=pull?s.gripPower*amount:0,k=10;
   const j=v+k*(q-t),decay=exp(-k*dt);
   s.handPull=t+(q-t+j*dt)*decay;
   s.handSpeed=(v-k*j*dt)*decay;
-  s.pullRate=s.flagged||s.driver||s.stand<.4?0:(s.handPull-q)/dt;
+  // Neutral holds the rear handle partly in. A pump from there has
+  // less travel than one from full reach. Settling into a steady trim
+  // adds no stroke velocity or artificial pump work.
+  const start=s.trimSheet??.29;
+  const reach=clamp((start-.29)/.71,0,1);
+  s.pullRate=s.flagged||s.driver||s.stand<.4?0:(1-reach)*(s.handPull-q)/dt;
   s.pump=max(0,s.pullRate)/(k/Math.E);
   // The rear hand trims the sheet separately. Keep tension in the wing
   // during a short forward reach. Ease deliberately to unload it fully.
-  const rest=live?.29:0;
-  s.trimSheet=rest+((s.trimSheet??.29)-rest)*exp(-8*dt);
+  // Hold a comfortable reach between strokes. Let the back arm
+  // extend during repeated pulls to preserve their useful travel.
+  // At full grip, neutral trim is .29+.34. Start the fractional
+  // rear-hand stroke there, otherwise a small pull would first slacken
+  // the sail toward .29. Both ends use the existing damping and loads.
+  const rest=partial ? (.29+.34)*(1-Number(power)) : live ? .29+(pull?max(start-.29,0):.34)*(1-s.handPull)**2 : 0;
+  s.trimSheet=rest+(start-rest)*exp(-8*dt);
+  s.rearReach=clamp((s.trimSheet-.29)/.71,0,1);
+  s.rearReach+=s.handPull*(1-s.rearReach);
   const target=t,w=pull?12:live?3.4:12;
   const b=(s.sheetBend||0)-target,u=s.sheetSpeed||0,c=u+w*b,r=exp(-w*dt);
   s.sheetBend=clamp(target+(b+c*dt)*r,0,1);
@@ -78,10 +96,12 @@ export function aero(s,velocity,nose,across,up){
 
 // A tow approaches from the outside shoulder. The run-up clock gives
 // the ski time to establish a line before the crest starts to pitch.
-export function towStart(site){
+export function towStart(site,foil=false){
   if(site.open)return {a:0,speed:2,turn:-PI/2,x:0,lead:0};
   if(site.shoreward)return {a:3.03,speed:3.3,turn:-.9,x:-39,lead:4};
-  return {a:site.id==='jaws'?2.46:2.58,speed:3.3,turn:-.96,x:-58,lead:4};
+  // Start lower on the Jaws shoulder with a foil. The high launch
+  // let the ski run away from a board still climbing the shoulder.
+  return {a:site.id==='jaws'?(foil?2.15:2.46):2.58,speed:3.3,turn:-.96,x:-58,lead:4};
 }
 
 // The skier accelerates along a fixed world course. Integrate a smooth
@@ -161,6 +181,17 @@ export function equipment(s,q,b,f,pos,velocity,keel){
   // Move the sail's pressure centre across the mast as the rider banks.
   const ce=clamp(e.center??-.299,-.35,.28)+.15*s.edge*(s.wingTravel??1);
   e.moment=e.foilMoment+.24*e.towForce.dot(across)+ce*e.wing.dot(across);
+  if(e.wingNewtons&&!s.flagged){
+    // When the hull is carrying the rider, reach across the nose
+    // to apply sail pressure off centre. At head-to-wind or dead
+    // downwind the usual lateral sail force has almost no yaw arm.
+    // Apply the measured hand load only. Body drag stays centred.
+    const axial=e.wingNewtons.dot(nose)/(s.board?.kg||mass);
+    const hull=(1-smooth((keel+.02)/.16))*(1-smooth(max(0,e.forward)/4));
+    const arm=-.62*s.edge*hull*Math.tanh(axial/.12);
+    e.moment-=arm*axial;
+    e.roll+=arm*e.wingNewtons.dot(f.n)/(s.board?.kg||mass);
+  }
   e.roll-=1.25*e.wing.dot(across)+.89*e.towForce.dot(across);
   e.pitchMoment+=ce*e.wing.dot(f.n)-1.25*e.wing.dot(nose)+
     .24*e.towForce.dot(f.n)-.89*e.towForce.dot(nose);

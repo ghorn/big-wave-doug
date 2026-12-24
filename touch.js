@@ -1,8 +1,18 @@
 // Right stick and Space have independent pointer owners. Use the ordinary
-// input path for fore/aft edges (wing pumps, kicks, brake and sipping).
-export function makeStick(pad, {press,release,enabled}){
+// input path for fore/aft edges (kicks, braking and sipping). Wing trim
+// also has a continuous axis. Positive values pull the rear hand in.
+export function sheetAxis(y){
+  // Leave a small center for steering. Reach full pull at the arrow,
+  // including a diagonal pull. Limit distinct forecasts to thumb resolution.
+  const travel=Math.min(1,Math.max(0,(Math.abs(y)-.13)/.60));
+  // Ease into trim around center and flatten near the edge, where
+  // a diagonal carve would otherwise need very precise thumb placement.
+  const pressure=travel*travel*(3-2*travel);
+  return Math.sign(y)*Math.round(64*pressure)/64;
+}
+export function makeStick(pad, {press,release,enabled,pump,flag}){
   const knob=pad.querySelector('.stickGrip');
-  let owner=null, box, steer=0, fore=0;
+  let owner=null, box, steer=0, fore=0, sheet=0, pumped=false, pushed=false;
   function vertical(next){
     if(next===fore)return;
     if(fore)release('stickY');
@@ -19,7 +29,17 @@ export function makeStick(pad, {press,release,enabled}){
     // full rail pressure. Quantization limits needless new load forecasts.
     const pressure=Math.min(1,Math.max(0,(Math.abs(x)-.16)/.51));
     steer=-Math.sign(x)*Math.round(pressure*24)/24;
-    // The smaller release threshold keeps thumb jitter from pumping a wing.
+    // Use screen Y independently of X. Carving past the edge of the
+    // circle must not unintentionally ease a held wing. A deliberate
+    // full stroke survives a tap between frames. Re-arm near center.
+    sheet=sheetAxis(dy);
+    // Full Ease starts at .73 of the radius. Reserve the very top for
+    // flagging. A diagonal passing outside the pad should keep its trim.
+    if(y>-.23)pushed=false;
+    if(y<=-.90&&!pushed){pushed=true;flag()}
+    if(dy<.23)pumped=false;
+    if(sheet===1&&!pumped){pumped=true;pump()}
+    // Digital paddling and fore/aft weight transfer keep their hysteresis.
     const upThreshold=fore===1 ? .23 : .38;
     const downThreshold=fore===-1 ? .23 : .38;
     vertical(y < -upThreshold ? 1 : y > downThreshold ? -1 : 0);
@@ -28,7 +48,7 @@ export function makeStick(pad, {press,release,enabled}){
   function clear(){
     if(owner===null)return;
     const id=owner;
-    owner=null;steer=0;vertical(0);
+    owner=null;steer=0;sheet=0;pumped=pushed=false;vertical(0);
     pad.classList.remove('tracking');
     knob.style.transform='';
     if(pad.hasPointerCapture(id))pad.releasePointerCapture(id);
@@ -47,7 +67,7 @@ export function makeStick(pad, {press,release,enabled}){
     pad.addEventListener(event,e=>{if(e.pointerId===owner)clear()});
   }
   pad.addEventListener('contextmenu',e=>e.preventDefault());
-  return {clear,get steer(){return steer}};
+  return {clear,get steer(){return steer},get sheet(){return sheet}};
 }
 
 // Fullscreen and orientation lock are requests. Only a wide viewport

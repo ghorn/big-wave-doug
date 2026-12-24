@@ -159,7 +159,6 @@
   #gps{height:96px;right:calc(var(--rs) + 67px)}
   #warning{max-width:33vw;padding:6px 9px;font-size:12px}
   #trimPanel{padding:1px 5px}
-  #speedTarget:has(+ #trimPanel:not([hidden])){display:none}
 }
 @media(pointer:coarse) and (orientation:portrait){
   :root{--dial:clamp(139px,42vw,190px)}
@@ -197,8 +196,6 @@
   body[data-mode=play]:has(#gps[aria-expanded=true]) #bearing{top:calc(var(--ts) + 50px);right:var(--rs);left:auto}
   #speedTarget{display:none}
   #phase{padding:3px 6px}
-  .ridePanel:has(#trimPanel:not([hidden])) #readout{display:none}
-  #trimPanel{margin-top:1px}
   #stick{bottom:var(--bs)}
   #status{top:auto;bottom:calc(var(--bs) + 50px)}
 }
@@ -331,7 +328,6 @@ body[data-mode=ready] #status{top:var(--ts,4vh);bottom:auto;max-width:36vw;font-
 
 @media(pointer:coarse) and (orientation:landscape) and (max-height:310px){
   body[data-mode=play]:has(#trimPanel:not([hidden])) .controls #stance{bottom:var(--bs);width:84px;height:84px}
-  .ridePanel:has(#trimPanel:not([hidden])) #trimPanel{margin-top:0}
 }
 
 .ridePanel:has(#foilGauge:not([hidden])){grid-template-columns:max-content 1fr}
@@ -502,3 +498,79 @@ body:not([data-mode=play]) #gripForce,body:has(dialog[open]) #gripForce,#gripFor
   #turnDevice .cta{margin-top:8px}
 }
 @media(max-height:290px){#turnDevice .turnIcon{display:none}}
+
+/* Sailing instruments share the existing phase row, out of the way of
+   the sail and the horizon. The sheet reading is actual trim, not input. */
+.powerSummary,#sheetValue{display:none}
+@media(pointer:coarse) and (orientation:landscape){
+  body[data-mode=play] .ridePanel:has(#trimPanel:not([hidden])){
+    --wingWidth:min(43vw,374px);
+    width:var(--wingWidth);gap:0;grid-template-columns:minmax(0,1fr) auto;
+    grid-template-rows:auto 22px 22px;background:#03223bcb;border-radius:12px;
+    box-shadow:0 2px 8px #021c3447;font-variant-numeric:tabular-nums;
+  }
+  body[data-mode=play] .ridePanel:has(#trimPanel:not([hidden])) .stats{
+    width:100%;min-width:0;border-radius:12px 12px 0 0;background:transparent;
+    padding-bottom:2px;line-height:1.1;border-bottom:1px solid #ccffff3b;backdrop-filter:none;
+  }
+  .ridePanel:has(#trimPanel:not([hidden])) #foilGauge{font-size:11px;margin-top:0;line-height:1.1}
+  .ridePanel:has(#trimPanel:not([hidden])) #readout{
+    grid-column:1;grid-row:2;align-self:end;padding-left:10px;max-width:100%;
+  }
+  .ridePanel:has(#trimPanel:not([hidden])) #phase{
+    font-size:10px;letter-spacing:.4px;line-height:1.12;background:none;padding:0;
+    font-weight:800;color:#90faf0;
+  }
+  .ridePanel:has(#trimPanel:not([hidden])) #speedTarget{
+    display:block;grid-column:1;grid-row:3;align-self:start;padding:2px 0 0 10px;letter-spacing:0;white-space:nowrap;
+  }
+  .ridePanel:has(#foilGauge:not([hidden])) #trimPanel{
+    grid-column:2;grid-row:2/4;align-self:stretch;display:flex;gap:6px;
+    margin:0;padding:0 3px 0 6px;background:none;box-shadow:none;
+  }
+  .windDial{width:25px;height:25px;justify-content:center;align-items:center}
+  .windDial svg{width:22px;height:22px}
+  .windReading{display:grid;grid-template-columns:auto auto;align-items:center;width:70px;column-gap:4px}
+  #windText{grid-column:1/-1;font-size:13px;line-height:1.2;white-space:nowrap}
+  #windText span:first-child{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  #sheetBar{margin-top:0;height:4px;position:relative;width:36px}
+  #sheetBar:after{content:"";position:absolute;left:63%;top:-2px;height:8px;width:1px;background:white}
+  #sheetValue{display:inline;color:#ffd071;font-size:10px;letter-spacing:0;font-weight:800}
+  #flag{order:1;min-height:38px;min-width:55px;font-size:12px;padding:4px 6px}
+  #powerGauge{height:44px;display:flex;justify-content:center;padding-left:6px;border-left:0;position:relative}
+  #powerGauge:before{content:"";width:1px;height:27px;background:#ceffff44;position:absolute;left:0}
+  #powerGauge canvas{width:clamp(108px,calc(var(--wingWidth) - 271px),124px)}
+}
+@media(pointer:coarse) and (orientation:landscape) and (max-width:850px){
+  .windReading{width:56px}
+  #sheetBar{width:23px}
+}
+@media(pointer:coarse) and (orientation:landscape) and (max-width:810px){
+  #powerGauge canvas{display:none}
+  .powerSummary{display:grid;justify-items:start;gap:1px;white-space:nowrap;line-height:1.14;font-size:10px;color:#83faf0;text-transform:uppercase;letter-spacing:.4px}
+  .powerSummary b{font-size:12px;color:white;letter-spacing:0;text-transform:none}
+  #powerGauge{min-width:60px;padding:0 6px}
+  .ridePanel:has(#foilGauge:not([hidden])) #trimPanel{gap:4px}
+}
+@media(pointer:coarse) and (orientation:landscape) and (max-width:670px){
+  body[data-mode=play] .ridePanel:has(#trimPanel:not([hidden])){--wingWidth:max(242px,43vw)}
+  .ridePanel:has(#trimPanel:not([hidden])) #readout,
+  .ridePanel:has(#trimPanel:not([hidden])) #speedTarget{padding-left:6px}
+  .ridePanel:has(#trimPanel:not([hidden])) #phase{font-size:9px}
+  .ridePanel:has(#trimPanel:not([hidden])) #speedTarget{font-size:9px}
+  .windReading{width:36px;text-align:center}
+  #sheetBar{display:none}
+  #windText{font-size:12px}
+  #sheetValue{grid-column:1/-1}
+  #flag{min-width:48px;font-size:11px;padding-inline:4px}
+  #powerGauge{min-width:52px;padding:0 4px}
+}
+
+@media(pointer:coarse) and (orientation:landscape) and (max-height:345px){
+  .ridePanel:has(#trimPanel:not([hidden])) .metric strong{font-size:17px}
+  .ridePanel:has(#trimPanel:not([hidden])) .metric span{font-size:8px}
+  .ridePanel:has(#trimPanel:not([hidden])) #foilGauge{font-size:10px;padding-bottom:2px}
+}
+@media(pointer:coarse) and (orientation:landscape) and (max-height:308px) and (max-width:570px){
+  body[data-mode=play]:has(#trimPanel:not([hidden])) #gps[aria-expanded=true]{right:calc(var(--rs) + 184px)}
+}

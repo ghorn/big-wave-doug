@@ -5,10 +5,11 @@ import {activeBreak,waveSpeed} from './breaks.js';
 import {loadLimit,overload} from './cause.js';
 import {disturbance} from './eddies.js';
 import {Vector3} from './vendor/three.module.min.js';
-import {mass,g,settle,balanceHeight,weightTransfer,physics,riderMode} from './draft.js';
+import {mass,density,g,settle,balanceHeight,weightTransfer,physics,riderMode} from './draft.js';
 import {trackLoad} from './balance.js';
-import {smooth,section,runAt,runout,backScale,backHeight,flatWater} from './shape.js';
+import {smooth,section,runAt,runout,jetSlope,jetRun,backScale,backHeight,flatWater} from './shape.js';
 import {roller,contactEdge} from './plunge.js';
+import {rearScale,reach} from './rear.js';
 import {seaSample} from './conditions.js';
 import {swell} from './swell.js';
 export {swell};
@@ -35,15 +36,32 @@ function surfaceAt(x,a,t,r){
   // Round the still-forming crest. The art mesh has a sharp fold where
   // its forward and trailing sheets meet; it cannot be differentiated.
   const lip=r.shape*r.rz-(1-r.shape)*r.width-r.arc;
+  // Continue the carrier into the same ballistic jet as the visible
+  // surface. Round only its junction with the incoming face. A short
+  // vertical tangent keeps the chart regular where the lip changes sign.
+  const seam=smooth(bend/.65);
   const z=b<0?runout(b,r):
-    -runAt(b,r)+lip*bend/(1+.8*bend);
-  // During overturning Z_a changes sign at the crest. Keep a small
-  // vertical tangent there so the two surface coordinates stay independent.
-  // The rounded shoreward section never overturns and needs no rim.
+    -runAt(b,r)+(1-seam)*lip*bend/(1+.8*bend)+seam*jetRun(r,bend);
   const ridge=r.spillAge!=null?0:2.6*Math.exp(-((lip/3.5)**2));
-  const rim=ridge*(max(0,b-2.5)**2/(2*(PI-2.5))+bend);
-  const curl=.58*bend*bend*(1-Math.exp(-((lip/4)**2)));
+  const rim=(1-seam)*ridge*(max(0,b-2.5)**2/(2*(PI-2.5))+bend);
+  const curl=.58*bend*bend*(1-(1-seam)*Math.exp(-((lip/4)**2)));
   return V(x,b<0?flatWater(z,r):r.h*(1-cos(b)-curl)+rim,waveSpeed()*t+z);
+}
+
+// Estimate accessible liquid mass under a planing footprint by conserving
+// the jet discharge. The aerated outer skin contributes no dense water.
+// An attached face is deep. A detached sheet can yield to a wet hull.
+export function sheetContact(a,r,length,kg){
+  const c=a-PI;
+  if(c<=0||r.spillAge!=null)return 1;
+  const fall=Math.sqrt(1.16*r.h/g);
+  const speed=Math.hypot(1.16*r.h*c,jetRun(r,1))/fall;
+  const flux=(.165+.055*r.slab+.085*r.cross)*Math.sqrt(r.h/5)*r.breaking*Math.sqrt(4*g*r.h);
+  const liquid=flux/Math.max(1,speed);
+  // A nominal 42 cm beam and half-length wetted patch are approximations.
+  // The soft saturation represents added mass rising to the deep-water limit.
+  const waterMass=density*.42*.5*length*liquid;
+  return 1-smooth(c/.55)*Math.exp(-waterMass/kg);
 }
 
 // S(x,a,t) with +a up the face. The moving constraint and its time
@@ -141,7 +159,7 @@ function readLift(){
 
 // Test tanks may prescribe a uniform stream, bypassing the eddy field.
 export function forces(s,q,f,uniform,compact=false){
-  const stream=uniform??(s.backside?-f.T.dot(f.up):flow(q,f));
+  let stream=uniform??(s.backside?-f.T.dot(f.up):flow(q,f));
   const {v,T,line,up,load}=f;
   const wave=s.open?null:swell(q.t,q.x);
   const eddy=uniform!=null||s.backside||s.open?{u:0,v:0}:disturbance(q.t,wave.pocket,q.a,s.board.length||2.3,wave.developed);
@@ -160,15 +178,43 @@ export function forces(s,q,f,uniform,compact=false){
     eddy.u+=bore.u;
     eddy.v-=bore.w;
   }
-  const water=f.water??sum(T,up,stream+eddy.v).addScaledVector(line,eddy.u);
-  const relative=v.clone().sub(water);
-  const heading=q.turn??s.turn,omega=q.angular??s.angular;
   const prone=s.stage==='paddle'||s.stage==='prone', board=s.board;
   const length=board.length||2.3;
   const edge=s.open||s.backside?Infinity:q.a>3.65?contactEdge(r,wave):r.edge;
-  // Support fades as the nose passes the lip. Once the board centre
-  // has cleared the sheet there is no point contact left.
-  const contact=s.open||s.shoreward||s.backside?1:min(1,max(0,(edge-q.a)*f.A.length()/(length*.39)));
+  let contact=1;
+  if(!s.open&&!s.shoreward){
+    const throwLength=jetRun(r,r.edge-PI);
+    if(s.backside){
+      const d=reach(r,(PI-q.a)*rearScale),along=max(0,-d);
+      const flight=along/jetSlope(r);
+      // Currents are in world metres/sec. The unbroken crown
+      // carries the face drift offshore over its curvature scale.
+      // The pitched jet accelerates on the *projecting* side. Do not
+      // advect the whole offshore shoulder with the falling sheet.
+      if(uniform==null){
+        const drift=2.85*smooth((q.t-2.1)/3)-1.65;
+        const span=max(0,backScale(r));
+        const root=drift*smooth(span/length)*Math.exp(-max(0,d)/max(length,span));
+        const jet=waveSpeed()+jetSlope(r)/Math.sqrt(1.16*r.h/g);
+        const entrain=smooth(along/(.39*length))*smooth(throwLength/(.39*length));
+        stream+=f.up.z*(root+(jet-root)*entrain);
+      }
+      contact=sheetContact(PI+flight,r,length,board.kg||mass);
+    }else{
+      // A continuous shoulder has no free edge. Only a projected sheet
+      // loses wetted area as the nose sweeps past its physical end.
+      const patch=.39*length;
+      const fraction=min(1,max(0,(edge-q.a)*f.A.length()/patch));
+      // When the radius at the crown is smaller than a loaded
+      // half-patch, the keel bridges it even before the lip throws.
+      const radius=max(0,backScale(r))**2/max(.01,r.h);
+      const exposed=1-smooth(radius/patch)*(1-smooth(throwLength/patch));
+      contact=sheetContact(q.a,r,length,board.kg||mass)*(1-exposed*(1-fraction));
+    }
+  }
+  const water=f.water??sum(T,up,stream+eddy.v).addScaledVector(line,eddy.u);
+  const relative=v.clone().sub(water);
+  const heading=q.turn??s.turn,omega=q.angular??s.angular;
   const start=begin();
   wasm.physics_forces(riderMode(s),+prone,+!!s.legacy,weightTransfer(s),length,board.kg||mass,
     board.turn,board.drag,board.paddle,s.stand,s.edge,s.trim||0,s.effort,s.stroke,s.hand,s.grab,

@@ -10,7 +10,7 @@ import {sheetPages} from './sheet-pages.js';
 import {titleCamera} from './title-camera.js';
 import {display} from './display.js';
 import {makePilotRide,autopilot,shouldReset} from './pilot.js';
-import {makeRide,ride,clamp} from './ride.js';
+import {makeRide,ride,clamp,onFoil,airborne as inFlight} from './ride.js';
 import {bail,holdTicks} from './bail.js';
 import {wipeout} from './fall.js';
 import {sample} from './trace.js';
@@ -30,7 +30,11 @@ const gps=makeGPS(),inputs=new Map();
 // simulation step. Restarts and modal dialogs cannot inherit a pending tap.
 let stanceTaps=0,stanceTicks=0,pendingKick=false,pendingBrake=false;
 const touchControls=matchMedia('(pointer: coarse)');
-const stick=makeStick($('stick'),{press,release,enabled:()=>touchControls.matches&&mode==='play'&&!sheet.open&&!destinations.open});
+const handOnWing=()=>s.wing&&s.wantStand&&!s.driver;
+const stick=makeStick($('stick'),{press,release,
+  flag(){if(handOnWing()&&!s.flagged)toggleWing()},
+  pump(){if(handOnWing()&&!inputs.has('ArrowDown'))queuePump()},
+  enabled:()=>touchControls.matches&&mode==='play'&&!sheet.open&&!destinations.open});
 function clearInputs(){
   title.cancel();
   stick.clear();
@@ -133,7 +137,7 @@ function set(m){
   $('trimPanel').hidden=true;
   if(m==='fall'){
     const {heading,metric}=explain(s);
-    $('phase').textContent=heading;
+    $('phase').textContent=s.win?'Wedge win · '+heading:heading;
     $('fallReading').textContent=metric;
   }
 }
@@ -186,10 +190,10 @@ function show(type){
   const name=surfer===3?'Doug':locals[surfer].name;
   const kicked=s.exit==='kickout';
   const success=s.end==='rest'||s.completedAt&&settled();
-  $('heading').textContent=info?'How to play':!end?'Paused':kicked&&success?'Clean kickout, '+name+'!':
+  $('heading').textContent=info?'How to play':!end?'Paused':s.win?'You beat The Wedge!':kicked&&success?'Clean kickout, '+name+'!':
     success&&s.completedAt?'Rode it out, '+name+'!':cause?.heading||'Ride over';
   $('reading').hidden=!cause?.metric;
-  $('reading').textContent=cause?.metric||'';
+  $('reading').textContent=s.win&&cause?cause.heading+' · '+cause.metric:cause?.metric||'';
   $('aftermath').hidden=!end||!fall?.collision;
   $('aftermath').textContent=fall?.collision||'';
   const intro=s.float?'Savannah takes a sip when you kick or brake, then every four seconds while you hold the button.':s.bodyboard?(s.open?'Kick into a swell and glide downwind.':'Kick into the swell and ride across the face for the '+s.target+' m split.'):s.body?'Hold ↑ to swim. Keep holding as the wave picks you up and Brent extends his arm to glide. Steer with ← →. No Space needed.':s.open?'Explore freely. The GPS trail shows ground speed. Rest prone as long as you like, then stand to continue.'+(s.wing?' The map arrow points downwind. The small dial shows air flowing past the board, with the nose up.':''):
@@ -197,7 +201,8 @@ function show(type){
     s.wing?'Experimental wave session. Ease the wing on the drop and carve across the face.':s.shoreward?'The peak breaks both ways. Turn left or right into clean water. Ride toward shore for the '+s.target+' m split.':
     'Paddle into the swell and ride down the line for the '+s.target+' m split.';
   const split=s.completedAt?s.target+' m split in '+s.completedAt.toFixed(1)+' s. ':'';
-  const landing=kicked&&s.end!=='rest'?'You cleared the lip and landed out back. ':'';
+  const landing=s.win?.kind==='launch'&&s.end!=='rest'?'You cleared the lip. ':
+    kicked&&s.end!=='rest'?'You cleared the lip and landed out back. ':'';
   $('summary').textContent=info?intro:split+landing+(!end?(s.open?'Your ride is paused.':'The wave is paused.'):cause?.summary||'You’re clear of the wave.');
   $('guide').hidden=!info;
   // Help has one way back. Pause and results already have explicit
@@ -218,7 +223,8 @@ function show(type){
   $('home').hidden=mode==='ready';
   $('home').textContent=touchControls.matches?'Quit ride':'Main menu';
   $('thumbHelp').textContent=touchControls.matches?
-    'Right thumb · Push the stick up or down. Slide sideways to steer or diagonally to combine both.'+
+    (s.wing?'Drag down for power, up to ease. Full ↑ flags. Tap ↓ to pump.':
+    'Right thumb · Push the stick up or down. Slide sideways to steer or diagonally to combine both.')+
     (s.body?'':' Left thumb · Tap the action button or hold it to bail.'):'';
   $('thumbHelp').hidden=!touchControls.matches;
   $('changeSetup').hidden=info;
@@ -271,12 +277,17 @@ $('sound').onclick=()=>{
   $('sound').setAttribute('aria-pressed',String(active));
   $('sound').setAttribute('aria-label',active?'Mute sound':'Enable sound');
 };
-$('flag').onclick=()=>{
+$('flag').onclick=toggleWing;
+function toggleWing(){
   if(mode!=='play'||!s.wing||s.rope||!s.wantStand||sheet.open||destinations.open)return;
   s.flagged=!s.flagged;s.pullTime=0;s.grabPump=0;s.strokeTime=0;s.backHeld=held('back');
   announce(s.flagged?'Wing flagged':'Wing in hand');
   canvas.focus({preventScroll:true});
-};
+}
+function queuePump(){
+  s.pullTime=.19;
+  if(s.flagged&&s.wantStand&&!s.rope)announce('Grabbing wing');
+}
 function press(code,key){
   if(key==='back'&&mode!=='play'&&!s.wing&&!s.float)return;
   if(mode==='ready')reset();
@@ -296,10 +307,7 @@ function press(code,key){
   // A short tap can start and finish between display frames.
   if(s.float&&key==='forward')pendingKick=true;
   if(s.float&&key==='back')pendingBrake=true;
-  if(key==='back'&&s.wing&&!held('back')){
-    s.pullTime=.19;
-    if(s.flagged&&s.wantStand&&!s.rope)announce('Grabbing wing');
-  }
+  if(key==='back'&&s.wing&&code!=='stickY'&&!inputs.has('ArrowDown'))queuePump();
   inputs.set(code,key);
 }
 window.addEventListener('keydown',e=>{
@@ -330,9 +338,14 @@ window.addEventListener('keydown',e=>{
   }
   if(code in keymap||code==='Enter'||code==='Escape')e.preventDefault();
   if(e.repeat)return;
+  // A single press transfers the wing. Keep the forward axis available
+  // for paddling, including while prone on a wing board.
+  if(mode==='play'&&handOnWing()){
+    if(code==='ArrowUp')return toggleWing();
+    if(code==='KeyE'){e.preventDefault();return press(code,'ease')}
+  }
   if(code in keymap)return press(code,keymap[code]);
   if(code==='Enter'&&mode==='ready')reset();
-  if(code==='KeyG'&&s.wing)$('flag').click();
   if(code==='KeyC')$('camera').click();
   if(code==='KeyM')$('sound').click();
   if(code==='KeyH'&&mode!=='fall')show('help');
@@ -375,9 +388,10 @@ function hud(){
   const paddle=s.stage==='paddle',free=s.stage==='ride';
   const up=s.wantStand;
   for(const b of controls)b.classList.toggle('active',held(b.dataset.ride)||
+    handOnWing()&&(b.id==='hard'&&stick.sheet>0||b.id==='pump'&&(stick.sheet<0||held('ease')))||
     b.id==='left'&&stick.steer>0||b.id==='right'&&stick.steer<0);
   $('bearing').classList.toggle('easing',s.assist<.95&&!s.end);
-  const sailing=s.wing&&s.wantStand;
+  const sailing=handOnWing();
   const touch=touchControls.matches;
   const boardTrim=touch&&!s.float&&!s.body&&!s.bodyboard&&!s.wing;
   const paddling=paddle||s.stage==='prone'||s.stage==='down'||mode==='ready'&&!s.tow;
@@ -389,7 +403,12 @@ function hud(){
   if(aft.lastElementChild.textContent!==lower)aft.lastElementChild.textContent=lower;
   aft.title=s.float?'Drag your feet to slow down':s.body?'Streamline and glide':sailing?(s.flagged?'Grab the wing and pump':'Pull in the wing · Tap repeatedly to pump'):'Shift weight onto the tail';
   aft.setAttribute('aria-label',lower+' · '+aft.title+' · ↓');
-  fore.setAttribute('aria-label',upper+(s.body?' · Swim, then glide at speed':sailing?' wing':boardTrim&&!paddling?' · Shift weight forward':'')+' · ↑');
+  const easeKey=sailing&&!touch;
+  $('forwardKey').hidden=easeKey;
+  $('trimEaseKey').hidden=!easeKey;
+  fore.setAttribute('aria-keyshortcuts',sailing?'E':'ArrowUp');
+  fore.setAttribute('aria-label',sailing?(touch?'Ease wing · Full up to flag':'Ease wing · E'):
+    upper+(s.body?' · Swim, then glide at speed':boardTrim&&!paddling?' · Shift weight forward':'')+' · ↑');
   $('trimPanel').hidden=mode!=='play'||!s.wing||!!s.rope;
   if(s.wing){
     const air=s.apparentVector;
@@ -399,7 +418,8 @@ function hud(){
     const wind=document.querySelector('.windDial svg');
     wind.style.transform='rotate('+(-Math.atan2(cross,fore)*180/Math.PI*s.handedness)+'deg)';
     wind.style.opacity=Math.hypot(fore,cross)<.05?0:1;
-    write('windText','Apparent '+Math.round(air.length()/knot)+' kt');
+    write('windSpeed',Math.round(air.length()/knot)+' kt');
+    if(touch)write('sheetValue',Math.round(100*s.sheeting)+'%');
     $('flag').hidden=!s.wantStand;
     $('flag').setAttribute('aria-pressed',String(s.flagged));
     $('flag').lastElementChild.textContent=s.flagged?'Regrip':'Flag';
@@ -425,8 +445,7 @@ function hud(){
   $('nose').setAttribute('transform','rotate('+(-degrees*s.handedness)+' 60 60)');
   // The board can slip sideways. Show the course through water only in contact.
   // Suppress HUD flicker on brief skips over chop.
-  const flying=s.foil&&s.gap>.015&&s.foilWet>.05;
-  const airborne=!!s.kick||s.airTime>.08&&!flying;
+  const flying=onFoil(s),airborne=inFlight(s);
   const gauge=$('foilGauge');
   write('speedLabel',s.foil?'Ground':'Speed');
   gauge.hidden=!s.foil||mode!=='play';
@@ -490,10 +509,10 @@ function hud(){
     .replace('Hold ↑ to swim','Push ↑ to swim').replace('Hold ↑ to paddle','Push ↑ to paddle')
     .replace('Space to stand','Tap Stand').replace('Space to get down','Tap Get down')
     .replace('Space to grab the board','Tap Grab').replace('Space to release the line','Tap Release tow')
-    .replace('Space to release','Tap Release tow').replace('G to flag','Tap Flag')
-    .replace('↓ Sheet in · ↑ Ease · Tap ↓ to pump','Pull ↓ for power · Tap ↓ to pump');
+    .replace('Space to release','Tap Release tow').replace('↑ to flag','Full ↑ to flag')
+    .replace('↓ Sheet in · E Ease · ↑ Flag','Drag for trim · Full ↑ to flag');
   if(s.flagged&&s.wing&&s.wantStand&&tip.startsWith('Wing flagged')){
-    if(held('back'))tip=touch?'Center, then pull down':'Release ↓, then tap ↓ to grab';
+    if(held('back')||stick.sheet>0)tip=touch?'Center, then pull down':'Release ↓, then tap ↓ to grab';
     else if(touch)tip='Pull down to grab';
   }
   if(boardTrim&&!paddling&&tip==='Lean forward for speed')tip='Drive ↑ to carry speed';
@@ -503,13 +522,14 @@ function hud(){
   const state=s.float?(s.sip>.45?'Sipping':s.brake>.3?'Braking':s.effort>.2?'Kicking':s.caughtAt?'Riding the wave':'Floating'):s.bodyboard?(s.caughtAt?'Boogie boarding':s.effort>.2?'Kicking':'Boogie board'):s.body?(s.gliding?'Gliding':s.caughtAt?'Bodysurfing':'Swimming'):s.rope?'Under tow':flying?'On foil':airborne?'Airborne':s.open&&free?'On the water':paddle?(s.outside?'Swell passed':'Catch the swell'):s.stage==='down'?'Getting down':
     s.stage==='prone'?'Prone':s.backside?'Out back':
     s.freeboard<=0?'Deck awash':s.freeboard<.04?'Riding low':s.a<0?'On the flats':s.shoreward&&s.a>Math.PI?'Over the back':!free?'The drop':s.covered?'Inside the barrel':'Open face';
-  write('phase',state);
+  write('phase',s.win?'Wedge win · '+state:state);
   const draft=s.sink<.005?'<1':Math.round(s.sink*100);
   let target='Water '+mph(s.wet)+' mph · Draft '+draft+' cm';
   if(s.rope)target=Math.round(s.rope.tension)+' N · '+(flying?'On foil':'Tension');
   else if(s.foil&&s.stand&&!airborne)target='Water '+(s.wet/knot).toFixed(1)+' kt'+(flying?'':' · Draft '+draft+' cm');
   else if(airborne)target='Off the water';
   else if(paddle&&!s.outside)target='Downhill · '+mph(s.downhill)+' / '+mph(s.catchNeed)+' mph';
+  if(touch&&s.wing&&!s.rope)target=airborne?'Off water':flying?'Water '+(s.wet/knot).toFixed(1)+' kt':'Draft '+draft+' cm';
   write('speedTarget',target);
   $('speedTarget').classList.toggle('danger',low);
 }
@@ -536,7 +556,13 @@ function frame(now){
       const previousSplit=s.completedAt;
       while(clock>=1/120&&!s.end){
         const keys=Number(held('left'))-Number(held('right'));
-        const direction=keys||stick.steer||0,power=pendingKick||held('forward'),back=pendingBrake||held('back');
+        const direction=keys||stick.steer||0;
+        // Pass the same fractional command to the load forecast and the
+        // live step. The keyboard retains its original boolean controls.
+        const ease=handOnWing()&&held('ease');
+        const trim=touchControls.matches&&handOnWing()&&!ease&&!inputs.has('ArrowUp')&&!inputs.has('ArrowDown');
+        const power=trim?stick.sheet<0&&-stick.sheet:pendingKick||held('forward')||ease;
+        const back=trim?stick.sheet>0&&stick.sheet:pendingBrake||held('back');
         pendingKick=pendingBrake=false;
         if(held('stance'))stanceTicks++;
         s.bailHold=stanceTicks/holdTicks;

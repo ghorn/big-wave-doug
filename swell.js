@@ -16,7 +16,14 @@ export function swell(t,x){
   if(site.id==='nazare'){
     // The peak comes toward the beach. Its centre wanders a little
     // across the swell. There is no one-way race along a peeling lip.
-    height=site.meters-.75+1.46*sin(t*.34)+.65*sin(t*.81);
+    // Shoaling is a property of the approaching set, independent of
+    // the board and the camera. Start with a broad offshore ridge.
+    // A quintic matches value, slope and acceleration at both ends.
+    const run=site.advance*t;
+    const f=min(1,max(0,(run+105)/150));
+    const rise=f*f*f*(10+f*(6*f-15));
+    const peak=site.meters-.75+1.46*sin(t*.34)+.65*sin(t*.81);
+    height=12+(peak-12)*rise;
     peel=10+.32*sin(.22*t);
     developed=smooth((t-2.2)/6.8);
   }else if(site.id==='blacks'){
@@ -54,8 +61,8 @@ export function swell(t,x){
     peel+=11.2*smooth((t-1.85)/4)*(1-smooth((t-7.2)/4.2));
     developed=smooth((t-1.1)/4.45);
   }
-  // The approaching shoulder rises as the swell reaches the shelf.
-  // The outside peak along the tow line stands up farther offshore.
-  if(t<-.01)height*=1-.84*smooth((-t-.01)/3.8)*smooth((x+12)/10);
+  // Height is the set scale. Each column evaluates the local depth
+  // transition in shape.rs. Changing the drawing origin only shifts
+  // the coordinates of the peak.
   return {t:t+1,travel:x,pocket:10+x-peel,developed,height,cross:site.id==='wedge'};
 }

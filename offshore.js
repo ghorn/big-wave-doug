@@ -1,3 +1,4 @@
+import {windFleet} from './wind-fleet.js';
 import {gateScene} from './golden-gate.js';
 import {solar,daylight,cloudLight,droplets} from './daylight.js';
 // Open water. Geometry samples the same seaHeight used for hull and
@@ -376,7 +377,7 @@ export function offshore(scene){
         gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);
       }`}));
   dome.frustumCulled=false;dome.renderOrder=-10;scene.add(dome);
-  const wake=trail(scene,uniforms);
+  const wake=trail(scene,uniforms),fleet=windFleet(scene);
   const water=surface(scene,uniforms);
   function update(s,p,camera){
     const {id}=activeBreak(),{weather:w}=s;
@@ -398,7 +399,7 @@ export function offshore(scene){
     uniforms.direction.value.set(cos(s.turn),-sin(s.turn));
     uniforms.board.value.set(p.x,p.z);uniforms.clearance.value=s.gap||0;
     uniforms.wing.value=Number(!!s.wing);
-    water(s,p);wake(s,p);
+    water(s,p);wake(s,p);fleet(s,site,uniforms.hour.value);
   }
   return {update};
 }

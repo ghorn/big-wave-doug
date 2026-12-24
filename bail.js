@@ -15,6 +15,12 @@ export function bail(s){
   const support=supported?smooth(s.load/g):0;
   const action=feet<.5?'push':supported?'jump':'kick';
   s.cause=Object.freeze({kind:'bail',action,t:s.elapsed,feet,support});
+  // This is a voluntary exit from a clear deck or free flight. A
+  // swallowed board or a failed hold during a wipeout cannot score.
+  if(s.cross&&s.completedAt&&!s.win&&!s.covered&&!s.sheet&&
+    (s.outside||s.kick||action==='jump'&&s.freeboard>0)){
+    s.win={kind:'bail',t:s.elapsed};
+  }
   s.end='bail';
 }
 

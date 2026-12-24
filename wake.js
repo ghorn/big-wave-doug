@@ -22,7 +22,7 @@ export function track(s,dx,dt=1/120){
   // cross-section from immersion, bank and pressure. It drains through
   // the tail during a steady carve and spills out faster on unloading.
   // This diagnostic never reads the assist, steering keys or HUD.
-  const wet=!s.backside&&!s.kick&&!s.gap&&s.rawLoad>0;
+  const wet=!s.kick&&!s.gap&&s.rawLoad>0;
   const edge=abs(s.edge),side=Math.sign(s.edge);
   const speed=hypot(s.forward,s.slip);
   const q=wet?smooth(speed/6)*smooth(edge/.54):0;
@@ -44,8 +44,9 @@ export function track(s,dx,dt=1/120){
   point.t=s.t;point.x=s.travel;point.a=s.a;point.turn=s.turn;
   point.f=s.forward;point.l=s.slip;point.w=s.angular;
   point.stand=s.stand;point.edge=s.edge;point.force=s.side||0;
-  point.contact=!s.backside&&!s.kick&&!s.gap&&s.load!==0;point.depth=s.sink||0;
-  point.mast=s.foil&&!point.contact&&!s.backside&&!s.kick?min(1,s.foilWet||0):0;
+  point.rear=!!s.backside;
+  point.contact=!s.kick&&!s.gap&&s.load!==0;point.depth=s.sink||0;
+  point.mast=s.foil&&!point.contact&&!s.kick?min(1,s.foilWet||0):0;
   point.radius=s.wakeRadius||ACROSS;
   point.line=s.wakeLine||1;point.skew=s.wakeSkew||0;
   point.u=s.eddyU||0;point.v=s.eddyV||0;point.stream=s.catchNeed??4.4;
@@ -66,6 +67,7 @@ function release(i,p,age){
   releases[k++]=p.radius;releases[k++]=p.line;releases[k++]=p.skew;
   releases[k++]=p.u;releases[k++]=p.v;releases[k++]=p.stream;
   releases[k++]=p.mast||0;releases[k++]=p.fan||0;releases[k++]=p.bank||0;
+  releases[k++]=+!!p.rear;
 }
 const names=['age','edgeFade','strength','fan','bank','push','mast','broad','forward',
   'speed','c','s','line','x','a','skew','radius','waterX','waterUp','tx','ty','cross','span'];

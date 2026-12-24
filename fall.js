@@ -159,6 +159,9 @@ export function wipeout(view,s,front,trace=null) {
       camera.position.copy(anchor).add(eye).sub(shift);
       camera.fov=mix(firstFov,61+narrow*11,f);
       camera.lookAt(aim.sub(shift));camera.updateProjectionMatrix();
+      // Spray visibility follows the separated rider. The board
+      // keeps its own waterline, shadow and independent trajectory.
+      (wave.fallFocus??=V()).copy(doll.center).sub(shift);
       view.ocean(wave,(free?.position||doll.center).clone().sub(shift),side);
       if(complete())frameResult(camera,s.handedness);
       view.transmit?.(camera,rig,wave,aim.copy(doll.center).sub(shift));

@@ -9,7 +9,7 @@ import {waveSpeed} from './breaks.js';
 import {aeration} from './spill.js';
 import {swell} from './swell.js';
 import {plunge,contactEdge,layerWeight} from './plunge.js';
-import {smooth,section,runAt,flatWater,flatAngle,backScale,backHeight} from './shape.js';
+import {smooth,section,boreFraction,runAt,flatWater,flatAngle,backScale,backHeight,jetRun} from './shape.js';
 import {disturbance,current,ARC} from './eddies.js';
 const {min,max,sin,cos,exp,PI,sqrt}=Math;
 const V=()=>new Vector3();
@@ -28,15 +28,15 @@ export function wash(s){
   const t0=s.elapsed-(s.lead||0),x0=s.travel;
   const wave={...s};
   let time=t0,shift=0;
-  // Interpolate between two vertical cuts through the curved lip. These
-  // filter small capillary waves so contact stays independent of drawing.
-  let water;
+  // Keep contact in beach coordinates. Only the drawing origin follows
+  // the ragdoll. The loose board may be several metres away by now.
+  let field,water;
   const flats=s.shoreward?0:22,face=42+flats,lip=face+14,back=lip+14,count=back+24;
   function cut(){
     const points=Array.from({length:count+1},()=>({y:0,z:0,a:0}));
     function build(x){
-      const r=section(x,wave),{rz,h,shape,width,breaking}=r;
-      const edge=contactEdge(r,wave);
+      const r=section(x,field),{rz,h,shape,width,breaking}=r;
+      const edge=contactEdge(r,field);
       function write(i,a,y,z){
         const p=points[i];
         p.a=a;p.y=y;p.z=z+r.shift+shift;
@@ -50,7 +50,7 @@ export function wash(s){
         const lift=water?layerWeight(a)*water.height(r.u,z):0;
         write(i,a,h*(1-cos(a))+lift,rz+z);
       }
-      if(wave.shoreward){
+      if(s.shoreward){
         const crest=rz-runAt(PI,r),scale=backScale(r);
         for(let i=face+1;i<=count;i++){
           const v=(i-face)/(count-face),l=32*v+180*v*v;
@@ -60,11 +60,11 @@ export function wash(s){
       }
       for(let i=1;i<=14;i++){
         const f=i/14,c=f*(edge-PI);
-        const y=h*(2-.58*c*c),z=rz-(1-shape)*width*PI+rz*r.jet*(1-exp(-c*1.72));
+        const y=h*(2-.58*c*c),z=rz-(1-shape)*width*PI+jetRun(r,c);
         write(face+i,PI+c,y,z);
         if(i<14)write(back-i,PI+c,y+(1-f)*(.12+.62*breaking),z+.78*(.12+.62*breaking)*sin(PI*f));
       }
-      const rear=section(x,wave,true);
+      const rear=section(x,field,true);
       for(let i=0;i<=24;i++){
         const l=i+i*i*.10;
         const z=-runAt(PI,r)-l;
@@ -73,17 +73,29 @@ export function wash(s){
     }
     return {points,build};
   }
-  const left=cut(),right=cut();
-  let origin=0;
+  // Interpolate between fixed cuts. The 75 cm spacing trades lip detail
+  // for cost. Build only touched cuts and reuse their storage each step.
+  const spacing=.75,cache=new Map(),pool=[];
+  function column(i){
+    let row=cache.get(i);
+    if(!row){
+      row=pool[cache.size]??=cut();
+      row.build(i*spacing);
+      cache.set(i,row);
+    }
+    return row;
+  }
   function update(age,center){
-    time=t0+age;shift=waveSpeed()*age;origin=center.x;
-    Object.assign(wave,swell(time,x0+origin));
-    water=plunge(wave);
-    left.build(-1.7);right.build(1.7);
+    time=t0+age;shift=waveSpeed()*age;
+    Object.assign(wave,swell(time,x0+center.x));
+    field=swell(time,0);
+    water=plunge(field);
+    cache.clear();
   }
   const splatter={},velocity=V(),normal=V(),out={velocity,normal};
   function at(p){
-    const f=min(1,max(0,.5+(p.x-origin)/3.4)),h=1-f;
+    const x=x0+p.x,grid=x/spacing,k=Math.floor(grid),f=grid-k,h=1-f;
+    const left=column(k),right=column(k+1);
     let y=0,z=1e3,a=0;
     let best=Infinity,angle=0,ny=1,nz=0,id=0,inside=false;
     // Odd-even inside test handles an overhanging wave and its thin
@@ -107,10 +119,9 @@ export function wash(s){
     }
     if(p.y<0&&id===0)inside=true;
     let depth=sqrt(best)*(inside?1:-1);
-    const d=wave.pocket+p.x-origin;
     // Pressure, air and the velocity of the returning splash persist
     // after a fall. No extra volume is filled in under a closing roof.
-    const r=section(p.x-origin,wave,true),z0=p.z-shift-r.rz-r.shift;
+    const r=section(x,field,true),d=r.d,z0=p.z-shift-r.rz-r.shift;
     const surge=water?.sample(r.u,z0);
     const airLayer=rollerTop(r,water,z0);
     if(airLayer>0)depth=max(depth,min(.42,airLayer-p.y));
@@ -125,17 +136,17 @@ export function wash(s){
       bore=1-exp(-9*spray);
       if(bore>0)depth=max(depth,-.25+.52*bore);
     }
-    const local=wave.shoreward?r:null;
+    const local=s.shoreward?r:null;
     if(local&&angle<0)angle=flatAngle(-8*angle,local);
-    const e=disturbance(time,d,angle,0,wave.developed);
+    const e=disturbance(time,d,angle,0,field.developed);
     const turbulence=local
-      ?aeration(local,angle,wave.t)
-      :wave.developed*smooth((1.1-d)/8);
+      ?aeration(local,angle,field.t)
+      :boreFraction(r,field.developed);
     const surf=current(ARC*angle);
     const jet=smooth((angle-PI)/1.42);
     // Resolved orbital return flow, an accelerating sheet and a
     // descending bore where it plunges into the rolling whitewater.
-    const run=(surf+(4.4-surf)*(1-wave.developed)+jet*3.4)*(id>lip?-1:1);
+    const run=(surf+(4.4-surf)*(1-field.developed)+jet*3.4)*(id>lip?-1:1);
     const exposed=exp(-max(depth,0)*.42);
     const foam=local?turbulence:max(bore,surge.air,turbulence*smooth((angle+1.65)/1.55));
     const roller=foam*exp(-max(0,depth)*.58);

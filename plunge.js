@@ -5,7 +5,7 @@ import {wasm,begin,end} from './native.js';
 import {rollerTop} from './whitewater.js';
 import {activeBreak} from './breaks.js';
 import {swell} from './swell.js';
-import {section,runAt,runout,smooth,flatWater,stepSlope} from './shape.js';
+import {section,runAt,runout,smooth,flatWater,stepSlope,jetRun,jetSlope} from './shape.js';
 
 const {PI,sqrt,cos,sin,exp,min,max,floor,abs}=Math;
 const g=9.81;
@@ -29,18 +29,18 @@ function baseY(z,r){
   return z>=0?flatWater(z,r):r.h*(1-cos(baseAngle(z,r)));
 }
 // A falling parcel has age b*sqrt(1.16 h/g), free-fall Y and the
-// game's fitted, decelerating horizontal throw. Find first water contact
+// fitted launch velocity in the crest frame. Find first water contact
 // on that path. A caller may supply the detailed rendered profile instead.
 export function jetLimit(r,water,tip){
   const b=r.edge-PI;
   if(b<1.22||r.spillAge!=null)return r.edge;
-  const start=-runAt(PI,r),throwZ=r.rz*r.jet;
+  const start=-runAt(PI,r);
   function gap(q){
     if(tip){
       const p=tip(PI+q);
       return p.y-water(p.z);
     }
-    const z=start+throwZ*(1-exp(-1.72*q));
+    const z=start+jetRun(r,q);
     return r.h*(2-.58*q*q)-water(z);
   }
   if(gap(b)>=0)return r.edge;
@@ -88,14 +88,14 @@ function contact(r,water){
   const hit=jetLimit(r,water);
   if(hit===r.edge)return null;
   const b=hit-PI,flight=sqrt(1.16*r.h/g);
-  const z=-runAt(PI,r)+r.rz*r.jet*(1-exp(-1.72*b));
+  const z=-runAt(PI,r)+jetRun(r,b);
   const y=r.h*(2-.58*b*b);
-  const vn=g*flight*b,vz=r.rz*r.jet*1.72*exp(-1.72*b)/flight;
+  const vn=g*flight*b,vz=jetSlope(r)/flight;
   // Thickness at the foot is an effective water thickness, excluding
   // entrained air. Ramp the wet area as the rounded nose touches down.
   const wet=smooth((r.edge-hit)*1.16*r.h*b/.48);
   const thickness=(.165+.055*r.slab+.085*r.cross)*sqrt(r.h/5)*r.breaking;
-  const rate=wet*thickness*vn;
+  const rate=wet*thickness*Math.hypot(vn,vz);
   if(rate<.0001)return null;
   // The spray sheet leaves with only part of the incoming energy.
   const up=vn*(.37+.065*r.cross),reach=vz+.215*vn;
@@ -197,8 +197,12 @@ export function makePlunge(preview=false,feed=1){
   // Keep the integrated deposition independent of subcell impact position.
   function deposit(i,z,q,vn,vz,energy){
     const j0=zero+z/dz,k0=floor(j0);
-    const width=1.22; // Gaussian sigma in cells
-    for(let j=max(1,k0-4);j<=min(nz-2,k0+5);j++){
+    // A fast plunging jet spreads across the trough during mixing.
+    // Estimate lateral spread from the impact speed over a short
+    // entrainment time. Distribute the same flux over this wider patch.
+    const width=Math.hypot(1.12,.051*vn/dz);
+    const wing=Math.ceil(3.8*width);
+    for(let j=max(1,k0-wing);j<=min(nz-2,k0+wing);j++){
       const w=exp(-.5*((j-j0)/width)**2)/(sqrt(2*PI)*width*dz),k=i*nz+j;
       J[k]+=w*q;
       P[k]+=w*q*vn*.48;

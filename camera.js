@@ -137,7 +137,11 @@ export function ridingCamera(camera){
     const reset=previous!==s;
     const portrait=clamp((1.14-camera.aspect)/.64);
     const descent=smooth((-Math.asin(Math.sin(s.turn))-.07)/1.08)*(1-s.developed*.94);
-    const landing=1-s.stand;
+    // During free flight track the board, not the rapid change in
+    // body height on a grab. Resume posture framing after touchdown.
+    const air=s.kick?1:s.landedAt?1-smooth((s.elapsed-s.landedAt)/.52):0;
+    const framingStand=mix(s.stand,1,air);
+    const landing=1-framingStand;
     const over=descent*.83+.17*landing;
     const dist=1+portrait*.34;
     const eyeY=mix(1.26,2.43,over)+.32*portrait;
@@ -168,11 +172,17 @@ export function ridingCamera(camera){
       const y=11+.17*wall-4*behind;
       const crown=section(-s.pocket,s,true);
       const crestZ=r.rz-runAt(Math.PI,r);
-      const top=Math.atan2(Math.max(wall,2*crown.h*reveal)+4.4-y,range+r.rz-crestZ);
+      // Leave space above the incoming ridge. Continuously zooming to
+      // its instantaneous height hides the build and pushes the rider
+      // into the top-left controls, especially from a tow start.
+      const framing=Math.max(wall,2*crown.h*reveal);
+      const headroom=.57*reveal*Math.max(0,site.meters-framing);
+      const top=Math.atan2(framing+headroom+4.4-y,range+r.rz-crestZ);
       const base=Math.atan2(-5.2-y,range);
       const rider=Math.atan2(anchor.y+.85-y,eye-anchor.z);
       const track=mix(mix(.22,.85,1-smooth(altitude/.56)),.06,reveal);
-      const angle=mix((top+base)/2,rider,mix(track,1,behind));
+      const center=mix((top+base)/2,rider,mix(track,1,behind));
+      const angle=Math.max(center,rider-.136*(top-base));
       const lead=mix(3.6*Math.tanh((s.vx||0)/12),-clamp(s.pocket,-23,23)*.5,reveal)*(1-.82*portrait);
       const margin=3.7*Math.abs(rider-angle);
       camera.position.set(0,y,eye);
@@ -307,12 +317,13 @@ export function ridingCamera(camera){
     }
     // Arc out over the shoulder in flight. Follow the board onto the
     // offshore slope from above, independent of the curling face below.
-    if(s.kick||s.backside){
-      const blend=smooth(s.launch?(s.elapsed-s.launch)/.69:(s.elapsed-s.backAt)/.92);
+    const returnBlend=s.returnAt?1-smooth((s.elapsed-s.returnAt)/.64):0;
+    if(s.kick||s.backside||returnBlend){
+      const blend=(s.kick||s.backside?1:returnBlend)*smooth(s.launch?(s.elapsed-s.launch)/.69:(s.elapsed-s.backAt)/.92);
       const range=dist*(wide?1.15:1);
       camera.position.lerp(inside.set((front?4.85:-4.7)*range,anchor.y+2.62*range,
         anchor.z-2.2*range),blend);
-      aim.lerp(inside.set(0,anchor.y+.39+.44*s.stand,anchor.z),blend);
+      aim.lerp(inside.set(0,anchor.y+.39+.44*framingStand,anchor.z),blend);
       camera.fov=mix(camera.fov,54+portrait*12,blend);
       clearance*=1-blend;
     }
@@ -349,6 +360,15 @@ export function ridingCamera(camera){
         camera.position.add(lift);aim.add(lift);
       }
       camera.fov=zoom(camera.fov+10*narrow,dt,cut)+20*rising;
+      // On small shoulders the rider can stand close to the roof.
+      // Shorten the trailing sightline on the climb, before the lens
+      // cuts the neighbouring curl. Preserve the camera ray.
+      if(!s.shoreward&&!s.kick&&!s.backside){
+        const tight=smooth((6.6-site.meters)/1.8)*smooth((s.a-1.62)/.42)
+          *smooth((2.75-s.a)/.43)*smooth((14-s.pocket)/4)*s.developed;
+        camera.position.lerp(aim,.46*tight);
+        camera.fov+=tight*17;
+      }
     }
     if(wide&&s.tow&&!s.open&&!s.shoreward){
       const strength=s.rope?1:1-smooth((s.elapsed-s.releasedAt)/.95);

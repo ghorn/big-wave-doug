@@ -3,6 +3,7 @@
 import * as T from './vendor/three.module.min.js';
 import {activeBreak,waveSpeed} from './breaks.js';
 import {runAt,section} from './shape.js';
+import {swell} from './swell.js';
 const {abs,max,min,cos,sin,sqrt,PI}=Math;
 const V=(...a)=>new T.Vector3(...a);
 const black=0x111d29,ink=0x22354a,white=0xfff6df,amber=0xffb416,red=0xf44423;
@@ -301,10 +302,10 @@ export function traffic(scene,mesh){
     key=s.wake;
     const site=activeBreak();
     fleet=s.title||s.stage==='preview'?[]:lineup(site.id,Math.random()*4294967296,s.tow);
-    const r=section(0,s,true);
+    const r=section(0,swell(0,0),true);
     // Anchor the waiting group to the launch, not the first drawn
     // frame. Tow starts offshore of the normal waiting position.
-    z0=r.rz+(s.lead&&!s.tow?s.catchZ:-runAt(site.entry??2.26,r));
+    z0=r.rz+(s.lead&&!s.tow?s.launchZ:-runAt(site.entry??2.26,r));
     for(const a of fleet){
       a.body=a.kind==='helicopter'?helicopter(a):rider(a,site.id);
       a.body.name=a.kind;

@@ -22,14 +22,17 @@ export function makeLineup(el,onPick) {
     b.setAttribute('aria-label',[data.name,data.spot,data.board,data.feel].join(', '));
     b.innerHTML='<div class="portrait"><div class="disc"></div><canvas width="576" height="496" aria-hidden="true"></canvas><span class="check" aria-hidden="true">✓</span></div>'+
       '<strong>'+data.name+'</strong><small>'+data.feel+'</small>';
-    b.onclick=()=>select(i);
+    b.onclick=()=>select(i,true);
     panel.append(b);
     return b;
   });
-  function select(i,notify=true){
+  function highlight(i){
     selected=(i+cards.length)%cards.length;
     cards.forEach((b,k)=>b.setAttribute('aria-pressed',String(k===selected)));
-    if(notify)onPick(selected);
+  }
+  function select(i,activate=false){
+    highlight(i);
+    onPick(selected,activate);
   }
   let painted=false;
   function portraits(){
@@ -77,7 +80,8 @@ export function makeLineup(el,onPick) {
     render.dispose();render.forceContextLoss();painted=true;
   }
   return {
-    prepare(i){portraits();select(i,false)},
+    prepare(i){portraits();highlight(i)},
+    select,
     move(delta){select(selected+delta)},
     get card(){return cards[selected]},
     get index(){return selected}

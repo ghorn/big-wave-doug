@@ -103,7 +103,7 @@ export function poseRider(s,doug,stance){
   if(!s.body)group.translateY(s.foil?.07:(doug.rig?.hull.keel??.043));
   const balance=s.stand&&s.balance&&!s.kick?deckAxis(group,s.balance):null;
   const trim=s.trim||0;
-  const brace=s.stand*(1-(s.stability??1));
+  const brace=s.stand*Math.max(1-(s.stability??1),s.kneeBend||0);
   // Compress into a held push, then extend just before the deck
   // separates. This is pose only, with no change in trim or trajectory.
   const held=s.bailHold||0;
@@ -170,7 +170,7 @@ export function display(canvas) {
     const sprayStart=begin();
     spray.update(s,canvas.height);
     end('spray.update',sprayStart);
-    birds(s.t,flip);
+    birds(s);
     if(!hull)lineup(s,p,camera,canvas.height);
   }
   const transmit=transmissionView(renderer,scene,sea);

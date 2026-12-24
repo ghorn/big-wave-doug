@@ -9,9 +9,9 @@ import {towStart,controls,hitch,releaseTow,aero} from './equipment.js';
 import {knot,getSetup,seaHeight} from './conditions.js';
 import {Vector3} from './vendor/three.module.min.js';
 import {captureCause,rideGap} from './cause.js';
-import {smooth,covered,section,runout,slopeAt} from './shape.js';
+import {smooth,covered,section,runout,slopeAt,jetRun,flatAngle,boreFraction} from './shape.js';
 import {reach,rearA,rearHeight,rearScale} from './rear.js';
-import {roller,impactDepth} from './plunge.js';
+import {roller,impactDepth,baseAngle,contactEdge} from './plunge.js';
 import {aeration as spillFoam} from './spill.js';
 import {waterline} from './hull.js';
 import {trim,rollInertia,g,density,mass} from './draft.js';
@@ -27,9 +27,14 @@ export const damp=(v,target,k,dt)=>mix(v,target,1-exp(-k*dt));
 // stationary paddler. Paddling changes which slope they intercept.
 const approaches={
   blacks:[.67,5.7],swamis:[.70,4.35],pipeline:[.96,6.1],wedge:[.72,6.1],
-  mavericks:[1.62,5.95],teahupoo:[.81,5.9],nazare:[1.32,5],jaws:[1.525,5.5]
+  mavericks:[1.62,5.95],teahupoo:[.81,5.9],nazare:[1.85,6.5],jaws:[1.525,5.5]
 };
 function paddleStart(site,board){
+  // The prone boards need their own launch depth on the long swell.
+  // Only set initial coordinates. Strokes and hull support decide the catch.
+  if(site.shoreward&&(board.float||board.bodyboard)){
+    return {a:board.float?1.95:2.08,lead:board.float?6.5:11,speed:1.45,turn:-Math.PI/2};
+  }
   const [a,lead]=approaches[site.id];
   // The bulky lounge sets up 2.65 m farther inside. At this
   // unpitched launch the surface advances site.width metres per radian.
@@ -44,7 +49,7 @@ export function makeRide(preview=false,board={turn:1,drag:1,paddle:1},launchStat
   const open=!!activeBreak().open,foil=gear==='foil'||gear==='wing',wing=gear==='wing',tow=launch==='tow';
   if(foil)board={...board,hull:4,length:1.95};
   const site=activeBreak(),legacy=!!launchState?.legacy;
-  const startPlan=preview||legacy?null:launchState??(tow?towStart(site):open||wing?null:paddleStart(site,board));
+  const startPlan=preview||legacy?null:launchState??(tow?towStart(site,foil):open||wing?null:paddleStart(site,board));
   const lead=startPlan?.lead||0,x0=startPlan?.x||0;
   const a=startPlan?.a??(open?0:preview ? .92 : (site.entry??2.26)-(body?.39:0)),thickness=waterline(board,0).deck;
   const s={board,body,bodyboard,float,sip:0,brake:0,lead,legacy,timeOfDay,heave:true,wantStand:preview&&!body,armed:false,grab:0,backside:false,
@@ -94,7 +99,7 @@ export function makeRide(preview=false,board={turn:1,drag:1,paddle:1},launchStat
     trim(s,start.load,lift,waterLoad(q,start));
     floatStart(s,start);
     s.speed=s.velocity.length();
-    s.catchZ=s.position.z;
+    s.launchZ=s.catchZ=s.position.z;
     if(tow)hitch(s);
   }
   if(fixed){s.stand=0;s.wantStand=false}
@@ -168,7 +173,7 @@ function posture(s,dt,steer,power,toggle,back){
   if(s.stage==='down'){
     s.stand=max(0,s.stand-dt/.43);
     if(!s.stand){
-      s.stage=riding(s)?'prone':'paddle';s.rollError=s.rollRate=0;s.stability=1;
+      s.stage=riding(s)?'prone':'paddle';s.kneeBend=s.rollError=s.rollRate=0;s.stability=1;
     }
   }else if(s.stage==='drop'||s.stage==='ride')s.stand=min(1,s.stand+dt/.73);
   const prone=s.stage==='paddle'||s.stage==='prone';
@@ -200,7 +205,10 @@ function posture(s,dt,steer,power,toggle,back){
 // the free parabola actually clears the offshore shoulder at its apex.
 // The score and distance never enter this decision.
 function canKickOut(s,r){
-  if(s.shoreward||s.backside||s.stage!=='ride'||s.va<=0||sin(s.turn)<.6||
+  // Test the path, not the nose direction. A board coming up the
+  // face sideways can carry momentum over the crest. Starting a
+  // grab must not switch off a trajectory that is already free.
+  if(s.shoreward||s.backside||(!s.caughtAt&&!s.wing&&!s.tow)||s.body||s.va<=0||
     s.a<Math.PI/2||s.a>=Math.PI||s.velocity.y<=0)return false;
   const slope=slopeAt(s.a,r).cosine;
   if(slope>.28||slope<-.52)return false;
@@ -213,6 +221,27 @@ function switchToBack(s){
   // Change the contact chart without changing world position or velocity.
   s.backAt=s.elapsed;s.backside=true;s.a=rearA(s.position.z,s.elapsed-s.lead);
   s.travel=s.position.x;s.vx=s.velocity.x;s.va=(waveSpeed()-s.velocity.z)/rearScale;
+  s.pastEdge=0;
+}
+// A rider can turn shoreward again. The back chart stops at the
+// crown on an unbroken swell or the toe of the overturning sheet.
+// Give the same world point and velocity to the forward chart.
+function returnFromBack(s,r){
+  const z=s.position.z-waveSpeed()*(s.elapsed-s.lead),run=-reach(r,z);
+  if(run<=0)return;
+  const edge=contactEdge(r,s)-Math.PI;
+  if(run<=jetRun(r,edge))return;
+  s.backside=false;s.returnAt=s.elapsed;
+  s.travel=s.position.x;
+  s.vx=s.velocity.x;
+  s.va=0;
+  s.a=z>=0?flatAngle(z,r):baseAngle(z,r);
+  // The upper, unbroken face joins smoothly at the peak. The open
+  // barrel instead needs the lower landing surface under the rider.
+  if(edge<=.035&&s.position.y>r.h)s.a=Math.PI-.015;
+  const surface=frame({x:s.travel,t:s.elapsed-s.lead,a:s.a,vx:s.vx,va:0});
+  s.keel=s.position.clone().sub(surface.p).dot(surface.n);
+  s.gap=max(0,s.keel);
   s.pastEdge=0;
 }
 function riseFree(s,dt){
@@ -270,7 +299,7 @@ function water(s,dt){
   s.surge=roller(s,s.a,local);
   s.sheet=impactDepth(s,local);
   s.splash=damp(s.splash||0,s.sheet,6,dt);
-  const residual=max(local.broken,smooth((1.1-s.pocket)/8)*s.developed*local.strength)*smooth((s.a+1.1)/1.4);
+  const residual=boreFraction(local,s.developed)*smooth((s.a+1.1)/1.4);
   const aeration=s.backside||s.kick?0:s.shoreward?spillFoam(local,s.a,s.t):
     residual+(1-residual)*.37*s.surge.air;
   s.foam=damp(s.foam,aeration,3,dt);
@@ -282,6 +311,10 @@ function water(s,dt){
 // have a catch time, measured from the actual transition.
 const riding=s=>(s.body||s.bodyboard||s.float)&&s.open||s.tow||s.wing||s.caughtAt>0;
 export const restSeconds=3;
+// Short, unloaded ripples do not count as flying. Use one definition
+// for the HUD and the Wedge exit, including unassisted heave launches.
+export const onFoil=s=>s.foil&&s.gap>.015&&s.foilWet>.05;
+export const airborne=s=>!!s.kick||s.airTime>.08&&!onFoil(s);
 function rideOut(s,r,dt){
   if(s.open)return;
   const off=s.backside?reach(r,s.position.z-waveSpeed()*(s.elapsed-s.lead))>.6:
@@ -336,6 +369,7 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
   }else if(!s.shoreward&&!s.backside&&!s.kick&&s.a>=Math.PI&&s.va>0&&r.edge<=Math.PI+.035){
     switchToBack(s);
   }
+  if(s.backside&&!s.kick)returnFromBack(s,r);
   if(s.rope&&(s.rope.ahead<=0||s.rope.extension>4)){
     s.handleLost=s.rope.ahead<=0?'Passed the ski':'Lost grip';
     releaseTow(s);
@@ -360,7 +394,7 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
     }
     // Coasting offshore after the crest passes is no longer progress
     // along the wave. Keep the line already earned before kicking out.
-    if(!s.open&&!s.backside&&s.a<=Math.PI)s.distance=max(0,s.shoreward?s.position.z-s.catchZ:s.travel-s.catchX);
+    if(!s.open&&!s.backside&&!s.backAt&&s.a<=Math.PI)s.distance=max(0,s.shoreward?s.position.z-s.catchZ:s.travel-s.catchX);
     if(!s.open&&!s.completedAt&&s.distance>=s.target)s.completedAt=s.elapsed;
     if(!s.end&&!s.kick&&s.pastEdge>rideGap)s.end='lip';
     if(!s.end&&!s.kick&&s.stand&&s.stage!=='down'&&!s.stability){
@@ -380,6 +414,16 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
       s.exit='closeout';s.cause={kind:'closeout',t:s.elapsed,value:2*r.h,unit:'m',foam:s.foam,sheet:s.sheet};
     }
     if(s.end&&!s.cause)s.cause=captureCause(s);
+  }
+  // Lock the exit when a launched board actually clears the offshore
+  // surface. A predicted kick, passing the split or flying inside the
+  // barrel alone is insufficient. Re-entry still runs at full physics.
+  // A board can also ride over a low crown in contact, then leave
+  // the water as the back falls away. There is no kick assist there.
+  if(s.cross&&s.completedAt&&!s.win&&(s.kick||s.backside&&airborne(s)&&!s.rawLoad)){
+    const z=s.position.z-waveSpeed()*(s.elapsed-s.lead);
+    const clearance=s.position.y-rearHeight(r,z);
+    if(reach(r,z)>0&&clearance>0)s.win={kind:'launch',t:s.elapsed,clearance};
   }
   s.wash=s.kick?0:clamp((s.wet-2)/7)*(.24+.76*s.stand);
   s.covered=!s.open&&!s.backside&&!s.kick&&covered(s);
@@ -418,13 +462,13 @@ function guidance(s,steer,power){
   if(s.rope&&!s.legacy)return s.driver&&s.elapsed<s.driver.duration?'Building speed · Space releases':'Space to release the line';
   if(s.rope)return s.elapsed<1.6?'Towed in · Space to release':s.rope.tension<5?'Slack line · Space to release':'Space to release the line';
   if(s.handleLost&&s.elapsed-s.releasedAt<1.3)return s.handleLost+' · Line released';
-  if(s.wing&&s.wantStand&&s.flagged)return 'Wing flagged · ↓ or G to regrip';
+  if(s.wing&&s.wantStand&&s.flagged)return 'Wing flagged · ↓ Pump · ↑ Regrip';
   if(s.open&&s.wantStand){
     if(s.wing){
       if(!s.weather.wind)return 'No wind · Change conditions in the spot menu';
-      if(s.elapsed<1.8&&s.sheeting<.91)return '↓ Sheet in · ↑ Ease · Tap ↓ to pump';
+      if(s.elapsed<1.8&&s.sheeting<.91)return '↓ Sheet in · E Ease · ↑ Flag';
       const a=s.weather.angle*Math.PI/180;
-      if(cos(a+s.turn)>.68&&s.gap>.06)return 'Downwind · G to flag';
+      if(cos(a+s.turn)>.68&&s.gap>.06)return 'Downwind · ↑ to flag';
       if(s.wet<3.8&&s.sheeting<.69)return 'Sheet in or pump ↓ for lift';
     }
     if(s.foil&&s.foilDepth<.13)return 'Tip near surface';

@@ -125,10 +125,11 @@ function updateGear(site){
   $('gripKey').textContent=touch?'Grip':'Space';
   $('stanceInfo').parentElement.hidden=$('railHint').hidden=$('guideStance').parentElement.hidden=fixed;
   $('towKey').textContent=touch?'Release tow':'Space';
-  $('flagKey').textContent=touch?'Flag':'G';
+  $('flagKey').textContent=touch?'Full ↑':'↑';
+  $('flagHint').textContent=touch?'Flag to surf. Pull down to grab.':'Flag or regrip. ↓ grabs and pumps.';
   $('openHint').hidden=!site.open;
   $('sheetKey').textContent=touch?'Sheet in':'↓';
-  $('easeKey').textContent=touch?'Ease':'↑';
+  $('easeKey').textContent=touch?'Ease':'E';
   $('guideBack').textContent=touch?'Dig':'↓';
   $('cueHint').textContent=site.open?' to carve left.':' at the cue. Release just before you reach your line.';
   $('draftHint').hidden=$('splitHint').hidden=fixed||!!site.open;
@@ -162,7 +163,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
   const feedbackModes=[...dialog.querySelectorAll('[data-feedback]')];
   let initialFeedback,feedback;
   for(const b of feedbackModes)b.onclick=()=>{feedback=b.dataset.feedback;refresh()};
-  const lineup=makeLineup($('lineup'),i=>{audition(i);refresh()});
+  const lineup=makeLineup($('lineup'),(i,activate)=>{audition(i);picked(activate)});
   // Special riders bring their own gear. Keep the underlying rig in
   // the draft so switching back to another rider restores it immediately.
   function fixedRig(index){
@@ -189,7 +190,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     const tag=site.open?presets(site)[0].weather.wind+' kt':feet(site);
     button.innerHTML='<div class="vista">'+poster(site)+'<b>'+tag+'</b><span class="check" aria-hidden="true">✓</span></div>'+
       '<div class="locale"><span>'+site.place+'</span><strong>'+site.name+'</strong><small>'+site.tag+' · <span class="courseMeters"></span></small></div>';
-    button.onclick=()=>select(site.index);
+    button.onclick=()=>select(site.index,true);
     $(site.open?'openWater':'destinations').append(button);
     return button;
   });
@@ -243,7 +244,13 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     const group=page==='open'?ocean:surf;
     return group.includes(cards[selected])?cards[selected]:group[0];
   }
-  function panel(name){
+  // A card activation returns to the setup overview. Arrow navigation
+  // only previews the draft, so consecutive arrows stay in the same list.
+  function picked(activate){
+    if(activate)panel('setup',true);
+    else refresh();
+  }
+  function panel(name,fromPick=false){
     const previous=dialog.open&&menus[page];
     page=name;
     const root=name==='setup';
@@ -265,7 +272,10 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
         (conditions.querySelector('[aria-pressed=true]')||conditions.firstElementChild):
       $(name+'Set').querySelector('[aria-pressed=true]');
     if(!dialog.open)dialog.showModal();
-    (focus||back).focus({preventScroll:true});
+    // Keep Enter available to apply the draft after a click. If the
+    // choice made no change, restore focus to the originating category.
+    const next=fromPick&&!confirm.hidden?confirm:focus||back;
+    next.focus({preventScroll:true});
   }
   for(const [id,b] of Object.entries(menus))b.onclick=()=>panel(id);
   back.onclick=()=>panel('setup');
@@ -321,7 +331,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       body?(touch?'Push up to swim. Keep holding to glide at speed.':'Hold ↑ to swim. Keep holding to glide at speed. No Space needed.') :
       rider.bodyboard?'Hold '+(touch?'Kick':'↑')+' for about 4–7 seconds. Tap '+(touch?'Grip':'Space')+' to grab the rails. Tap again to loosen your grip. Hold to bail.':
       (tow?'Let the ski build speed. '+(touch?'Tap Release tow. ':'Tap Space to release. '):'')+
-      (wing?(touch?'Down pumps, up eases. Tap Flag to surf. Pull down to grab.':'Hold ↓ for power. ↑ eases, G flags, ↓ grabs and pumps.'):
+      (wing?(touch?'Drag up to ease, fully up to flag. Pull down to grab and pump.':'↑ flags or regrips. Hold E to ease. ↓ grabs and pumps.'):
         'Turn '+(right?'right':'left')+' down the line.');
     $('setupGuide').textContent=gear==='foil'?'Build speed for lift. Ease into turns to keep flying.':
       site.shoreward?'Your split is measured toward shore.':'';
@@ -338,7 +348,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       cards[selected].querySelector('.vista b').textContent=weather.wind+' kt';
     }
   }
-  function select(i){
+  function select(i,activate=false){
     selected=(i+cards.length)%cards.length;
     const site=breaks[selected];
     draft=drafts.get(selected);
@@ -360,7 +370,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       button.querySelector('.courseMeters').textContent=spot.open?'Free ride':courseLength(spot)+' m';
       if(spot.open)button.querySelector('.vista b').textContent=drafts.get(n).weather.wind+' kt';
     });
-    refresh();
+    picked(activate);
   }
   for(const [key,label,min,max,step] of sliders){
     const row=document.createElement('label');
@@ -470,7 +480,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     if(rider&&key==='ArrowUp'){
       e.preventDefault();
       if(!e.repeat){
-        if(!rider.matches('[aria-pressed=true]'))rider.click();
+        if(!rider.matches('[aria-pressed=true]'))lineup.select(+rider.dataset.rider);
         apply(true);
       }
     }else if(dir){
@@ -484,13 +494,14 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       }else{
         const group=page==='open'?ocean:surf;
         const next=group[(group.indexOf(target)+dir+group.length)%group.length];
-        next.click();next.focus();
+        select(cards.indexOf(next));next.focus();
       }
     }else if(enter){
       if(group&&!target.matches('[aria-pressed=true]'))return;
       e.preventDefault();
       if(e.repeat)return;
-      target.closest('.rider[aria-pressed=false],.breakCard[aria-pressed=false]')?.click();
+      if(rider?.matches('[aria-pressed=false]'))lineup.select(+rider.dataset.rider);
+      if(target.matches('.breakCard[aria-pressed=false]'))select(cards.indexOf(target));
       apply();
     }
   };

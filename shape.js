@@ -25,6 +25,14 @@ export function section(x,s,filtered=false,carrier=false,out={}){
   return out;
 }
 
+// Aeration starts near the advancing front. Farther back, use the
+// same finite bore as the rendered surface. The lip contribution fades
+// over the last ten metres before the 35 m decay in shape.rs.
+export function boreFraction(r,developed){
+  const lip=smooth((1.1-r.d)/8)*smooth((r.d+35)/10)*developed;
+  return max(r.broken,lip)*r.strength;
+}
+
 // Teahupoʻo has a deep drawdown under a broad, high offshore shelf.
 // Use the trough as the common vertical datum. Return to sea level on
 // the lagoon side and let a secondary shoulder travel up the face.
@@ -63,6 +71,11 @@ export function backHeight(delta,r){
   const m=backRatio(r),w=m+(1-m)*backWeight(delta);
   return 2*r.h*Math.exp(-.25*delta*delta*w);
 }
+// A freely falling element keeps its forward speed relative to the
+// moving crown. c is flight time in units of sqrt(1.16*h/g). The launch
+// speed is estimated from the local throw, shared with Column::jet_slope.
+export const jetSlope=r=>.60*r.jet*r.rz;
+export const jetRun=(r,c)=>jetSlope(r)*c;
 export function slopeAt(a,r) {
   if(a<=0){
     const base=r.shape*r.rz+(1-r.shape)*r.width+r.arc;
@@ -82,9 +95,9 @@ export function slopeAt(a,r) {
   }
   if(a>PI){
     // Same falling sheet as profile(). Here +a travels back out and down.
-    const c=a-PI, dy=-1.16*r.h*c, q=-r.jet*1.72*r.rz*Math.exp(-1.72*c);
+    const c=a-PI, dy=-1.16*r.h*c, q=-jetSlope(r);
     const radius=max(.1,Math.hypot(dy,q));
-    return {sine:dy/radius,cosine:q/radius,radius,curvature:q*(-1.16*r.h+1.72*dy)/radius**3};
+    return {sine:dy/radius,cosine:q/radius,radius,curvature:q*(-1.16*r.h)/radius**3};
   }
   const y=r.h*sin(a);
   const z=r.rz*cos(a)*r.shape+(1-r.shape)*r.width+r.arc*cos(2*a)+r.bowl*sin(2*a)+stepSlope(a,r);
@@ -109,7 +122,7 @@ export function profile(a,r,s,out,carrier=false,rimWave) {
     y=flatWater(z-rz,r)+(.13*sin(z*1.04+.32*u+s.t*2)+.15*sin(v*.73+.18*u)+.052*sin(2*z-.65*u+s.t*3)+.055*cos(u*1.4-z*1.4))*smooth(-a*.85)*(r.spillAge!=null ? .62 : 1);
   } else {
     const curl=max(0,a-PI),theta=min(a,PI);
-    z=rz-runAt(theta,r)+rz*(1-Math.exp(-curl*1.72))*r.jet;
+    z=rz-runAt(theta,r)+jetRun(r,curl);
     y=h*(1-cos(theta)-.58*curl*curl);
     if(curl&&r.spillAge!=null){
       z=rz-runAt(PI,r)-backScale(r)*curl;
@@ -144,6 +157,6 @@ export function profile(a,r,s,out,carrier=false,rimWave) {
 export function covered(s){
   if(s.a<=0||s.a>=PI||(s.gap&&!s.foilWet))return false;
   const r=section(0,s,true),fall=r.edge-PI;
-  const reach=runAt(s.a,r)-runAt(PI,r)+r.jet*r.rz*(1-Math.exp(-1.72*fall));
+  const reach=runAt(s.a,r)-runAt(PI,r)+jetRun(r,fall);
   return fall>.08&&reach>0&&r.h*(1+cos(s.a))>1.45+s.gap;
 }

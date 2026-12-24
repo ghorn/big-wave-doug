@@ -28,7 +28,7 @@ export function makeSplash(scene,uniforms){
         water.y*=smoothstep(.36,2.67,-mv.z);
       }`,
     fragmentShader:droplets+sprayAir+`
-      uniform vec3 board,foamTint,uSun;
+      uniform vec3 sprayFocus,foamTint,uSun;
       uniform sampler2D uNoise;
       uniform float time,travel;
       varying vec4 water;
@@ -45,7 +45,7 @@ export function makeSplash(scene,uniforms){
         float fragments=smoothstep(.32,.64,lace+.15*water.y-.12*water.x);
         float opacity=.41*water.y*(.06+.94*fragments)*smoothstep(-.24,.23,water.z);
         opacity*=1.-smoothstep(.04,.95,rad+.38*(.52-lace));
-        vec3 ray=board+vec3(0.,.8,0.)-cameraPosition;
+        vec3 ray=sprayFocus-cameraPosition;
         vec3 view=p-cameraPosition;
         float f=clamp(dot(view,ray)/dot(ray,ray),0.,1.);
         opacity*=.06+.94*smoothstep(.45,1.59,length(view-f*ray));

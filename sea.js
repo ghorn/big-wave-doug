@@ -10,7 +10,7 @@ import {flatAngle,profile as baseProfile,section} from './shape.js';
 import {makeSplash} from './splash.js';
 import {makeSpill} from './spill.js';
 import {paintCoast} from './coast.js';
-import {activeBreak} from './breaks.js';
+import {activeBreak,waveSpeed} from './breaks.js';
 import {ARC} from './eddies.js';
 import {makeFoam,patch,W,H,SCALE,BASE} from './foam.js';
 import {ACROSS,RANGE,SIZE,wakeMap} from './wake.js';
@@ -98,7 +98,7 @@ uniform sampler2D coast;
 uniform float shoreHand;
 uniform vec3 uSun;
 uniform float time;
-uniform float travel;
+uniform float travel,shoreSpeed;
 uniform float lead;
 uniform vec3 skyTint,deepTint,foamTint;
 uniform float haze;
@@ -143,7 +143,7 @@ void main() {
 `;
 
 const oceanFrag = common + transmission + /*glsl*/`
-varying vec2 vJet; varying vec3 vn;
+varying float vRearZ; varying vec2 vJet; varying vec3 vn;
 varying vec4 vField; varying vec2 vCap; varying vec3 vHit;
 uniform vec3 board;
 uniform float wash;
@@ -151,7 +151,7 @@ uniform float formation;
 uniform float advance;
 // Wind chop, spill fraction, nominal scale and lip impact position.
 uniform vec4 surf;
-uniform float boardA,throughJet;
+uniform float boardA,throughJet,backWake;
 uniform float kickOut;
 uniform vec2 boardAxis;
 uniform vec3 railWash;
@@ -210,7 +210,13 @@ void main(){
     float front=smoothstep(-.15,.32,a);
     s=mix(surf.w-z,22.*a+3.*sin(a),front)-advance*time;
   }
+  // The shell is folded back on itself. Jet angle is not a metric
+  // coordinate on the offshore slope. Follow wind ripples on the actual
+  // world-space slope. Blend their radiance, not unrelated UVs.
+  float shoulder=smoothstep(.0,2.9,-vJet.x);
+  vec2 offshoreUV=vec2(x,z+shoreSpeed*(time-1.));
   vec2 uv=vec2(x,s)-drift*.83;
+  if(vJet.x<0.)uv=offshoreUV;
   vec3 broad=texture2D(uNoise,uv*.019+vec2(.004,-.002)*time).rgb;
   vec2 bend=broad.xy-.5;
   vec2 warped=uv+.61*bend;
@@ -227,6 +233,22 @@ void main(){
   float perturb=(.65+offshore*1.07+.68*eddy+.49*surf.x)*(.46+.54*detail);
   perturb*=1.-.38*coastMix.x-.22*coastMix.w;
   vec3 N=normalize(vn);
+  if(vJet.x<0.){
+    // Long back rows cannot resolve the gradients of the short waves.
+    // Differentiate rearChop (rear.js / sea.rs) in metres here instead
+    // of stretching a vertex slope across a multi-metre triangle.
+    vec3 kx=vec3(.7,2.4,3.2),kz=vec3(-1.2,1.94,-.72);
+    vec3 phase=kx*x+kz*vRearZ+vec3(2.13,3.73,-2.6)*(time-1.);
+    vec3 grad=vec3(.073,.055,.032)*cos(phase);
+    // Treat the unresolved wind chop as a distribution of normals.
+    // Its width attenuates coherent sun glints from the three resolved
+    // harmonics as the projected area of a pixel increases.
+    float strength=.12+.43*(1.-smoothstep(4.,34.,dist));
+    float fade=smoothstep(.28,4.4,-vJet.x)*(1.-smoothstep(76.,186.,dist))
+                 *strength*sat(.48+.56*chop.r+wind*.37);
+    N=normalize(N-N.y*fade*vec3(dot(grad,kx),0.,dot(grad,kz)));
+    perturb+=shoulder*(.68+.34*detail)*(.53+.47*broad.g);
+  }
   vec3 T=normalize(cross(N,vec3(1.,0.,0.)));
   vec3 B=cross(T,N);
   // Shorter wind ripples cross the larger waves resolved on the mesh.
@@ -235,10 +257,15 @@ void main(){
             +vec2(.53,-.65)*cos(dot(uv,vec2(9.81,-12.2))-12.39*time);
   vec2 slope=vec2(.176*surface+.085*(ripple.x-.5),.19*(chop.g-.5)+.16*(ripple.r-.5))
     +.134*(fleck.rg-.5)+.035*waves+.15*(grain.gb-.5);
-  vec2 wakeUV=.5+vec2(vPos.x,(a-boardA)*${ACROSS.toFixed(1)})/${(2*RANGE).toFixed(1)};
+  // The rolled-back skin uses a different parameter from the face.
+  // On the shoulder use the same offshore metre coordinate as rearA.
+  float wakeY=mix(a-boardA,(board.z-vPos.z)/10.,backWake);
+  vec2 wakeUV=.5+vec2(vPos.x,wakeY*${ACROSS.toFixed(1)})/${(2*RANGE).toFixed(1)};
   vec4 track=texture2D(trail,wakeUV+.0044*(chop.rg-.5)+.0025*(ripple.rg-.5));
-  vec2 crestSlope=(track.ba*255.-128.)/82.;
-  track*=1.-smoothstep(2.7,3.15,a);
+  float rearMask=vJet.y;
+  float sideMask=mix(1.-smoothstep(2.92,3.18,a),rearMask,backWake);
+  vec2 crestSlope=sideMask*(track.ba*255.-128.)/82.;
+  track*=sideMask;
   float wakeEnergy=max(track.r,track.g);
   N=normalize(N-.27*(B*crestSlope.x+T*crestSlope.y));
   N=normalize(N+perturb*(B*slope.x+T*slope.y));
@@ -419,8 +446,24 @@ void main(){
   white=mix(white,vec3(.73,.87,.90)+.26*(cells.r-.4)+.22*(bubbles.g-.45),collapseFoam*.73);
   white=mistLight(white);
   water=mix(water,white,sat(foam)*(1.-.12*offshore));
+  // Ambient occlusion through the bowl. The local overhang limits
+  // the visible sky, strongest just under a thick reef lip.
+  float roof=(1.-surf.y)*over*smoothstep(.16,1.32,a)*(1.-smoothstep(2.35,3.12,a));
+  water=mix(water,seaLight(vec3(.015,.074,.109))+.46*water,
+            roof*(.79+.16*coastMix.w)*(1.-sat(foam)));
   water=mix(water,seaLight(vec3(.022,.21,.29))+.10*wind+.49*skyR*fresnel,smoothstep(4.9,7.5,a)*.61);
   ${crestShading}
+  if(shoulder>0.){
+    // The back sees an open sky, with foam blown off the crest.
+    float windward=sat(N.y*.50+.43*max(0.,dot(N,uSun))+.3*surface);
+    vec3 lee=seaLight(mix(vec3(.008,.061,.126),vec3(.018,.29,.35),windward));
+    vec3 mirror=mix(seaLight(vec3(.022,.132,.182)),skyR,smoothstep(-.26,.24,R.y));
+    lee=mix(lee,mirror,.12+.78*fresnel);
+    lee+=lightTint()*(.21*pow(spark,29.)+1.7*pow(spark,330.))+.064*(grain.b-.5);
+    float sprayBack=smoothstep(.44,.75,.32*chop.g+.25*silk.b+.23*ripple.g+.2*grain.x);
+    float spindrift=sat((1.-smoothstep(.1,11.,-vJet.x))*depth*(.34+1.23*sprayBack));
+    water=mix(water,mix(lee,white,spindrift),shoulder);
+  }
   // Upwind spray seeds a ragged line just below the broad Atlantic crown.
   if(coastMix.x>.5){
     float fray=smoothstep(.92,1.014,height+.06*wind+.058*bend.x);
@@ -430,7 +473,7 @@ void main(){
   // A low sheet of foam in the spent section catches backlight,
   // while slanting light barely reaches under the pitching lip.
   float residue=(1.-.58*coastMix.x)*plume*washline*sat(.59*ribbons+.37*threads+.54*veins+.23*fleck.r);
-  water=mix(water,white,sat(.55*residue+.39*curtain*(.52+.45*filament)));
+  water=mix(water,white,(1.-shoulder)*sat(.55*residue+.39*curtain*(.52+.45*filament)));
   float subsurface=barrel*(1.-smoothstep(2.03,2.90,a));
   water*=1.-.22*subsurface*(.62+.51*beam.x)*(1.-sat(foam));
   // Distant spray merges with its own shadow before disappearing
@@ -451,7 +494,7 @@ void main(){
     water=mix(water,mistLight(silvery),sat((.52+.81*frothCover)*density*(.42+.93*bubbles+.18*filament)));
     water+=vec3(.17,.42,.48)*wakeEnergy*filament;
   }
-  vec2 dx=vec2(vPos.x, (board.z-vPos.z)*.87+(vPos.y-board.y)*.73);
+  vec2 dx=vec2(vPos.x-board.x, (board.z-vPos.z)*.87+(vPos.y-board.y)*.73);
   dx=vec2(dot(dx,boardAxis),dot(dx,vec2(-boardAxis.y,boardAxis.x)));
   float nearHull=1.-smoothstep(1.,2.5,length(vPos-board));
   float shade=nearHull*exp(-sq(dx.x*.94)-sq(dx.y*2.8));
@@ -495,8 +538,8 @@ export function makeSea(scene,land){
     hour:{value:1},skyTint:{value:new T.Vector3(1,1,1)},haze:{value:0},
     deepTint:{value:new T.Vector3(1,1,1)},foamTint:{value:new T.Vector3(1,1,1)},
     waterField:{value:waterField},fieldLeft:{value:0},
-    time:{value:0},travel:{value:0},lead:{value:0},board:{value:new T.Vector3()},
-    trail:{value:trail},boardA:{value:0},throughJet:{value:0},frameHeight:{value:720},kickOut:{value:0},boardAxis:{value:new T.Vector2()},wash:{value:0},formation:{value:1},
+    time:{value:0},travel:{value:0},shoreSpeed:{value:0},sprayFocus:{value:new T.Vector3()},lead:{value:0},board:{value:new T.Vector3()},
+    trail:{value:trail},boardA:{value:0},backWake:{value:0},throughJet:{value:0},frameHeight:{value:720},kickOut:{value:0},boardAxis:{value:new T.Vector2()},wash:{value:0},formation:{value:1},
     railWash:{value:new T.Vector3()},
     uNoise:{value:oceanNoise()}, uSun:{value:new T.Vector3(-1,.17,.06).normalize()},
     coast:{value:map},shoreHand:{value:activeBreak().hand}
@@ -526,9 +569,12 @@ export function makeSea(scene,land){
   const material=new T.ShaderMaterial({uniforms,side:T.DoubleSide,
     vertexShader:`
       attribute vec2 jet; attribute vec4 field; attribute vec2 cap; attribute vec3 hit;
-      varying vec2 vJet; varying vec3 vn; varying vec4 vField; varying vec2 vCap; varying vec3 vHit; varying vec3 vPos;
+      varying float vRearZ; varying vec2 vJet; varying vec3 vn; varying vec4 vField; varying vec2 vCap; varying vec3 vHit; varying vec3 vPos;
       void main(){
-        vn=normal;vJet=jet;
+        vn=normal;
+        // Non-plunging back rows carry a signed distance and wave-frame Z.
+        vJet=vec2(jet.x,jet.x<0.?1.:jet.y);
+        vRearZ=jet.y;
         vPos=position;
         vField=field;vCap=cap;vHit=hit;
         gl_Position=projectionMatrix*viewMatrix*vec4(vPos,1.);
@@ -580,7 +626,11 @@ export function makeSea(scene,land){
     uniforms.travel.value=s.travel;
     uniforms.lead.value=s.pocket;
     uniforms.board.value.copy(board);
+    uniforms.shoreSpeed.value=waveSpeed();
+    uniforms.sprayFocus.value.copy(s.fallFocus||board);
+    if(!s.fallFocus)uniforms.sprayFocus.value.y+=.25+.48*s.stand;
     uniforms.boardA.value=s.a;
+    uniforms.backWake.value=+!!s.backside;
     uniforms.throughJet.value=smooth(max(s.sheet||0,s.splash||0)/.036);
     uniforms.kickOut.value=s.kick?smooth((s.elapsed-s.kick.elapsed)/.09):0;
     uniforms.boardAxis.value.set(cos(s.turn),sin(s.turn));

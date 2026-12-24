@@ -26,6 +26,8 @@ export function readings(s){
 export function feedback(view){
   const button=document.createElement('button'),plot=document.createElement('canvas');
   button.id='powerGauge';button.type='button';button.append(plot);
+  const summary=document.createElement('span'),label=document.createElement('span'),value=document.createElement('b');
+  summary.className='powerSummary';summary.append(label,value);button.append(summary);
   document.getElementById('trimPanel').append(button);
   plot.width=320;plot.height=88;
   const ctx=plot.getContext('2d');
@@ -39,6 +41,7 @@ export function feedback(view){
   const recent=[],best=[null,null];
   function choose(type){
     mode=max(0,types.indexOf(type));
+    label.textContent=names[mode]+' ›';
     button.hidden=mode===3;
     marker.hidden=true;
     button.title=tips[mode]+' Tap for '+names[(mode+1)%3]+'.';
@@ -118,6 +121,8 @@ export function feedback(view){
       if(weight>2.8&&sum/weight>(target?.speed||0))best[side]={speed:sum/weight,angle:abs(bearing/weight)};
     }
     if(mode===3)return;
+    const reading=mode===0?round(mean.pull)+' N':mode===1?round(mean.drive)+' W':mean.vmg.toFixed(1)+' kt';
+    if(value.textContent!==reading)value.textContent=reading;
     ctx.clearRect(0,0,160,44);
     if(mode===0){
       field(s);

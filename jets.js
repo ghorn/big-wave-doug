@@ -24,7 +24,7 @@ export function makeJets(scene,uniforms){
       attribute vec3 velocity;
       attribute vec4 parcel;
       uniform float frameHeight;
-      uniform vec3 uSun;
+      uniform vec3 uSun,sprayFocus;
       varying vec4 props;
       varying vec3 axis;
       void main(){
@@ -39,6 +39,10 @@ export function makeJets(scene,uniforms){
         gl_PointSize=clamp(px,1.,120.);
         axis=vec3(speed<.001?vec2(1.,0.):vec2(flow.x,-flow.y)/speed,lengthM/parcel.x);
         float a=smoothstep(.45,1.9,-p.z)*(1.-smoothstep(34.,132.,-p.z));
+        vec3 ray=sprayFocus-cameraPosition;
+        vec3 view=position-cameraPosition;
+        float f=clamp(dot(ray,view)/max(.01,dot(ray,ray)),0.,1.);
+        a*=.14+.86*smoothstep(.37,1.1,length(view-f*ray));
         props=vec4(parcel.y*a*min(1.,px/axis.z),parcel.zw,max(0.,dot(uSun,normalize(position-cameraPosition))));
       }`,
     fragmentShader:daylight+`
