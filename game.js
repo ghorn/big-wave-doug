@@ -1,4 +1,5 @@
-import {$,focusGame} from './dom.js';
+/// <reference path="./globals.d.ts" />
+import {$,buttons,focusGame} from './dom.js';
 import {clamp} from './math.js';
 import {fixedStep} from './clock.js';
 import {readSetting,writeSetting} from './storage.js';
@@ -245,7 +246,8 @@ function show(type){
   // Resume / Quit actions, so an extra close button would duplicate one.
   $('close').hidden=!info;
   $('summary').hidden=!info&&!end&&!split;
-  document.querySelector('.sheetActions').hidden=info;
+  const actions=document.querySelector('.sheetActions');
+  if(actions instanceof HTMLElement)actions.hidden=info;
   $('result').hidden=info;
   $('record').hidden=!end||best<1;
   $('record').textContent=record;
@@ -349,8 +351,9 @@ function press(code,key){
 }
 window.addEventListener('keydown',e=>{
   if(screenView.blocked||e.altKey||e.metaKey||e.ctrlKey)return;
+  const target=e.target instanceof Element?e.target:document.body;
   const code=e.key==='Enter'||e.code==='NumpadEnter'?'Enter':e.code;
-  if(destinations.open||sheet.open&&e.target.closest('select')&&code!=='KeyP')return;
+  if(destinations.open||sheet.open&&target.closest('select')&&code!=='KeyP')return;
   if(code==='KeyL'){
     e.preventDefault();
     if(!e.repeat)polars.toggle();
@@ -368,16 +371,16 @@ window.addEventListener('keydown',e=>{
   }
   if(code==='KeyR'&&!e.repeat){e.preventDefault();reset();return}
   if(sheet.open){
-    if(code==='KeyP'||((code==='Enter'||code==='Space')&&!e.target.closest('button'))){
+    if(code==='KeyP'||((code==='Enter'||code==='Space')&&!target.closest('button'))){
       e.preventDefault();if(!e.repeat)resume();
     }
     return;
   }
-  if(code==='Enter'&&e.target.closest('button'))return;
+  if(code==='Enter'&&target.closest('button'))return;
   if(code==='Space'&&mode==='play'){
     // Respect a button focused with Tab. Pointer actions leave focus on
     // the scene, so a subsequent Space always controls the board.
-    if(e.target.closest('button:not([data-ride])'))return;
+    if(target.closest('button:not([data-ride])'))return;
     e.preventDefault();
     if(!e.repeat)press(code,'stance');
     return;
@@ -399,14 +402,14 @@ window.addEventListener('keydown',e=>{
 });
 window.addEventListener('keyup',e=>release(e.code));
 document.addEventListener('click',e=>{
-  if(mode==='play'&&!sheet.open&&(e.detail||e.pointerType)&&e.target.closest('nav button'))focusGame();
+  if(mode==='play'&&!sheet.open&&(e.detail||e.pointerType)&&e.target instanceof Element&&e.target.closest('nav button'))focusGame();
 });
 // Non-pointer activation (keyboard or assistive technologies).
 $('stance').onclick=e=>{
   if(!e.detail&&!e.pointerType&&mode==='play'&&!sheet.open&&!destinations.open){press('click','stance');release('click')}
 };
 multiTouchButtons(document.querySelectorAll('nav button,#flag,#gps,#rideSetup,#powerGauge'));
-const controls=document.querySelectorAll('[data-ride]');
+const controls=buttons(document,'[data-ride]');
 for(const b of controls){
   b.onpointerdown=e=>{
     if(e.button!==0||touchControls.matches&&b.parentElement.id==='stick')return;
@@ -485,19 +488,19 @@ function hud(){
     const onSheet=s.airNose&&!s.kick;
     const fore=onSheet?air.dot(s.airNose):air.x*Math.cos(s.turn)-air.z*Math.sin(s.turn);
     const cross=onSheet?air.dot(s.airAcross):-air.x*Math.sin(s.turn)-air.z*Math.cos(s.turn);
-    const wind=document.querySelector('.windDial svg');
+    const wind=document.querySelector('.windDial').querySelector('svg');
     wind.style.transform='rotate('+(-Math.atan2(cross,fore)*180/Math.PI*s.handedness)+'deg)';
-    wind.style.opacity=Math.hypot(fore,cross)<.05?0:1;
+    wind.style.opacity=Math.hypot(fore,cross)<.05?'0':'1';
     write('windSpeed',Math.round(air.length()/knot)+' kt');
     if(touch)write('sheetValue',Math.round(100*s.sheeting)+'%');
     $('flag').hidden=!s.wantStand;
     $('flag').setAttribute('aria-pressed',String(s.flagged));
-    $('flag').firstElementChild.hidden=s.flagged;
+    $('flag').querySelector('kbd').hidden=s.flagged;
     if(s.flagged)$('flag').removeAttribute('aria-keyshortcuts');
     else $('flag').setAttribute('aria-keyshortcuts','ArrowUp W');
     $('flag').lastElementChild.textContent=s.flagged?'Regrip':'Flag';
     $('sheetBar').title='Sheet '+Math.round(100*s.sheeting)+'%';
-    document.querySelector('#sheetBar i').style.width=(100*s.sheeting)+'%';
+    $('sheetBar').querySelector('i').style.width=(100*s.sheeting)+'%';
   }
   const charging=s.bailHold>.2;
   $('stance').hidden=fixedRider();

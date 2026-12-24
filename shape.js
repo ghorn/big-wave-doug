@@ -11,6 +11,7 @@ const fade=x=>(x=min(1,max(0,x)),x*x*x*(10+x*(6*x-15)));
 export const reflectionX=s=>132-s.travel-4.5*(s.t-1);
 // Both native kernels take this wave state in the same ABI order.
 // Only shape_section consumes the three trailing probe arguments.
+/** @param {typeof wasm.shape_section} kernel */
 export function stageWave(kernel,s,x=0,filtered=false,carrier=false){
   const b=activeBreak();
   kernel(b.index,b.width,b.rz,b.bank,b.bowl,b.pocket,b.focus??0,b.fade??0,

@@ -52,6 +52,7 @@ export function feedback(){
     writeSetting('doug.feedback',type);
     focusGame();
   };
+  /** @param {CanvasTextAlign} align */
   function text(x,y,label,color='#fff',size=13,align='left'){
     ctx.fillStyle=color;ctx.font='800 '+size+'px system-ui,sans-serif';
     ctx.textAlign=align;ctx.fillText(label,x,y);

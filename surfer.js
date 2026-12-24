@@ -1073,7 +1073,7 @@ export function createDoug(THREE,variant=0,tropical=false) {
       hand.children[0].morphTargetInfluences[0]=0;
     }
   }
-  function update({t=0,twist=0,separation=0,crouch=.5,lean=0,balance=null,brace=0,trim=0,legExtension=0,wipe=0,roll=0,pitch=0,stand=1,effort=0,stroke=0,grab=0,riding=false,turnInput=0,stance,sip=0,brake=0,glass}={}){
+  function update({t=0,twist=0,separation=0,crouch=.5,lean=0,balance=null,brace=0,trim=0,legExtension=0,wipe=0,roll=0,pitch=0,stand=1,effort=0,stroke=0,grab=0,riding=false,turnInput=0,stance=undefined,sip=0,brake=0,glass=undefined}={}){
     body.position.y=footLift=separation;
     if(float)return lounge({V,X,Y,Z,rotation,boneBetween,poseArm,atChest,smooth},rig,t,stroke,effort,turnInput,brake,sip,glass);
     if(swimmer)return swim(t,Math.max(0,Math.min(1,effort)),stroke,riding,turnInput);

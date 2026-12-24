@@ -328,6 +328,7 @@ function rideOut(s,r){
   }
 }
 
+/** @param {boolean|number} back Keyboard hold or fractional stick pressure. */
 export function ride(s,dt,steer,power,toggle=false,back=false){
   if(s.end)return;
   steer*=s.handedness;

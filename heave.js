@@ -160,7 +160,7 @@ function sample(s,q,pos,velocity,dt,finish){
     n.x,n.y,n.z,external?.x??0,(external?.y??0)+(s.legY||0),external?.z??0,e?.moment??0,
     p.x,p.y,p.z,v.x,v.y,v.z,s.turn,s.angular,q.angular);
   end('physics.step',start);
-  if(!finish)return {q};
+  if(!finish)return;
   const line={line:row,buoyancy:physics[39],planing:physics[40],righting:physics[41]};
   return {b,f,q,e,h,keel,vn,d,line,normal:physics[42],touch:physics[43],
     force:new V().fromArray(physics,44),alpha:physics[47],gap:physics[66]};
@@ -170,7 +170,8 @@ function integrate(s,start,dt){
   // Each call returns the integrated world coordinates in slots 48..58.
   // The JS chart is just the next nearest-surface projection's seed.
   const h=.5*dt;
-  const a=sample(s,{...start},s.position,s.velocity,dt,false).q;
+  const a={...start};
+  sample(s,a,s.position,s.velocity,dt,false);
   const mid={weather:a.weather,x:a.x+h*a.vx,a:a.a+h*a.va,t:a.t+h,
     vx:a.vx,va:a.va,turn:physics[57],angular:physics[58]};
   const w=sample(s,mid,new V().fromArray(physics,48),new V().fromArray(physics,51),dt,true);

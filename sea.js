@@ -584,10 +584,12 @@ export function makeSea(scene,land){
   // arrays after the batch, without an intermediate copy or per-point calls.
   const vertices=geom.attributes.position.count;
   const buffers=[];
-  for(const [name,ptr,width] of [
+  /** @type {[string,number,number][]} */
+  const channels=[
     ['jet',wasm.sea_jet(),2],['position',wasm.sea_xyz(),3],['normal',wasm.sea_normals(),3],
     ['field',wasm.sea_field(),4],['cap',wasm.sea_cap(),2],['hit',wasm.sea_hit(),3]
-  ]){
+  ];
+  for(const [name,ptr,width] of channels){
     const attribute=new T.BufferAttribute(new Float32Array(wasm.memory.buffer,ptr,vertices*width),width);
     geom.setAttribute(name,attribute);
     buffers.push(attribute);
@@ -618,6 +620,8 @@ export function makeSea(scene,land){
   const whitewater=makeWhitewater(scene,uniforms);
   const spill=makeSpill(scene,uniforms);
   // Art direction for each break, independent of the solver.
+  /** @typedef {[number,number,number]} Tint */
+  /** @type {Record<string,[sky:Tint,water:Tint,haze:number,wind:number,spill:number]>} */
   const styles={
     jaws:[[.94,1.012,1.075],[.74,.96,1.08],.046,.82,0],
     blacks:[[1.046,.989,.962],[.72,.85,.81],.12,.48,0],
@@ -675,7 +679,7 @@ export function makeSea(scene,land){
     const start=begin();
     sprayState(s);
     const layers=waterState?.mesh;
-    const count=wasm.sea_build(time,s.developed,spillFraction,region.meshPtr,region.offset,
+    const count=wasm.sea_build(time,s.developed,Boolean(spillFraction),region.meshPtr,region.offset,
       layers?.a||0,layers?.b||0,layers?.leftA||0,layers?.leftB||0,layers?.nx||0,layers?.f||0);
     columns.needsUpdate=true;
     for(const attribute of buffers)attribute.needsUpdate=true;

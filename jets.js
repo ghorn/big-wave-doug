@@ -10,9 +10,11 @@ export function makeJets(scene,uniforms){
   const source=new Float64Array(memory,wasm.fragments_source(),13*3);
   const g=new T.BufferGeometry();
   const attributes=[];
-  for(const [key,addr,size] of [
+  /** @type {[string,number,number][]} */
+  const channels=[
     ['position',wasm.fragments_xyz(),3],['velocity',wasm.fragments_velocity(),3],['parcel',wasm.fragments_tint(),4]
-  ]){
+  ];
+  for(const [key,addr,size] of channels){
     const attribute=new T.BufferAttribute(new Float32Array(memory,addr,count*size),size);
     attribute.setUsage(T.DynamicDrawUsage);
     attributes.push(attribute);

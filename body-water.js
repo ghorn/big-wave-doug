@@ -9,6 +9,10 @@ import {g} from './draft.js';
 const V=()=>new Vector3();
 const {min,max,sqrt,exp}=Math;
 
+/**
+ * @param {(point: Vector3, normal: Vector3, flow: Vector3, relative: Vector3,
+ *           impulse: number, radius: number) => void} [emit]
+ */
 export function bodyWater(doll,emit=()=>{}){
   const {hip,skull,ribs,particles,chains}=doll;
   const trunk=V(),u=V(),before=V(),surface=V(),tangent=V();

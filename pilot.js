@@ -63,7 +63,9 @@ let last;
 function copy(value){
   if(!value||typeof value!=='object')return value;
   if(value.isVector3)return value.clone();
-  if(ArrayBuffer.isView(value))return value.slice();
+  // Copy just the viewed range, even if the backing buffer is shared.
+  if(value instanceof DataView)return new DataView(value.buffer.slice(value.byteOffset,value.byteOffset+value.byteLength));
+  if(ArrayBuffer.isView(value)&&'slice' in value&&typeof value.slice==='function')return value.slice();
   if(Array.isArray(value))return value.map(copy);
   const out={};
   for(const key in value)out[key]=copy(value[key]);

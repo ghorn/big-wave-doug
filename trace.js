@@ -2,8 +2,8 @@
 // step of the current ride. No controls or state setters, no persistence.
 import {section} from './shape.js';
 import {energy} from './dynamics.js';
-export function sample(s,
-    steer,power,toggle=false,back=false){
+/** @param {boolean|number} back Keyboard hold or fractional stick pressure. */
+export function sample(s,steer,power,toggle=false,back=false){
   const {position:p,velocity:v}=s;
   // Keep the original local frame for replay. The shore frame uses
   // +X toward viewer right when looking seaward from the beach.

@@ -42,6 +42,7 @@ export function forecast(s,pressure,forward,back,steps,reuse=false){
   return peak;
 }
 
+/** @param {boolean|number} back Keyboard hold or fractional stick pressure. */
 export function assistedRail(s,command,forward,back=false){
   if(!command||!s.stand||s.stage==='down'||s.kick||s.backside){
     predictions.delete(s);

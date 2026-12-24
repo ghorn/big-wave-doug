@@ -107,7 +107,7 @@ function makeBird(maui){
   geo.setAttribute('position',attr);geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
   const bird=new T.Mesh(geo,new T.MeshStandardMaterial({side:T.DoubleSide,vertexColors:true,roughness:.86}));
   bird.frustumCulled=false;
-  bird.pose=(b,origin,opacity)=>{
+  function pose(b,origin,opacity){
     bird.position.set(b.x-origin.x,b.y,b.z-origin.z);
     bird.rotation.set(b.bank,-Math.atan2(b.dz,b.dx),0,'YXZ');
     bird.scale.setScalar(b.scale);
@@ -118,8 +118,8 @@ function makeBird(maui){
       attr.array[i+2]=r*cos(angle);
     }
     attr.needsUpdate=true;geo.computeVertexNormals();
-  };
-  return bird;
+  }
+  return Object.assign(bird,{pose});
 }
 export function makeFlock(group){
   const birds=[],shear=[];

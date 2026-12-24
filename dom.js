@@ -1,5 +1,7 @@
 // Look up the current element, including controls replaced by a menu render.
-/** @overload @param {'sheet'|'breaks'} id @returns {HTMLDialogElement} */
+/** @overload @param {'sheet'|'breaks'|'turnDevice'} id @returns {HTMLDialogElement} */
+/** @overload @param {'flowFrame'|'flowStyle'} id @returns {HTMLSelectElement} */
+/** @overload @param {`weather-${string}`} id @returns {HTMLInputElement} */
 /** @overload @param {'scene'} id @returns {HTMLCanvasElement} */
 /** @overload @param {string} id @returns {HTMLElement} */
 export function $(id){
@@ -9,4 +11,11 @@ export function $(id){
 // Return keyboard controls after a pointer action without moving the viewport.
 export function focusGame(){
   $('scene').focus({preventScroll:true});
+}
+
+// Select by tag as well as the data attribute. Only buttons participate
+// in keyboard navigation and pointer capture.
+/** @param {ParentNode} root @param {string} selector */
+export function buttons(root,selector){
+  return [...root.querySelectorAll('button'+selector)].filter(el=>el instanceof HTMLButtonElement);
 }

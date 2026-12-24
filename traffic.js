@@ -28,7 +28,7 @@ export function lineup(id,seed,tow=false){
   // for the drop. Nobody in this group paddles for the incoming swell.
   for(let i=0;i<n;i++){
     const flank=i%2?1:-1,row=i%4>1;
-    const x=flank*(3.71+(i<2?1.2:1.39)*r()+row*1.63+Math.floor(i/4)*4.46);
+    const x=flank*(3.71+(i<2?1.2:1.39)*r()+Number(row)*1.63+Math.floor(i/4)*4.46);
     const z=(row?-5.65:.96)+(row||i>1?3.3:2.21)*(r()-.5);
     // +X is the model nose. World forward is (cos a, 0, -sin a).
     // Line up for the shoreward drop (+Z), fanning toward the shoulders.
@@ -204,7 +204,8 @@ function helicopter(a){
       rot.rod(amber,xyz(.9),xyz(1),length*.021);
     }
     const blade=rot.mesh();
-    blade.position.set(...(tail?[-7.92,1.3,.325]:[0,1.855,0]));
+    if(tail)blade.position.set(-7.92,1.3,.325);
+    else blade.position.set(0,1.855,0);
     blade.rotation.order='ZXY';
     if(tail)blade.rotation.x=PI/2;
     body.add(blade);

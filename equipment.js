@@ -173,11 +173,17 @@ function towLoad(s,q,pos,velocity){
 export function equipment(s,q,b,f,pos,velocity,keel){
   const nose=f.line.clone().multiplyScalar(cos(q.turn)).addScaledVector(f.up,sin(q.turn));
   const across=f.up.clone().multiplyScalar(cos(q.turn)).addScaledVector(f.line,-sin(q.turn));
-  const e={nose,across,foil:V(),foilMoment:0,foilWet:0,roll:0,pitchMoment:0,
-    ...s.wing&&!s.driver?aero(s,velocity,nose,across,f.n):{wing:V()},
+  // The base loads are always present, even when the foil or wing is stowed.
+  // Optional readings only exist when their solver ran on this sample.
+  /** @type {Partial<ReturnType<typeof aero>> & {wing:Vector3}} */
+  const air=s.wing&&!s.driver?aero(s,velocity,nose,across,f.n):{wing:V()};
+  const base={nose,across,force:V(),moment:0,side:0,foil:V(),foilMoment:0,foilWet:0,roll:0,pitchMoment:0,
+    ...air,
     ...s.driver?towLoad(s,q,pos,velocity):{rope:null,towForce:V()}};
+  /** @type {typeof base & Partial<ReturnType<typeof hydro>>} */
+  const e=base;
   if(s.foil)Object.assign(e,hydro(s,q,b,f,velocity,keel,nose,across,e));
-  e.force=e.foil.clone().add(e.wing).add(e.towForce);
+  e.force.copy(e.foil).add(e.wing).add(e.towForce);
   // Move the sail's pressure centre across the mast as the rider banks.
   const ce=clamp(e.center??-.299,-.35,.28)+.15*s.edge*(s.wingTravel??1);
   e.moment=e.foilMoment+.24*e.towForce.dot(across)+ce*e.wing.dot(across);

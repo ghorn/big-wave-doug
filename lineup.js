@@ -25,7 +25,7 @@ export function makeLineup(el,onPick) {
   const cards=locals.map((data,i)=>{
     const b=document.createElement('button');
     b.className='rider';
-    b.dataset.rider=i;
+    b.dataset.rider=String(i);
     b.setAttribute('aria-label',[data.name,data.spot,data.board,data.feel].join(', '));
     b.innerHTML='<div class="portrait"><div class="disc"></div><canvas width="576" height="496" aria-hidden="true"></canvas><span class="check" aria-hidden="true">✓</span></div>'+
       '<strong>'+data.name+'</strong><small>'+data.feel+'</small>';

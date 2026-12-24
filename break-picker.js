@@ -1,4 +1,4 @@
-import {$} from './dom.js';
+import {$,buttons} from './dom.js';
 import {readSetting,writeSetting,readJSON,writeJSON} from './storage.js';
 import {makeLineup,locals} from './lineup.js';
 import {getSetup,setSetup,presets,defaultSetup,fixedRig,fixedLaunch,allowedLaunches,weatherBounds} from './conditions.js';
@@ -88,6 +88,7 @@ function importHeaveScores(url){
 const gearNames={body:'Bodysurf',boogie:'Boogie board',float:'Pool float',surf:'Surfboard',foil:'Hydrofoil',wing:'Wingfoil'};
 const launchNames={swim:'Swim in',paddle:'Paddle in',sail:'Wing start',tow:'Tow in'};
 const launchLabel=(gear,launch)=>gear==='float'?'Kick in':launchNames[launch];
+/** @type {Array<[keyof typeof weatherBounds, string, number, (value:number)=>string]>} */
 const sliders=[
   ['wind','Wind',1,n=>n+' kt'],
   ['angle','Blows toward',1,n=>['←','↖','↑','↗','→','↘','↓','↙'][(Math.round(n/45)+8)%8]+' '+n+'°'],
@@ -117,13 +118,13 @@ function update(site){
 export function makeBreakPicker({current,audition,onChange,temporaryRider=false}){
   const dialog=$('breaks'),confirm=$('confirmBreak'),close=$('cancelBreak');
   const conditions=$('weatherPresets');
-  const gears=[...dialog.querySelectorAll('[data-gear]')],launches=[...dialog.querySelectorAll('[data-launch]')];
+  const gears=buttons(dialog,'[data-gear]'),launches=buttons(dialog,'[data-launch]');
   // Hold a draft for each spot during browsing. Cancel and Escape never
   // change the active ride, settings or persistent records.
   const drafts=new Map();
   let selected,midRide,draft,weatherList=[];
-  const times=[...dialog.querySelectorAll('[data-time]')];
-  const feedbackModes=[...dialog.querySelectorAll('[data-feedback]')];
+  const times=buttons(dialog,'[data-time]');
+  const feedbackModes=buttons(dialog,'[data-feedback]');
   let initialFeedback,feedback;
   for(const b of feedbackModes)b.onclick=()=>{feedback=b.dataset.feedback;refresh()};
   const lineup=makeLineup($('lineup'),(i,activate)=>{audition(i);picked(activate)});
@@ -155,9 +156,9 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
 
   // Changing a page never commits an unseen rider or break. Keep the
   // current pick visible on entry, with the keyboard or after rotation.
-  const menus=Object.fromEntries([...dialog.querySelectorAll('[data-menu]')].map(b=>[b.dataset.menu,b]));
-  const home=$('setupHome'),back=$('setupBack'),footer=dialog.querySelector('.setupFooter');
-  const modes=[...dialog.querySelectorAll('[data-mode-choice]')];
+  const menus=Object.fromEntries(buttons(dialog,'[data-menu]').map(b=>[b.dataset.menu,b]));
+  const home=$('setupHome'),back=$('setupBack'),footer=dialog.querySelector('footer');
+  const modes=buttons(dialog,'[data-mode-choice]');
   const water=site=>site.open?'open':'break';
   // Changes to the other water type stay in the picker until Apply.
   // Keep site settings in their existing per-location drafts.
@@ -241,7 +242,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     // Keep Enter available to apply the draft after a click. If the
     // choice made no change, restore focus to the originating category.
     const next=fromPick&&!confirm.hidden?confirm:focus||back;
-    next.focus({preventScroll:true});
+    if(next instanceof HTMLElement)next.focus({preventScroll:true});
   }
   for(const [id,b] of Object.entries(menus))b.onclick=()=>panel(id);
   back.onclick=()=>panel('setup');
@@ -305,11 +306,11 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       site.shoreward?'Your split is measured toward shore.':'';
     if(site.open){
       const match=weatherList.findIndex(p=>sameWeather(p.weather,weather));
-      for(const button of conditions.children)button.setAttribute('aria-pressed',String(+button.dataset.preset===match));
+      for(const button of conditions.querySelectorAll('button'))button.setAttribute('aria-pressed',String(+button.dataset.preset===match));
       if(page==='weather')$('breakTitle').textContent=match<0?'Custom weather':'Weather';
       for(const [key,,,format] of sliders){
-        const input=$('weather-'+key),value=format(weather[key]);
-        input.value=weather[key];
+        const input=$(`weather-${key}`),value=format(weather[key]);
+        input.value=String(weather[key]);
         input.setAttribute('aria-valuetext',value);
         $('reading-'+key).textContent=value;
       }
@@ -345,7 +346,8 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     const row=document.createElement('label');
     row.htmlFor='weather-'+key;
     row.innerHTML='<span>'+label+'</span><input type="range" id="weather-'+key+'" min="'+min+'" max="'+max+'" step="'+step+'"><span id="reading-'+key+'"></span>';
-    row.querySelector('input').oninput=e=>{draft.weather[key]=e.target.valueAsNumber;refresh()};
+    const slider=row.querySelector('input');
+    slider.oninput=()=>{draft.weather[key]=slider.valueAsNumber;refresh()};
     $('weatherControls').append(row);
   }
   for(const b of gears)b.onclick=()=>{
@@ -406,6 +408,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     if(e.altKey||e.ctrlKey||e.metaKey)return;
     const key=e.code,enter=e.key==='Enter'||key==='NumpadEnter';
     const target=e.target;
+    if(!(target instanceof HTMLElement))return;
     if(!enter&&target.matches('input[type=range]'))return;
     if(key==='KeyB'||key==='KeyS'){
       e.preventDefault();
@@ -425,7 +428,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       return;
     }
     const rider=target.closest('.rider'),group=target.closest('.segment,#weatherPresets');
-    if(rider&&key==='ArrowUp'){
+    if(rider instanceof HTMLButtonElement&&key==='ArrowUp'){
       e.preventDefault();
       if(!e.repeat){
         if(!rider.matches('[aria-pressed=true]'))lineup.select(+rider.dataset.rider);
@@ -447,8 +450,8 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       if(group&&!target.matches('[aria-pressed=true]'))return;
       e.preventDefault();
       if(e.repeat)return;
-      if(rider?.matches('[aria-pressed=false]'))lineup.select(+rider.dataset.rider);
-      if(target.matches('.breakCard[aria-pressed=false]'))select(cards.indexOf(target));
+      if(rider instanceof HTMLButtonElement&&rider.matches('[aria-pressed=false]'))lineup.select(+rider.dataset.rider);
+      if(target instanceof HTMLButtonElement&&target.matches('.breakCard[aria-pressed=false]'))select(cards.indexOf(target));
       apply();
     }
   };

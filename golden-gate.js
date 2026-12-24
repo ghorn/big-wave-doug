@@ -24,7 +24,8 @@ function landscape(){
     positions.push(...a,...b,...c,...d);paint(hex,f,4);
     indices.push(i,i+1,i+2,i,i+2,i+3);
   }
-  const at=([x,z],y)=>[x,y,z];
+  /** @param {number[]} point Horizontal [x,z] coordinates in the launch frame. */
+  const at=(point,y)=>[point[0],y,point[1]];
   const axis=(x,z)=>[x,z];
   function block(x,z,y,w,d,h,color,frame=axis,roof=color){
     const corner=(a,b)=>frame(x+w*a/2,z+d*b/2);

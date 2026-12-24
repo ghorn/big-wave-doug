@@ -1,6 +1,7 @@
 const url = new URL('./ocean.wasm?v=dff472703fcf', import.meta.url);
 async function load() {
-    const imports = { math: Math };
+    const {sin, cos, floor, sqrt, ceil, exp, pow, hypot, atan2} = Math;
+    const imports = { math: {sin, cos, floor, sqrt, ceil, exp, pow, hypot, atan2} };
     let module;
     if (url.protocol === 'file:') {
         const fs = await import(String('node:fs/promises'));
@@ -14,7 +15,9 @@ async function load() {
             ? await WebAssembly.instantiateStreaming(response, imports)
             : await WebAssembly.instantiate(await response.arrayBuffer(), imports);
     }
-    return module.instance.exports;
+    // WebAssembly exposes untyped exports. native/types.mjs checks the
+    // Rust declarations against the compiled module, including arity.
+    return /** @type {import('./native/ocean.js').Ocean} */ (module.instance.exports);
 }
 const params = new URLSearchParams(globalThis.location?.search);
 const profile = params.has('timings');

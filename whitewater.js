@@ -18,7 +18,10 @@ export function makeWhitewater(scene,uniforms){
   const p=geometry.attributes.position;
   const foam=new T.BufferAttribute(new Float32Array(4*p.count),4);
   geometry.setAttribute('foam',foam);
-  for(const a of [p,foam,geometry.attributes.normal])a.setUsage(T.DynamicDrawUsage);
+  for(const a of [p,foam,geometry.attributes.normal]){
+    const buffer=a instanceof T.InterleavedBufferAttribute?a.data:a;
+    buffer.setUsage(T.DynamicDrawUsage);
+  }
   const mat=new T.ShaderMaterial({side:T.DoubleSide,uniforms,
     transparent:true,depthWrite:true,forceSinglePass:true,
     vertexShader:`
