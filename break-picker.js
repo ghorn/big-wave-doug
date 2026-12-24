@@ -321,7 +321,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       body?(touch?'Push up to swim. Keep holding to glide at speed.':'Hold ↑ to swim. Keep holding to glide at speed. No Space needed.') :
       rider.bodyboard?'Hold '+(touch?'Kick':'↑')+' for about 4–7 seconds. Tap '+(touch?'Grip':'Space')+' to grab the rails. Tap again to loosen your grip. Hold to bail.':
       (tow?'Let the ski build speed. '+(touch?'Tap Release tow. ':'Tap Space to release. '):'')+
-      (wing?(touch?'Pull down for power, tap down to pump or push up to ease. Tap Flag to surf.':'Hold ↓ for power. Use ↑ to ease and G to flag.'):
+      (wing?(touch?'Down pumps, up eases. Tap Flag to surf. Pull down to grab.':'Hold ↓ for power. ↑ eases, G flags, ↓ grabs and pumps.'):
         'Turn '+(right?'right':'left')+' down the line.');
     $('setupGuide').textContent=gear==='foil'?'Build speed for lift. Ease into turns to keep flying.':
       site.shoreward?'Your split is measured toward shore.':'';

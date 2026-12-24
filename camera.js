@@ -44,7 +44,7 @@ function wingCamera(camera){
     if(cut)turn=s.turn;
     turn+=Math.atan2(Math.sin(s.turn-turn),Math.cos(s.turn-turn));
     const course=track(turn,dt,cut);
-    const tack=side(windSide||1,dt,cut);
+    const tack=side(windSide??1,dt,cut);
     const range=(profile?5.55:wide?9.1:5.9)*(1+.48*narrow);
     const bearing=course+tack*(profile?1.15:.19-.062*narrow);
     const ahead=profile?.46:range*.59;
@@ -100,7 +100,7 @@ export function ridingCamera(camera){
       const course=yaw(s.turn,dt,cut);
       const low=s.foil&&!preview;
       const angle=mode===2?1.3:mode===1?.46:.76;
-      const side=s.wing?shoulder((windSide||1)*angle,dt,cut):
+      const side=s.wing?shoulder((windSide??1)*angle,dt,cut):
         low?angle:mode===2?1.3:mode===1?.17:.39;
       // The float sits low. The shoulder view looks back over the
       // drink side to show her expression and the sip.

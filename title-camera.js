@@ -90,7 +90,7 @@ export function titleCamera(canvas,enabled){
     hand=s.handedness;
     let angle=mode===1?-.98:wide?.63:.90;
     if(s.open){
-      const bearing=s.turn+3.5+(s.wing?wingSide||s.wingSide||1:1)*(mode===1?.29:wide?.56:1.3);
+      const bearing=s.turn+3.5+(s.wing?wingSide??s.wingSide??1:1)*(mode===1?.29:wide?.56:1.3);
       angle=bearing-Math.PI/2;
       if(lastAngle!==undefined){
         const d=angle-lastAngle;

@@ -22,33 +22,11 @@ const blend=x=>(x=unit(x),x*x*(3-2*x));
 // frame. The unreflected deck's +Z is its RIGHT. Only after that sign
 // change do we apply the rider/canvas reflection. In the rig, +Z is
 // the chest side for right foot forward, -Z for left foot forward.
-// This pose controller never changes a load or the rider's trajectory.
+// The fixed-step rider controller owns the exchange, even on skipped
+// frames. The renderer just reflects it into the deck's coordinates.
 export function wingStance(){
-  let run,at,side,tack,feet,step,waiting;
-  return s=>{
-    if(!s.wing){run=null;return}
-    const air=s.apparentVector;
-    const across=s.airAcross?air.dot(s.airAcross):-air.x*sin(s.turn)-air.z*cos(s.turn);
-    const reset=run!==s||s.t<at,dt=reset?0:s.t-at;
-    run=s;at=s.t;
-    // Keep the last side when sailing nearly straight through the wind.
-    // Use the air directly on a preview or while the tow has the load.
-    if(reset)side=abs(across)>.05?sign(across):s.handedness;
-    else if(!s.rope&&s.stand>.45&&abs(across)>max(.55,.065*air.length()))side=sign(across);
-    const target=side*s.handedness;
-    if(reset||s.stand<.45){tack=feet=step=target;waiting=0}
-    else{
-      // Swap hands overhead. Finish the carve toeside before walking
-      // the rear foot forward and the old front foot back. A short
-      // reversal or a flagged sail should not provoke a shuffle.
-      tack+=max(-3.45*dt,min(3.45*dt,target-tack));
-      const settled=s.stand>.98&&!s.rope&&!s.flagged&&abs(s.edge)<.29&&abs(s.angular)<.48;
-      waiting=target!==step&&settled&&tack*target>.78?waiting+dt:0;
-      if(waiting>.23){step=target;waiting=0}
-      feet+=max(-2.75*dt,min(2.75*dt,step-feet));
-    }
-    return {side,tack,feet};
-  };
+  return s=>s.wing?{side:s.wingTravel,tack:s.wingTravel*s.handedness,
+    feet:s.footSide*s.handedness}:undefined;
 }
 
 // Combine the fabric panels, tubing, stitched seams and board graphics
@@ -222,7 +200,7 @@ function windWing(scene){
 // place the wrists and elbows without stretching either arm. The local
 // +Y points along each bone and the curled finger contacts are offset
 // from the wrist by the dimensions of the existing hand mesh.
-function grip(rig,center,axis,pull,spacing,swap,yaw,only=0,free=0){
+function grip(rig,center,axis,pull,spacing,swap,yaw,only=0,free=0,exchange=false){
   const {chest,limbs}=rig;
   const restTurn=free?chest.quaternion.clone().invert():null;
   chest.rotateY(yaw);
@@ -233,8 +211,15 @@ function grip(rig,center,axis,pull,spacing,swap,yaw,only=0,free=0){
   const mid=shoulders[0].clone().lerp(shoulders[1],.5);
   center.add(mid);
   const released=s=>s===sign(free)?0:abs(free);
-  const offsets=limbs.map(({s})=>axis.clone().multiplyScalar(s*spacing*swap)
-    .addScaledVector(plane,-.075).addScaledVector(thumb,-.03+.048*s*(1-abs(swap))));
+  // Exchange hands in sequence. The incoming hand catches the front
+  // handle next to the outgoing one before that hand reaches aft.
+  const offsets=limbs.map(({s})=>{
+    const aft=exchange?blend((-s*swap-.08)/.92):0;
+    const together=exchange?1-blend(abs(swap)):0;
+    const x=exchange?spacing*(1-2*aft)+.055*s*together:s*spacing*swap;
+    return axis.clone().multiplyScalar(x)
+      .addScaledVector(plane,-.075-.07*sin(PI*aft)).addScaledVector(thumb,-.03+.048*s*together);
+  });
   // Leave flex in both elbows so a hand changing grip overhead can
   // pass the head without driving the upper arm through it.
   const reach=.485+.079*(1-abs(swap));
@@ -261,6 +246,12 @@ function grip(rig,center,axis,pull,spacing,swap,yaw,only=0,free=0){
     const pole=root.clone().sub(mid).multiplyScalar(4);
     pole.y-=.46;
     pole.addScaledVector(root.clone().sub(rig.head.position),12);
+    if(exchange){
+      // Keep the trailing elbow low, behind the ribs, so shortening the
+      // shoulder-to-grip distance is a curl instead of a raised elbow.
+      const rear=blend(-s*swap)*(1-abs(free));
+      pole.lerp(V(-1,-.55,.22*swap).normalize().multiplyScalar(5),rear);
+    }
     pole.addScaledVector(chord,-pole.dot(chord)).normalize();
     const along=(length*length+.308**2-.266**2)/(2*length);
     const elbow=root.clone().addScaledVector(chord,along)
@@ -275,22 +266,34 @@ function grip(rig,center,axis,pull,spacing,swap,yaw,only=0,free=0){
   return center.add(rig.body.position);
 }
 
+// Desired wrists in deck coordinates, relative to their own shoulders.
+// Solve the rigid strut between them, keeping the front wrist as anchor.
+// The remaining distance error goes to the back hand, not arm stretch.
+function rearPull(rig,twist,side,stroke){
+  const shoulders=V(.418*side,0,0).applyAxisAngle(Y,twist).applyQuaternion(rig.chest.quaternion);
+  const front=V(.165-.035*stroke,.224-.017*stroke,side*(.377-.018*stroke));
+  const rear=V(.130-.055*stroke,.093-.18*stroke,side*(.442-.225*stroke));
+  const axis=front.clone().sub(rear).add(shoulders).normalize();
+  return {anchor:front.addScaledVector(shoulders,.5),axis};
+}
+
 const wingNeutral=new T.Quaternion();
 function flyWing(s,rig,cloth,tack,flag,hand,vane){
   const {wing,focus}=cloth;
-  const sheet=unit(s.sheeting??.5),pull=s.handPull||0,stroke=(s.pullRate||0)/3.68;
+  const sheet=unit(s.sheeting??.5),pull=unit(s.handPull||0);
   const {group}=rig;
   const change=blend(flag/.32);
-  const swap=(blend((tack+.33)/.66)*2-1)*(1-change)+change*hand;
+  const swap=max(-1,min(1,tack/.49))*(1-change)+change*hand;
   // Feather the canopy overhead as the hands change sides in a gybe.
   const held=s.rope?1:s.releasedAt?1-blend((s.elapsed-s.releasedAt)/.46):0;
-  const pitch=(1-held)*(.181+.13*(1-sheet)-.068*stroke)+.10*held+.022*sin(2*s.t);
-  const yaw=tack*(1-held)*(.32-.55*sheet);
+  const pitch=(1-held)*.21+.10*held+.022*sin(2*s.t);
+  const yaw=tack*(1-held)*.18;
   // Carry the wing higher until the hull lifts clear. The arms also
   // counter some of the deck bank. This is pose, not a tip collision.
   const low=1-blend((s.gap||0)/.4);
   const level=!s.open&&s.foilWet?.92*s.foilBank*group.scale.z:0;
-  const roll=level+tack*((1-held)*(.32+(.46-.14*low)*sheet+.045*stroke)+.155*held);
+  const clearance=s.open?(.052+.144*blend(abs(s.edge||0)/.48))*pull:0;
+  const roll=level+tack*((1-held)*(.53-.11*low+.095*sheet-clearance)+.155*held);
   wing.scale.set(1,1,1);
   wing.rotation.set(roll,yaw,pitch,'YZX');
   if(s.open){
@@ -304,6 +307,14 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane){
     const tilt=2*Math.acos(min(1,correction.w));
     correction.slerp(wingNeutral,1-min(.91,(PI/6)/max(tilt,1e-6)));
     wing.quaternion.premultiply(correction);
+  }
+  const twist=(1-held)*(1.04-1.18*tack*(1-change)-.46*change*hand)+.88*held;
+  const weight=blend((abs(tack)-.37)/.50)*(1-change)*(1-held);
+  const pump=weight&&rearPull(rig,twist,sign(tack),pull);
+  if(pump){
+    const from=X.clone().applyQuaternion(wing.quaternion);
+    const align=new T.Quaternion().setFromUnitVectors(from,pump.axis);
+    wing.quaternion.premultiply(align.slerp(wingNeutral,1-weight));
   }
   const feather=blend((flag-.13)/.87);
   if(feather){
@@ -319,11 +330,13 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane){
   }
   const axis=X.clone().applyQuaternion(wing.quaternion),normal=Y.clone().applyQuaternion(wing.quaternion);
   const overhead=1-tack*tack;
-  // Drive back and down with both hands. Recover higher, with the
-  // wing pitched to spill air. IK limits the reach of each wrist.
-  const reach=V(.37-.25*pull+.09*overhead,
-    .55+.095*overhead-(.21+(.16-.09*low)*sheet+.055*stroke+.13*abs(s.edge))*tack*tack,
-    tack*(.49-.128*pull+.27*abs(s.edge)-.018*stroke));
+  const reach=V(.37-.48*overhead,.55+.23*overhead-.21*tack*tack,tack*.49);
+  if(pump){
+    // Subtract the grip location and wrist offsets used by grip().
+    pump.anchor.addScaledVector(axis,-.248).addScaledVector(normal,.075)
+      .addScaledVector(V().crossVectors(axis,normal),.03);
+    reach.lerp(pump.anchor,weight);
+  }
   const upright=blend((s.stand-.45)/.49);
   const beside=V(-.12,-.197-min(.45,s.keel||0),tack*2.19);
   if(s.rope){
@@ -338,8 +351,7 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane){
     // The base torso already has about .53 rad of yaw. Bring the
     // sternum and shoulder line around with the handles, then let the
     // free arm relax when flagging instead of twisting behind the back.
-    const twist=(1-held)*(1.04-1.18*tack*(1-change)-.46*change*hand)+.88*held;
-    const point=grip(rig,reach,axis,normal,.248*(1-feather),swap,twist,0,change*hand);
+    const point=grip(rig,reach,axis,normal,.248*(1-feather),swap,twist,0,change*hand,true);
     point.addScaledVector(axis,-.808*feather);
     wing.position.lerpVectors(beside,point,upright);
   }else wing.position.copy(beside);
@@ -495,7 +507,7 @@ export function gearArt(scene,mesh){
         const a=heading-vane,rate=min(11,2*hypot(x,z));
         vane+=Math.atan2(sin(a),cos(a))*(1-Math.exp(-rate*dt));
       }
-      flag=unit(flag+(s.flagged&&!s.rope?1:-1)*dt/.52);
+      flag=s.flagFraction;
       flyWing(s,rig,canopy,tack,flag,hand,vane);
     }else{
       if(canopy){canopy.wing.visible=false;canopy.marks.hide()}

@@ -9,6 +9,8 @@ export function sample(s,steer,power,toggle=false,back=false){
   // +X toward viewer right when looking seaward from the beach.
   const hand=s.handedness,r=section(0,s,true);
   return {t,stage,end,hand,deckG:s.deckG,negativeTime:s.negativeTime,footGap:s.footGap,footSpeed:s.footSpeed,replant:s.replant,body:s.body,bodyboard:s.bodyboard,float:!!s.float,sip:s.sip||0,glass:s.glass?Array.from(s.glass):undefined,brake:s.brake||0,lead:s.lead,timeOfDay:s.timeOfDay,open:s.open,foil:s.foil,wing:s.wing,tow:s.tow,rope:s.rope?{...s.rope}:null,
+    wingSide:s.wingSide,wingTravel:s.wingTravel,footSide:s.footSide,changeTime:s.changeTime,gripPower:s.gripPower,
+    flagFraction:s.flagFraction,handPull:s.handPull,pullRate:s.pullRate,pumpPower:s.pumpPower,handForce:s.wingNewtons?.length()||0,
     sheeting:s.sheeting,pump:s.pump,foilWet:s.foilWet,foilDepth:s.foilDepth,foilLift:s.foilLift,foilBank:s.foilBank,
     impact:s.impact?{...s.impact}:null,flagged:s.flagged,air:s.apparentVector.toArray(),leeway:s.leeway,foilPitch:s.foilPitch,sections:s.foilSections,
     foilForward:s.foilForward,foilStall:s.foilStall,ventilation:s.ventilation,foilPitchRate:s.foilPitchRate,

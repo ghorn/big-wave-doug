@@ -105,7 +105,12 @@ export function makeRide(preview=false,board={turn:1,drag:1,paddle:1},launchStat
     s.keel=-s.sink;
     if(open)s.position.y=seaHeight(0,0,0,weather)+s.keel;
   }
-  if(wing)updateWind(s);
+  if(wing){
+    updateWind(s);
+    const side=Math.sign(-sin(s.turn+weather.angle*Math.PI/180))||s.handedness;
+    Object.assign(s,{wingSide:side,wingTravel:side,footSide:side,footTarget:side,
+      gripPower:1,flagFraction:0,changeTime:0,footWait:0,grabPump:0});
+  }
   return s;
 }
 function updateWind(s){
@@ -413,7 +418,7 @@ function guidance(s,steer,power){
   if(s.rope&&!s.legacy)return s.driver&&s.elapsed<s.driver.duration?'Building speed · Space releases':'Space to release the line';
   if(s.rope)return s.elapsed<1.6?'Towed in · Space to release':s.rope.tension<5?'Slack line · Space to release':'Space to release the line';
   if(s.handleLost&&s.elapsed-s.releasedAt<1.3)return s.handleLost+' · Line released';
-  if(s.wing&&s.wantStand&&s.flagged)return 'Wing flagged · G to regrip';
+  if(s.wing&&s.wantStand&&s.flagged)return 'Wing flagged · ↓ or G to regrip';
   if(s.open&&s.wantStand){
     if(s.wing){
       if(!s.weather.wind)return 'No wind · Change conditions in the spot menu';

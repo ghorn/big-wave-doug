@@ -14,18 +14,40 @@ const {cos,sin,abs,max,min,exp,PI,hypot}=Math;
 const V=(...a)=>new Vector3(...a);
 const clamp=(x,l,h)=>max(l,min(h,x));
 
+// Keep hands, feet and canopy authority on one simulation clock. Use
+// horizontal crossflow here so a pitching deck cannot initiate a tack.
+function transfer(s,dt){
+  const a=s.apparentVector,cross=-a.x*sin(s.turn)-a.z*cos(s.turn);
+  const active=s.stand>.45&&!s.driver;
+  const settled=s.stand>.98&&abs(s.edge)<.29&&abs(s.angular)<.48&&!s.kick&&!s.footGap;
+  wasm.foil_transfer(dt,s.turn+s.weather.angle*PI/180,s.weather.wind*knot,cross,
+    active,s.flagged&&!s.driver,s.wingSide,s.changeTime,s.wingTravel,s.flagFraction,
+    s.footSide,s.footTarget,s.footWait,settled,s.gripPower);
+  s.wingSide=loadBuffer[0];s.changeTime=loadBuffer[1];s.wingTravel=loadBuffer[2];
+  s.flagFraction=loadBuffer[3];s.footSide=loadBuffer[4];s.footTarget=loadBuffer[5];
+  s.footWait=loadBuffer[6];s.gripPower=loadBuffer[7];
+}
+
 export function controls(s,dt,power,back){
   if(!s.wing)return;
   // A tap commands one loaded pull. A hold leaves the wing sheeted
   // until release. Let a short recovery limit the next stroke length.
-  const live=s.wantStand&&s.stand>.4&&!power&&!s.flagged&&!s.driver;
-  if((back&&!s.backHeld)||s.pullTime>0)s.strokeTime=.305;
+  const fresh=(back&&!s.backHeld)||s.pullTime>0;
   s.pullTime=0;s.backHeld=back;
+  const available=s.wantStand&&!s.driver;
+  if(fresh&&available&&s.flagged)s.flagged=false;
+  transfer(s,dt);
+  // Buffer one tap through the reach for the rear handle. Holding ↓
+  // through G is not a fresh stroke. Ease, flag or sit to cancel.
+  if(!available||power||s.flagged)s.grabPump=0;
+  else s.grabPump=fresh?1.45:max(0,s.grabPump-dt);
+  const live=available&&s.stand>.4&&!power&&!s.flagged&&s.flagFraction<.16&&s.gripPower>.17;
+  if(live&&s.grabPump>0){s.strokeTime=.305;s.grabPump=0}
   const pull=live&&(back||s.strokeTime>0);
   s.strokeTime=live?max(0,(s.strokeTime||0)-dt):0;
   // The exact critically damped update preserves both position and
   // velocity across input reversals. No repeated kicks while held.
-  const q=s.handPull||0,v=s.handSpeed||0,t=+pull,k=10;
+  const q=s.handPull||0,v=s.handSpeed||0,t=pull?s.gripPower:0,k=10;
   const j=v+k*(q-t),decay=exp(-k*dt);
   s.handPull=t+(q-t+j*dt)*decay;
   s.handSpeed=(v-k*j*dt)*decay;
@@ -35,12 +57,12 @@ export function controls(s,dt,power,back){
   // during a short forward reach. Ease deliberately to unload it fully.
   const rest=live?.29:0;
   s.trimSheet=rest+((s.trimSheet??.29)-rest)*exp(-8*dt);
-  const target=pull?1:0,w=pull?12:live?3.4:12;
+  const target=t,w=pull?12:live?3.4:12;
   const b=(s.sheetBend||0)-target,u=s.sheetSpeed||0,c=u+w*b,r=exp(-w*dt);
   s.sheetBend=clamp(target+(b+c*dt)*r,0,1);
   s.sheetSpeed=(u-w*c*dt)*r;
   if(s.sheetBend===0||s.sheetBend===1)s.sheetSpeed=0;
-  s.sheeting=s.trimSheet+(1-s.trimSheet)*(.64*s.sheetBend+.36*s.handPull);
+  s.sheeting=s.gripPower*(s.trimSheet+(1-s.trimSheet)*(.64*s.sheetBend+.36*s.handPull));
 }
 
 const loadBuffer=new Float64Array(wasm.memory.buffer,wasm.foil_ptr(),32);
@@ -49,7 +71,7 @@ export function aero(s,velocity,nose,across,up){
   velocity.toArray(loadBuffer,0);nose.toArray(loadBuffer,3);
   across.toArray(loadBuffer,6);up.toArray(loadBuffer,9);
   wasm.foil_aero(w.angle*PI/180,w.wind*knot,s.board?.kg||mass,s.stand,
-    !!s.flagged,s.pullRate||0,s.sheeting,s.wingSide??0);
+    !!s.flagged,s.pullRate||0,s.sheeting,s.wingSide,s.gripPower);
   return {wing:V().fromArray(loadBuffer),wingSide:loadBuffer[3]||s.wingSide,apparent:loadBuffer[4],
     wingNewtons:V().fromArray(loadBuffer,5),pumpPower:loadBuffer[8]};
 }
@@ -137,7 +159,7 @@ export function equipment(s,q,b,f,pos,velocity,keel){
   if(s.foil)Object.assign(e,hydro(s,q,b,f,velocity,keel,nose,across,e));
   e.force=e.foil.clone().add(e.wing).add(e.towForce);
   // Move the sail's pressure centre across the mast as the rider banks.
-  const ce=clamp(e.center??-.299,-.35,.28)+.15*s.edge*(e.wingSide||1);
+  const ce=clamp(e.center??-.299,-.35,.28)+.15*s.edge*(s.wingTravel??1);
   e.moment=e.foilMoment+.24*e.towForce.dot(across)+ce*e.wing.dot(across);
   e.roll-=1.25*e.wing.dot(across)+.89*e.towForce.dot(across);
   e.pitchMoment+=ce*e.wing.dot(f.n)-1.25*e.wing.dot(nose)+
