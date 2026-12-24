@@ -18,6 +18,8 @@ export function foilPrint(){
   texture.colorSpace=SRGBColorSpace;
   texture.anisotropy=4;
   const layers=[];
+  // Keep the telltale material bound across rider and gear changes.
+  const threads=Object.fromEntries(['ink','mid','light','accent'].map(k=>[k,{value:new Color()}]));
   let active;
   function mapUV(uv,dye,p){
     if(dye==='sail')uv.push((512+280*p.z)/1024,1-(233-280*p.x)/1024);
@@ -35,6 +37,7 @@ export function foilPrint(){
     const [ink,mid,accent,light]=palettes[name]||palettes['Uncle Doug'];
     const dyes={ink,mid,accent,light,carbon:'#0d1825',slate:'#264662'};
     const rgb=Object.fromEntries(Object.entries(dyes).map(([k,value])=>[k,new Color(value)]));
+    for(const key in threads)threads[key].value.copy(rgb[key]);
     for(const {color,yarns} of layers){
       yarns.forEach((key,i)=>rgb[key]?.toArray(color.array,3*i));
       color.needsUpdate=true;
@@ -42,7 +45,7 @@ export function foilPrint(){
     paint(atlas.getContext('2d'),name,dyes);
     texture.needsUpdate=true;
   }
-  return {texture,mapUV,attach,dress};
+  return {texture,mapUV,attach,dress,threads};
 }
 
 function paint(c,name,{ink,mid,accent,light}){

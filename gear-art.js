@@ -185,7 +185,7 @@ function windWing(scene,print){
   const sail=cloth.mesh(),spars=frame.mesh(),windows=film.mesh({transparent:true,opacity:.28,depthWrite:false});
   sightline(sail,focus);sightline(spars,focus);
   wing.add(sail,spars,windows);
-  return {wing,focus,marks:windMarks(scene,roots),up:V(),correction:new T.Quaternion()};
+  return {wing,focus,marks:windMarks(scene,roots,print.threads),up:V(),correction:new T.Quaternion()};
 }
 
 // Solve a single common bar position within both shoulders' reach, then

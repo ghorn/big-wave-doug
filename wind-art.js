@@ -13,7 +13,7 @@ export function airVelocity(w,out){
 // These short streamers are exaggerated for visibility. Their mean
 // direction shows free-stream apparent wind plus a little droop under
 // gravity. There is no boundary layer / flow separation solver here.
-export function windMarks(scene,roots){
+export function windMarks(scene,roots,threads){
   const n=14,lines=5,stride=2*(n+1),count=lines*stride;
   const attr=dim=>new T.BufferAttribute(new Float32Array(count*dim),dim).setUsage(T.DynamicDrawUsage);
   const geo=new T.BufferGeometry(),xyz=attr(3),along=attr(3),style=attr(4),tri=[];
@@ -27,6 +27,7 @@ export function windMarks(scene,roots){
   // Extrude across the projected tangent, so a turn or a change of
   // tack never presents a paper-thin edge to the camera.
   const mesh=new T.Mesh(geo,new T.ShaderMaterial({
+    uniforms:threads,
     side:T.DoubleSide,transparent:true,depthWrite:false,forceSinglePass:true,
     vertexShader:`
       attribute vec3 along;
@@ -43,6 +44,7 @@ export function windMarks(scene,roots){
         gl_Position=projectionMatrix*p;
       }`,
     fragmentShader:`
+      uniform vec3 ink,mid,light,accent;
       varying vec4 line;
       void main(){
         float d=abs(line.y),s=line.x;
@@ -51,9 +53,13 @@ export function windMarks(scene,roots){
           vec3 tint=mix(vec3(.32,.85,.98),vec3(1.),core);
           gl_FragColor=vec4(tint,line.w*(.39+.43*core)*(1.-d)*(1.-s)*(1.-.58*s));
         }else{
-          vec3 tint=s<.14||s>.68&&s<.82 ? vec3(1.,.99,.37) : vec3(1.,.22,.045);
-          tint=mix(tint,vec3(.25,.063,.092),smoothstep(.49,.94,d));
+          // Bright binding and center stripe, with a dark stitched edge.
+          vec3 tint=mix(light,mid,smoothstep(.08,.11,s));
+          tint=mix(tint,light,smoothstep(.37,.40,s));
+          tint=mix(tint,accent,smoothstep(.62,.65,s));
+          tint=mix(tint,ink,smoothstep(.52,.88,d));
           gl_FragColor=vec4(tint,line.w*(1.-smoothstep(.83,1.,d)));
+          #include <colorspace_fragment>
         }
       }`
   }));
