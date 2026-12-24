@@ -1,4 +1,4 @@
-import {makeLineup,locals} from './lineup.js';
+import {makeLineup,locals,riderIndex} from './lineup.js';
 import {getSetup,setSetup,presets,defaultSetup,fixedLaunch} from './conditions.js';
 import {breaks,activeBreak,setBreak,courseLength} from './breaks.js';
 const $=id=>document.getElementById(id);
@@ -444,7 +444,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     let last;
     try{last=JSON.parse(localStorage.getItem('doug.last.'+other))}catch{}
     const site=breaks.find(b=>water(b)===other&&b.id===last?.[0])||breaks.find(b=>water(b)===other);
-    const index=locals.findIndex(r=>r.name===last?.[1]);
+    const index=riderIndex(last?.[1]);
     choices.set(other,{site,index:index<0?current():index});
     dialog.dataset.focus=focus;
     lineup.prepare(current());

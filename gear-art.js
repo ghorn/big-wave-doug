@@ -202,6 +202,10 @@ function windWing(scene){
 // from the wrist by the dimensions of the existing hand mesh.
 function grip(rig,center,axis,pull,spacing,swap,yaw,only=0,free=0,exchange=false){
   const {chest,limbs}=rig;
+  // Handle spacing is specified in board metres. The reach solver
+  // operates in the rider’s joint space.
+  const size=rig.body.scale.x;
+  spacing/=size;
   const restTurn=free?chest.quaternion.clone().invert():null;
   chest.rotateY(yaw);
   if(restTurn)restTurn.premultiply(chest.quaternion);
@@ -263,7 +267,7 @@ function grip(rig,center,axis,pull,spacing,swap,yaw,only=0,free=0,exchange=false
     hand.quaternion.slerp(new T.Quaternion().setFromRotationMatrix(basis.makeBasis(axis,plane,thumb)),1-rest);
     hand.children[0].morphTargetInfluences[0]=1-rest;
   }
-  return center.add(rig.body.position);
+  return center.multiplyScalar(size).add(rig.body.position);
 }
 
 // Desired wrists in deck coordinates, relative to their own shoulders.
@@ -359,7 +363,7 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane){
   if(wing.parent!==group)group.add(wing);
   rig.windGrip=wing;
   wing.visible=true;
-  focus.copy(rig.chest.position).add(rig.body.position).addScaledVector(Y,.22);
+  focus.copy(rig.chest.position).multiplyScalar(rig.body.scale.x).add(rig.body.position).addScaledVector(Y,.22);
   group.localToWorld(focus);
   cloth.marks.draw(s,wing,group.position,s.apparentVector,upright);
 }

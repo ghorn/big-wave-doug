@@ -4,7 +4,7 @@ import {makeStick,screenMode,multiTouchButtons} from './touch.js';
 import {makeGPS} from './gps.js';
 import {knot,getSetup,recordSuffix} from './conditions.js';
 import {releaseTow} from './equipment.js';
-import {locals} from './lineup.js';
+import {locals,riderIndex} from './lineup.js';
 import {assistedRail,softRail} from './steering.js';
 import {sheetPages} from './sheet-pages.js';
 import {titleCamera} from './title-camera.js';
@@ -52,13 +52,13 @@ const held=id=>[...inputs.values()].includes(id);
 let surfer=3;
 try{
   const saved=localStorage.getItem('doug.surfer');
-  const index=locals.findIndex(rider=>rider.name===saved);
+  const index=riderIndex(saved);
   if(index>=0)surfer=index;
 }catch{}
 // Like ?spot=, a shared rider link applies only to this visit.
 const link=new URL(location.href);
 const riderName=link.searchParams.get('surfer')?.toLowerCase();
-const linkedRider=locals.findIndex(r=>r.name.toLowerCase()===riderName);
+const linkedRider=riderIndex(riderName);
 if(linkedRider>=0){
   surfer=linkedRider;
   link.searchParams.delete('surfer');

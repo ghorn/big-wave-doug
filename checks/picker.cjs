@@ -153,7 +153,7 @@ async function check(browser,width,height,touch){
     await setOption('gear','foil',['surf','foil','wing']);
     await setOption('launch','tow',['paddle','tow']);
     await setOption('time','dawn');
-    const surfDraft={location:'Pipeline',surfer:'Chip',gear:'Hydrofoil',launch:'Tow in',time:'Dawn'};
+    const surfDraft={location:'Pipeline',surfer:'Fabriel',gear:'Hydrofoil',launch:'Tow in',time:'Dawn'};
     await overview('break',surfDraft);
     await tap(mode('open'));
     await overview('open',{...ocean,location:'Crissy Field',weather:'23 kt'});
@@ -191,13 +191,13 @@ async function check(browser,width,height,touch){
     await setOption('weather',2);
     await setOption('time','day');
     await setOption('launch','tow',['sail','tow']);
-    const applied={...ocean,surfer:'Chip',launch:'Tow in',feedback:'Work',weather:'30 kt',time:'Day'};
+    const applied={...ocean,surfer:'Fabriel',launch:'Tow in',feedback:'Work',weather:'30 kt',time:'Day'};
     await overview('open',applied);
     await tap('#confirmBreak');
-    await title('3rd Ave','Chip','Wingfoil','Tow in');
+    await title('3rd Ave','Fabriel','Wingfoil','Tow in');
     assert.equal((await saved())['doug.setup.pipeline'],initial['doug.setup.pipeline']);
     await page.reload();
-    await title('3rd Ave','Chip','Wingfoil','Tow in');
+    await title('3rd Ave','Fabriel','Wingfoil','Tow in');
     await tap('#openSetup');
     await overview('open',applied);
     assert(!await page.isVisible('#confirmBreak'));

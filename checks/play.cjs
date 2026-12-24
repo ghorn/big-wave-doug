@@ -13,7 +13,7 @@ for(const spot of ['nazare','mavericks','wedge','pipeline','teahupoo','swamis','
     return dougTrace.at(-1);
   }
  });
- await page.goto('http://127.0.0.1:'+(process.env.PORT||8538)+'/?spot='+spot+'&surfer=Chip&trace');
+ await page.goto('http://127.0.0.1:'+(process.env.PORT||8538)+'/?spot='+spot+'&surfer=Fabriel&trace');
  await page.waitForFunction(()=>Array.isArray(window.dougTrace),null,{polling:50});
  const tick=n=>page.evaluate(n=>advance(n),n);
  await tick(36);await key.press('Enter');await key.down('ArrowUp');

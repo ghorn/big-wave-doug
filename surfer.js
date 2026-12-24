@@ -1,3 +1,5 @@
+import {icePaint,snowflakes} from './ice-art.js';
+import {coronation,insignia,windswept,orangeDuck} from './rider-art.js';
 import {lounger,vacation,margarita,lounge} from './poolside.js';
 import {outline,railPower,loungeHull} from './hull.js';
 import {riderCenter} from './balance.js';
@@ -7,9 +9,9 @@ export function createDoug(THREE,variant=0) {
   const T = THREE, V = (x=0,y=0,z=0) => new T.Vector3(x,y,z);
   const X=V(1), Y=V(0,1), Z=V(0,0,1), {sin,cos,sqrt,PI} = Math;
   const group = new T.Group(), board = new T.Group(), body = new T.Group();
-  const kai=variant===0, veteran=variant===1, chip=variant===2, uncle=variant===3;
-  const maya=variant===4, swimmer=variant===5, bodyboard=variant===6, float=variant===7;
-  group.name=['Kai','Old Fat Laird','Chip','Uncle Doug','Maya','Brent','Eleanor','Savannah'][variant];
+  const ryan=variant===0, veteran=variant===1, fabriel=variant===2, uncle=variant===3;
+  const elsa=variant===4, swimmer=variant===5, bodyboard=variant===6, float=variant===7;
+  group.name=['Ryan','Old Fat Laird','Fabriel','Uncle Doug','Elsa','Brent','Eleanor','Savannah'][variant];
   // Keep the same interface for spray and rig inspection, but never put a
   // board, its underwater proxy or its leash in the swimmer's scene graph.
   if(!swimmer)group.add(board);
@@ -23,16 +25,20 @@ export function createDoug(THREE,variant=0) {
     body.scale.setScalar(.61);
     board.name='Foam bodyboard';
   }
+  // Scale only the skeleton. The sole, straight leg, trunk to head
+  // centre and crown specify nominal barefoot height, independent of pose.
+  const stature=fabriel?(74*.0254)/(.078+.445+.430+.628+.128):1;
+  if(fabriel)body.scale.setScalar(stature);
   const builds = new Map(), colors = new Map();
-  const skin=kai?0xd48958:veteran?0xc27545:maya?0xba663f:swimmer?0xed9c6b:0xe7935e;
-  const tan=kai?0xc5794c:veteran?0xaa5b33:maya?0xad5a35:swimmer?0xdb8353:0xd67c4a;
-  const hair=float?0xa35320:kai?0x2c1d16:veteran?0x596070:maya?0x37202a:swimmer?0xd2d4cd:bodyboard?0x7f3e20:0x151923;
-  const lock=float?0xe79538:kai?0x563720:veteran?0xe5e7df:maya?0x67352a:swimmer?0xfcf8e9:bodyboard?0xb66b35:0x302731;
+  const skin=ryan?0xd48958:veteran?0xc27545:elsa?0xffd6c2:fabriel?0xd59874:swimmer?0xed9c6b:0xe7935e;
+  const tan=ryan?0xc5794c:veteran?0xaa5b33:elsa?0xf3bda5:fabriel?0xc0825e:swimmer?0xdb8353:0xd67c4a;
+  const hair=float?0xa35320:ryan?0x2c1d16:veteran?0x596070:elsa?0xf7dfb7:fabriel?0x321c16:swimmer?0xd2d4cd:bodyboard?0x7f3e20:0x151923;
+  const lock=float?0xe79538:ryan?0x563720:veteran?0xe5e7df:elsa?0xfff9e5:fabriel?0x633a28:swimmer?0xfcf8e9:bodyboard?0xb66b35:0x302731;
   const red=0xe61f10, bone=0xfff6db, gold=0xffbd23;
   const navy=0x0a1c32, ink=0x091527, sea=0x173952;
-  const violet=0x9e39ff, lavender=0xc690ff, teal=0x00737a;
-  const jersey=[0x10428d,0xf83b13,0x141428,0xff4014,0xe91a58,skin,0xed1364,0x00a9af][variant];
-  const shorts=[0x10151e,0x006e80,0x131525,0x11305e,0x122043,0x046dac,0x1654cb,0x017a86][variant];
+  const cobalt=0x0b4bcb, frost=0xb7f9ff, amethyst=0x841879, teal=0x00737a;
+  const jersey=[0x10428d,0xf83b13,0x113865,0xff4014,0x008c94,skin,0xed1364,0x00a9af][variant];
+  const shorts=[0x10151e,0x006e80,ink,0x11305e,navy,0x046dac,0x1654cb,0x017a86][variant];
   const sunshine=0xffdf14,aqua=0x00cbca;
   function part(parent=body) {
     const j = new T.Group();
@@ -94,7 +100,7 @@ export function createDoug(THREE,variant=0) {
   // Use the same deck profile as the displacement solver.
   const deck=part(board),leash=part(board),contact=[];
   const tools={V,X,Y,Z,loft,oval,stroke,builds,vertex};
-  const {half,sections}=float?{half:loungeHull.half}:outline(veteran?7:maya||swimmer?0:variant);
+  const {half,sections}=float?{half:loungeHull.half}:outline(veteran?7:elsa||swimmer?0:variant);
   const profile=x=>{
     const i=Math.max(1,sections.findIndex(row=>row[0]>=x)), a=sections[i-1], b=sections[i];
     return a.map((v,j)=>v+(b[j]-v)*(x-a[0])/(b[0]-a[0]));
@@ -107,6 +113,7 @@ export function createDoug(THREE,variant=0) {
     lounger(tools,deck);
   }else{
     const markings=bodyboard?[.264,.285,.30,.355,.405]:
+      fabriel ? [-.879,-.82,-.761,-.702,half-.111] :
       uncle ? [-1.365,-1.24,-1.208,-1.14,-1.105,-1.053,1.045,1.10,1.13,1.205,1.24,1.36]
        : [-.855,-.81,-.784,-.714,.703,.728,.769,.867,half-.111];
     const feetSamples=bodyboard?Array.from({length:23},(_,i)=>-.41+.032*i):
@@ -135,18 +142,14 @@ export function createDoug(THREE,variant=0) {
         if((x>=-.784&&x<-.714)||(x>=.769&&x<.867))return aqua;
         return gold;
       }
-      if(chip){
-        if(rail<.28||x<-.855||x>=half-.111)return 0x35057a;
-        if((x>=-.81&&x<-.784)||(x>=.703&&x<.728))return 0x2cfff0;
-        if((x>=-.784&&x<-.714)||(x>=.769&&x<.867))return lavender;
-        return 0x9015ff;
+      if(fabriel){
+        if(rail<.26||x<-.879)return ink;
+        if(x>=half-.111||x<-.82)return red;
+        if(x<-.761)return bone;
+        if(x<-.702||rail<.46)return cobalt;
+        return 0xfff2cc;
       }
-      if(maya){
-        if(x>=half-.111||rail<.17)return 0x00d9c1;
-        if((x>=.769&&x<.867)||(x>=-.784&&x<-.714))return jersey;
-        if((x>=.703&&x<.728)||(x>=-.855&&x<-.81))return navy;
-        return 0xffe8bb;
-      }
+      if(elsa)return icePaint(x,a);
       if(x>=half-.111||Math.abs(sin(a))<.155)return red;
       if(x>=.769&&x<.867)return gold;
       if(x>=.703&&x<.728)return bone;
@@ -178,10 +181,12 @@ export function createDoug(THREE,variant=0) {
       x=Math.max(-half+.006,Math.min(half-.006,x));
       return V(x,top(x),0);
     });
-    if(!bodyboard)stroke(deck,chip?0x5416ad:veteran?teal:kai?red:0xa26337,stringer,[.004,.004]);
+    if(elsa)snowflakes(tools,deck,profile);
+    else if(fabriel)orangeDuck(tools,deck,profile);
+    else if(!bodyboard)stroke(deck,veteran?teal:ryan?red:0xa26337,stringer,[.004,.004]);
     for(const s of (bodyboard?[]:uncle?[0]:[-1,0,1])){
       const x=-half+(s ? (veteran?.39:.301) : .20),z=s*(veteran?.102:.134);
-      loft(deck,uncle?teal:chip?violet:sea,[[uncle?-.215:-.145,.008,.003,-.143],[-.128,.035,.005,-.117],[-.082,.059,.008,-.064],
+      loft(deck,uncle?teal:fabriel?cobalt:elsa?0x5349c5:sea,[[uncle?-.215:-.145,.008,.003,-.143],[-.128,.035,.005,-.117],[-.082,.059,.008,-.064],
         [-.022,.084,.009,-.01],[.045,.083,.009]],10,V(x,0,z));
     }
     // An elastic ankle leash, trailing the tail.
@@ -219,7 +224,7 @@ export function createDoug(THREE,variant=0) {
       [.402,.261,.168,0,.017],[.447,.259,.153,0,.009],[.484,.25,.132],
       [.51,.215,.102],[.533,.154,.094],[.552,.09,.076]);
   }
-  if(maya||float)for(const row of shirt){
+  if(elsa||float)for(const row of shirt){
     const waist=Math.exp(-(((row[0]-.216)/.105)**2));
     row[1]*=1-.16*waist;
     row[2]*=1-.10*waist;
@@ -230,15 +235,16 @@ export function createDoug(THREE,variant=0) {
   }
   const panels=(i,a)=>Math.abs(sin(a))<.48||i<2?navy:i>7?gold:jersey;
   const stripes=i=>i===4||i===6||i===8?bone:i===3||i===7?0x54dcd2:jersey;
-  loft(chest,float?stripes:kai?(i,a)=>Math.abs(sin(a))<.47?bone:jersey:veteran?panels:jersey,shirt,40);
-  if(!uncle&&!swimmer&&!veteran)loft(chest,chip?ink:navy,[[.098,.161,.123],[.121,.162,.124]],24);
+  const suit=(i,a)=>i>8?amethyst:i<3?navy:Math.abs(sin(a))<.41?0x053852:jersey;
+  loft(chest,elsa?suit:float?stripes:ryan?(i,a)=>Math.abs(sin(a))<.47?bone:jersey:veteran?panels:jersey,shirt,40);
+  if(!uncle&&!swimmer&&!veteran)loft(chest,elsa?gold:fabriel?ink:navy,[[.098,.161,.123],[.121,.162,.124]],24);
   loft(chest,tan,[[.484,.099,.091],[.53,.076,.073,0,.01],[.601,.063,.062,0,.033],
     [.658,.069,.064,0,.04]],20);
-  if(!swimmer)loft(chest,uncle?0xd62d19:chip?violet:veteran?navy:ink,[[.534,.117,.088,0,.002],[.548,.097,.083,0,.005],[.557,.089,.079,0,.01]],24);
+  if(!swimmer)loft(chest,uncle?0xd62d19:elsa?amethyst:fabriel?cobalt:veteran?navy:ink,[[.534,.117,.088,0,.002],[.548,.097,.083,0,.005],[.557,.089,.079,0,.01]],24);
   for(const s of [-1,1]){
-    if(uncle||veteran||swimmer||kai)continue;
+    if(uncle||veteran||swimmer||ryan||fabriel||elsa)continue;
     for(const z of [-.02,.016]){
-      stroke(chest,chip?violet:bone,[V(s*.094,.543,z), V(s*.148,.528,z), V(s*.207,.505,z),
+      stroke(chest,bone,[V(s*.094,.543,z), V(s*.148,.528,z), V(s*.207,.505,z),
         V(s*.231,.48,z)],[.009,.01]);
     }
   }
@@ -265,18 +271,19 @@ export function createDoug(THREE,variant=0) {
       }
     }
   }
-  if(maya||veteran||bodyboard){
+  if(veteran||bodyboard){
     sun(-1,.083,0,.396);
     sun(1,.038,.099,.39);
   }
-  if(kai)sun(1,.023,.104,.421);
-  if(chip){
+  if(ryan)sun(1,.023,.104,.421);
+  if(elsa||fabriel){
+    insignia(tools,chest,shirt,fabriel);
     for(const s of [-1,1]){
-      stroke(chest,violet,[V(s*.205,.46,.048),V(s*.158,.411,.107),V(s*.072,.364,.132),V(0,.347,.135)],[.021,.014]);
-      stroke(chest,violet,[V(s*.192,.473,-.068),V(s*.161,.403,-.085),V(s*.10,.286,-.095),V(s*.128,.175,-.071)],[.024,.01]);
-      stroke(chest,lavender,[V(s*.102,.487,-.086),V(s*.066,.441,-.119),V(0,.418,-.125)],[.013,.008]);
+      for(const f of [-1,1]){
+        stroke(chest,elsa?frost:cobalt,[V(s*.198,.461,.07*f),V(s*.161,.399,.095*f),
+          V(s*.133,.318,.087*f),V(s*(elsa?.103:.127),.211,.066*f)],[.012,.006]);
+      }
     }
-    stroke(chest,ink,[V(0,.194,-.116),V(0,.345,-.124),V(0,.443,-.123),V(0,.54,-.083)],[.009,.011]);
   }
 
   // Draw the hibiscus motifs directly on the changing elliptical cross
@@ -399,8 +406,8 @@ export function createDoug(THREE,variant=0) {
   }
 
   // The head looks down the line independently of the shoulder turn.
-  loft(head,skin,[[-.102,kai?.039:.029,.037,0,.049],[-.091,kai?.063:.05,.055,0,.035],
-    [-.066,kai?.077:.073,.071,0,.016],[-.026,.082,.084,0,.006],
+  loft(head,skin,[[-.102,ryan?.039:.029,.037,0,.049],[-.091,ryan?.063:.05,.055,0,.035],
+    [-.066,ryan?.077:.073,.071,0,.016],[-.026,.082,.084,0,.006],
     [.001,.085,.093],[.025,.086,.096],[.069,.083,.092,0,-.009],
     [.101,.052,.069,0,-.015],[.112,.022,.028]],22,V(),Y,X,.84);
   loft(head,skin,[[-.043,.015,.009,0,.09],[-.033,.017,.017,0,.098],[-.027,.014,.018,0,.1],
@@ -421,7 +428,7 @@ export function createDoug(THREE,variant=0) {
     oval(head,hair,V(s*.08,.015,.025),.011,.044,.021);
     oval(head,lock,V(s*.081,.059,-.015),.017,.092,.025,V(s*.04,-.4,-1));
   }
-  if(kai){
+  if(ryan){
     // Wet curls swept back from the brow, with sun-lightened tips.
     for(let k=-3;k<=3;k++){
       const x=.023*k,y=.156-.004*k*k+.008*sin(2*k);
@@ -437,21 +444,7 @@ export function createDoug(THREE,variant=0) {
     }
   }
   if(float)vacation(tools,head,hair,lock);
-  if(maya){
-    // High ponytail with a tie and plumeria tucked behind the ear.
-    oval(head,hair,V(.005,.113,-.079),.07,.066,.068);
-    oval(head,0xff526f,V(0,.122,-.134),.055,.053,.029);
-    for(let k=-2;k<=2;k++){
-      const a=.014*k;
-      stroke(head,k%2?hair:lock,[V(a,.122,-.137),V(.005+a,.137,-.185),
-        V(.021+a,.076,-.227),V(.015+a,-.046,-.218),V(a,-.123-.007*k,-.235)],[.032,.006]);
-    }
-    for(let k=0;k<5;k++){
-      const a=k*PI*.4;
-      oval(head,bone,V(-.098,.035+.022*cos(a),.005+.022*sin(a)),.009,.022,.014,V(0,cos(a),sin(a)));
-    }
-    oval(head,gold,V(-.11,.035,.005),.014,.013,.012);
-  }
+  if(elsa)coronation(tools,head);
   if(bodyboard){
     // Rounder face and two high bunches with contrasting aqua ties.
     head.scale.setScalar(1.32);
@@ -550,22 +543,7 @@ export function createDoug(THREE,variant=0) {
       }
     }
   }
-  if(chip) {
-    // Two-tone trucker hat, curved bill and wraparound shades.
-    loft(head,(i,a)=>sin(a)>.54?0xf0ecff:0x161328,
-      [[.035,.1,.119,0,-.013],[.061,.112,.128,0,-.008],[.124,.105,.121,0,-.006],
-       [.151,.089,.092,0,-.011],[.167,.041,.043,0,-.018],[.171,.013,.014,0,-.018]],32);
-    oval(head,violet,V(0,.17,-.017),.017,.009,.017);
-    loft(head,violet,[[.048,.084,.008,0,-.058],[.123,.105,.009,0,-.056],
-      [.19,.081,.008,0,-.051],[.208,.051,.008,0,-.05],[.214,.003,.005,0,-.05]],18,V(),Z,X,.64);
-    stroke(head,0x5122aa,[V(.016,.14,.112),V(-.022,.103,.121),V(.014,.103,.123),V(-.014,.074,.122)],[.01,.007]);
-    for(const s of [-1,1]){
-      const across=V(1,0,-.37*s);
-      oval(head,0x060714,V(s*.045,-.004,.091),.047,.028,.011,Y,across,18);
-      stroke(head,ink,[V(0,.008,.117),V(s*.05,.011,.103),V(s*.088,.012,.064),V(s*.094,.001,-.012)],[.009,.006]);
-      stroke(head,0x7552b0,[V(s*.027,.005,.109),V(s*.055,.002,.099),V(s*.079,.004,.087)],[.003,.0014]);
-    }
-  }
+  if(fabriel)windswept(tools,head);
 
   const limbs=[];
   for(const s of [-1,1]){
@@ -575,7 +553,7 @@ export function createDoug(THREE,variant=0) {
     foot.name=s>0?'Right foot (front)':'Left foot (rear)';
     hand.name=s>0?'Right hand':'Left hand';
     // The leg axes run from hip to knee and knee to ankle.
-    loft(thigh,chip?ink:bodyboard?shorts:tan,[[.193,.097,.094],[.284,.084,.089],[.338,.072,.081],
+    loft(thigh,elsa?navy:fabriel?ink:bodyboard?shorts:tan,[[.193,.097,.094],[.284,.084,.089],[.338,.072,.081],
       [.392,.057,.065],[.43,.058,.063],[.464,.051,.055],[.487,.031,.038],[.497,.003,.004]]);
     if(float){
       loft(thigh,tan,[[-.062,.073,.09],[.018,.105,.113],[.115,.104,.109],[.199,.098,.095]],20);
@@ -583,19 +561,19 @@ export function createDoug(THREE,variant=0) {
       loft(thigh,jersey,[[.072,.111,.12],[.095,.109,.117]],20);
     }else{
       loft(thigh,shorts,[[-.093,.038,.05],[-.067,.09,.097],[-.012,.11,.123],
-        [.055,.112,.125],[.141,.112,.119],...(chip||bodyboard?
+        [.055,.112,.125],[.141,.112,.119],...(fabriel||elsa||bodyboard?
         [[.235,.096,.096],[.304,.081,.085],[.363,.064,.076]] :
         [[.234,.103,.111],[.266,.102,.107],[.295,.104,.108],[.318,.103,.106]])],20);
-      if(!chip&&!bodyboard){
-        loft(thigh,veteran?navy:maya?0x00c8c8:kai?ink:sea,[[.292,.105,.109],[.319,.105,.107]],20);
-        if(!kai)loft(thigh,swimmer?gold:bone,[[.266,.104,.109],[.277,.104,.11]],20);
+      if(!fabriel&&!elsa&&!bodyboard){
+        loft(thigh,veteran?navy:ryan?ink:sea,[[.292,.105,.109],[.319,.105,.107]],20);
+        if(!ryan)loft(thigh,swimmer?gold:bone,[[.266,.104,.109],[.277,.104,.11]],20);
         if(swimmer)loft(thigh,0x21bed4,[[.198,.108,.111],[.25,.105,.111]],20);
         if(veteran)loft(thigh,gold,[[.216,.107,.114],[.258,.105,.111]],20);
       }
-      stroke(thigh,chip?violet:veteran?aqua:uncle?0x388bb8:swimmer?gold:maya?jersey:bodyboard?aqua:navy,[V(s*.097,-.05),V(s*.112,.067),V(s*.112,.137),
-        V(s*(chip||bodyboard ? .09 : .103),.252),V(s*(chip||bodyboard ? .08 : .105),.313)],[.014,.014]);
+      stroke(thigh,fabriel?cobalt:veteran?aqua:uncle?0x388bb8:swimmer?gold:elsa?jersey:bodyboard?aqua:navy,[V(s*.097,-.05),V(s*.112,.067),V(s*.112,.137),
+        V(s*(fabriel||elsa||bodyboard ? .088 : .103),.252),V(s*(fabriel||elsa||bodyboard ? .079 : .105),.313)],[.014,.014]);
     }
-    loft(shin,chip?ink:bodyboard?shorts:tan,[[-.046,.018,.019],[-.021,.05,.054],[.042,.053,.06],
+    loft(shin,elsa?navy:fabriel?ink:bodyboard?shorts:tan,[[-.046,.018,.019],[-.021,.05,.054],[.042,.053,.06],
       [.083,.052,.065,0,.01],[.136,.057,.069,0,.016],[.189,.056,.064,0,.014],
       [.27,.044,.05,0,.006],[.35,.031,.042],[.404,.031,.042],[.43,.037,.041],[.465,.022,.029]]);
     if(s<0&&!swimmer&&!float){
@@ -628,26 +606,30 @@ export function createDoug(THREE,variant=0) {
       }
     }
 
-    if(chip)loft(shin,violet,[[.284,.044,.052],[.315,.04,.049]],16);
+    if(elsa){
+      loft(shin,jersey,[[.185,.059,.068,0,.014],[.27,.046,.052,0,.006],[.316,.039,.048]],20);
+      loft(shin,frost,[[.184,.06,.069,0,.013],[.201,.058,.068,0,.013]],20);
+    }
+    if(fabriel)loft(shin,cobalt,[[.284,.044,.052],[.315,.04,.049]],16);
     const arm=[[.024,.068,.074],[.09,.063,.067],[.155,.053,.06],[.202,.052,.063],
       [.239,.046,.052],[.293,.039,.041],[.319,.034,.041],[.346,.021,.022],[.352,.006,.006]];
     const sleeve=[[-.078,.011,.019],[-.061,.051,.059],[-.032,.075,.079],
       [.002,.083,.089],[.043,.081,.086],[.096,.073,.074],[.132,.067,.071],[.161,.066,.069]];
     if(swimmer||float)loft(upper,skin,[...sleeve.slice(0,5),...arm.slice(1)],20);
     else{
-      loft(upper,chip?ink:maya?navy:kai||bodyboard?jersey:skin,arm);
-      loft(upper,maya?navy:veteran?gold:jersey,sleeve,20);
+      loft(upper,fabriel?ink:elsa?navy:ryan||bodyboard?jersey:skin,arm);
+      loft(upper,elsa?amethyst:veteran?gold:jersey,sleeve,20);
       if(veteran)loft(upper,navy,[[.108,.074,.076],[.165,.068,.072]],20);
     }
     if(uncle)aloha(upper,sleeve,true);
-    if(maya||chip) {
-      loft(upper,chip?violet:bone,[[.112,.073,.076],[.131,.07,.073]],20);
-      loft(upper,chip?lavender:jersey,[[.154,.068,.072],[.163,.067,.071]],20);
+    if(elsa||fabriel) {
+      loft(upper,fabriel?bone:frost,[[.112,.073,.076],[.131,.07,.073]],20);
+      loft(upper,fabriel?red:jersey,[[.154,.068,.072],[.163,.067,.071]],20);
     }
-    loft(lower,chip?0x13162b:maya?navy:kai||bodyboard?jersey:skin,[[-.034,.017,.018],[-.009,.038,.039],[.039,.047,.047],[.085,.046,.048],
+    loft(lower,fabriel?0x13162b:elsa?navy:ryan||bodyboard?jersey:skin,[[-.034,.017,.018],[-.009,.038,.039],[.039,.047,.047],[.085,.046,.048],
       [.13,.039,.042],[.21,.026,.033],[.245,.024,.032],[.27,.026,.031],[.28,.015,.022]]);
-    if(chip)loft(lower,violet,[[.216,.028,.035],[.249,.027,.034]],16);
-    if(kai)loft(lower,navy,[[.232,.027,.035],[.262,.026,.033]],16);
+    if(fabriel)loft(lower,red,[[.216,.028,.035],[.249,.027,.034]],16);
+    if(ryan)loft(lower,navy,[[.232,.027,.035],[.262,.026,.033]],16);
     if(bodyboard){
       // Two inflated chambers per arm. Build them in the upper arm
       // frame so flotation cuffs stay on through every pose.
@@ -661,7 +643,7 @@ export function createDoug(THREE,variant=0) {
       loft(lower,bone,[[.188,.035,.039],[.203,.032,.036]],16);
       loft(lower,aqua,[[.218,.028,.035],[.245,.026,.034]],16);
     }
-    if(maya){
+    if(elsa){
       loft(lower,0x00e2c2,[[.128,.042,.045],[.154,.039,.043]],16);
       loft(lower,jersey,[[.173,.036,.039],[.247,.027,.035]],16);
     }
@@ -700,7 +682,21 @@ export function createDoug(THREE,variant=0) {
     }
   }
   const fabric = new T.MeshStandardMaterial({vertexColors:true,roughness:.65,metalness:0});
-  const gloss = new T.MeshStandardMaterial({vertexColors:true,roughness:kai?.45:.28,metalness:0});
+  const gloss = new T.MeshStandardMaterial({vertexColors:true,roughness:ryan?.45:.28,metalness:0});
+  // Slim the neoprene panels and limbs around their existing bone
+  // axes, keeping joint lengths and the board geometry intact.
+  if(fabriel){
+    function tailor(joint,width,depth){
+      const p=builds.get(joint).positions;
+      for(let i=0;i<p.length;i+=3){p[i]*=width;p[i+2]*=depth}
+    }
+    tailor(chest,.842,.77);
+    tailor(pelvis,.83,.78);
+    for(const {upper,lower,thigh,shin} of limbs){
+      tailor(upper,.78,.76);tailor(lower,.80,.82);
+      tailor(thigh,.81,.78);tailor(shin,.84,.82);
+    }
+  }
   for(const [node,m] of builds){
     const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(m.positions,3));
@@ -815,7 +811,7 @@ export function createDoug(THREE,variant=0) {
     if(float)continue;
     // Wrist offset puts the knuckles at each board's actual half beam.
     const x=.203+.055*limb.s,[,width,thickness,height]=profile(x);
-    limb.rail=V(x,height+thickness+.025,-limb.s*(width-.067));
+    limb.rail=V(x,height+thickness+.025,-limb.s*(width-.067)).divideScalar(stature);
     limb.palm=new T.Quaternion().setFromRotationMatrix(basis(V(0,-.07,-limb.s),V(-limb.s)));
   }
   function paddle(t,u,effort,strokeTime,grab) {
@@ -899,7 +895,7 @@ export function createDoug(THREE,variant=0) {
   // Place the estimated centre of mass over the midpoint of the soles
   // along the loaded axis. Rotate the upper body, then solve both legs
   // against the original ankle contacts. No change to the board or feet.
-  const supportPoint=V(-.075,.060,0);
+  const supportPoint=V(-.075,.060,0).divideScalar(stature);
   const upperBody=[pelvis,chest,head,...limbs.flatMap(l=>[l.upper,l.lower,l.hand])];
   const rig={deckContact,body,pelvis,chest,head,limbs,group,board,deck,leash,supportPoint,submerged,swimmer,
     bodyboard,float,riderMass:float?67:bodyboard?21.5:veteran?110:undefined,
@@ -1069,7 +1065,7 @@ export function createDoug(THREE,variant=0) {
     const c=Math.max(0,Math.min(1,crouch+.28*brace-extension)), w=wipe;
     // Transfer the support point between the feet while keeping
     // the mass axis above it aligned with the measured reaction.
-    supportPoint.x=-.075+.13*trim;
+    supportPoint.x=(-.075+.13*trim)/stature;
     const loaded=balance&&!w;
     // Keep the chest open instead of adding the full forward crouch
     // on top of an already deep toe-side turn.
@@ -1105,6 +1101,12 @@ export function createDoug(THREE,variant=0) {
         ankle.copy(home);
         if(s<0)ankle.y=.137+.028*c;
         limb.wingPole=null;
+      }
+      if(fabriel){
+        // Anchor the soles in deck metres before solving both knees.
+        ankle.y-=.078;
+        ankle.divideScalar(stature);
+        ankle.y+=.078;
       }
       const dx=socket.x+hip.x-ankle.x, dz=socket.z+hip.z-ankle.z;
       hip.y=Math.min(hip.y,ankle.y-socket.y+sqrt(Math.max(0,.864**2-dx*dx-dz*dz)));

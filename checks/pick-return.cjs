@@ -32,7 +32,7 @@ async function run(browser,touch){
   await selected('location','3rd Ave');
   assert(await page.isVisible(group('weather')));
   await pick('surfer','[data-rider="2"]');
-  await selected('surfer','Chip');
+  await selected('surfer','Fabriel');
   assert(await page.isVisible(group('gear')));
   await click('[data-mode-choice=break]');await pick('location','[data-site=nazare]');
   await selected('location','Nazaré');await focus('#confirmBreak');
@@ -49,7 +49,7 @@ async function run(browser,touch){
     await focus('#start');
     await key.press('s');await key.press('ArrowLeft');await focus('[data-rider="2"]');
     await key.press('Space');await focus('#confirmBreak');await key.press('Enter');
-    assert.equal(await page.textContent('#surferName'),'Chip');
+    assert.equal(await page.textContent('#surferName'),'Fabriel');
     await focus('#start');
   }
   assert.equal(await page.getAttribute('body','data-mode'),'ready');

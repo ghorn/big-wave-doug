@@ -3,15 +3,22 @@ import {createDoug} from './surfer.js';
 
 // Local lineup. These handling multipliers describe game feel only.
 export const locals=[
-  {hull:0,name:'Kai',spot:'Haʻikū',board:'7′3″ shortboard',quip:'Checks the wind before breakfast.',feel:'Quick turns',length:2.2,turn:1.06,drag:1.01,paddle:.97},
+  {hull:0,name:'Ryan',spot:'Haʻikū',board:'7′3″ shortboard',quip:'Checks the wind before breakfast.',feel:'Quick turns',length:2.2,turn:1.06,drag:1.01,paddle:.97},
   {hull:7,name:'Old Fat Laird',spot:'Point Loma',board:'9′4″ gun',quip:'First out. Last in. Second breakfast.',feel:'Heavy carves',kg:116.8,length:2.8448,turn:.97,drag:.97,paddle:1.16},
-  {hull:2,name:'Chip',spot:'La Jolla',board:'7′7″ thruster',quip:'Expensed this as a board meeting.',feel:'Extra drive',length:2.3,turn:1.01,drag:.964,paddle:1},
+  {hull:2,name:'Fabriel',spot:'Biarritz, France · 6′2″',board:'7′7″ thruster',quip:'One more wave before the duck à l’orange.',feel:'Extra drive',length:2.3,turn:1.01,drag:.964,paddle:1},
   {hull:3,name:'Uncle Doug',spot:'Sunset Cliffs',board:'9′10″ longboard',quip:'The ukulele is waterproof. Allegedly.',feel:'Easy takeoff',length:3,turn:.945,drag:.99,paddle:1.15},
-  {hull:0,name:'Maya',spot:'Cardiff',board:'7′3″ shortboard',quip:'Always first out at dawn.',feel:'Smooth arcs',length:2.2,turn:1.03,drag:.98,paddle:1.08},
+  {hull:0,name:'Elsa',spot:'Arendelle',board:'7′3″ shortboard',quip:'Loves a little offshore flurry.',feel:'Smooth arcs',length:2.2,turn:1.03,drag:.98,paddle:1.08},
   {hull:5,name:'Brent',spot:'La Jolla',board:'Swim fins',quip:'Zinc, shades and a saltwater beard.',feel:'Bodysurf only',body:true,kg:180*.45359237,length:1.91,turn:1,drag:1,paddle:1},
   {hull:6,name:'Eleanor',spot:'Mission Beach',board:'34″ boogie board',quip:'Water wings on. Last one in buys ice cream.',feel:'Boogie board',bodyboard:true,kg:23,length:.86,turn:1,drag:1,paddle:1},
   {hull:8,name:'Savannah',spot:'Coronado',board:'Pool lounger',quip:'Salt on the rim. Lime on the side.',feel:'Pool float',float:true,kg:70,length:1.65,turn:1,drag:1,paddle:1}
 ];
+// Preserve links and stored riders from before the lineup change.
+export function riderIndex(name){
+  if(typeof name!=='string')return -1;
+  const key=name.toLowerCase();
+  const legacy={kai:'ryan',chip:'fabriel',maya:'elsa'};
+  return locals.findIndex(r=>r.name.toLowerCase()===(legacy[key]??key));
+}
 export function makeLineup(el,onPick) {
   let selected=3;
   const panel=el.querySelector('.cast');
