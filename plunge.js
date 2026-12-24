@@ -1,3 +1,4 @@
+import {mix as blend} from './math.js';
 // Local impact model for plunging crests. Work in metres, with X fixed
 // along the beach and Z measured shoreward from the moving trough.
 // The incoming swell is prescribed. The response to its jet is evolved.
@@ -12,7 +13,6 @@ const g=9.81;
 export const HZ=20,dx=1.25,dz=.625,depth=1.85;
 const dt=1/HZ,returnFlow=2.7;
 const nz=49,zero=20,half=zero*dz; // Z = -12.5 ... 17.5
-const blend=(a,b,t)=>a+t*(b-a);
 const calm={height:0,u:0,w:0,air:0};
 const blank={z:0,y:0,vn:0,reach:0,up:0,rate:0,energy:0};
 

@@ -1,15 +1,10 @@
 // Run against a local game server. Test the shipping GLSL directly, with
 // the camera, geometry, sky and spray held out of the phase comparison.
 const assert=require('node:assert/strict');
-const {chromium}=require(process.env.PW||'playwright-core');
-const site=process.argv[2]||'http://127.0.0.1:8538/';
-(async()=>{
-  const browser=await chromium.launch({headless:true,args:['--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal']});
-  try{
+const {site,runBrowser,browserErrors}=require('./browser.cjs');
+runBrowser(async browser=>{
     const page=await browser.newPage();
-    const errors=[];
-    page.on('pageerror',e=>errors.push(e.message));
-    page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
+    const errors=browserErrors(page);
     const url=new URL('surface-check.html',site).href;
     await page.route(url,r=>r.fulfill({contentType:'text/html',body:'<!doctype html><title>Water check</title>'}));
     await page.goto(url);
@@ -64,5 +59,4 @@ const site=process.argv[2]||'http://127.0.0.1:8538/';
     assert(result.moving>1,'Advection should move the pattern');
     assert(result.reverse<.01,'Viewing the same surface from inside must preserve its coordinates');
     assert(Math.max(...result.resets)<.25,'Phase resets must not pop');
-  }finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+},{mute:false,ignoreBlocklist:false});

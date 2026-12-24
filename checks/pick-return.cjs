@@ -1,10 +1,8 @@
 // PW=/path/to/playwright-core node checks/pick-return.cjs [site-url]
-const {chromium}=require(process.env.PW||'playwright-core');
+const {site,runBrowser,ridePage}=require('./browser.cjs');
 const assert=require('node:assert/strict');
-const site=process.argv[2]||'http://127.0.0.1:'+(process.env.PORT||8538)+'/';
 async function run(browser,touch){
-  const page=await browser.newPage({viewport:touch?{width:568,height:320}:{width:1180,height:720},
-    hasTouch:touch,isMobile:touch});
+  const page=await ridePage(browser,touch,touch?{width:568,height:320}:undefined);
   const errors=[],key=page.keyboard;
   page.setDefaultTimeout(7000);
   page.on('pageerror',e=>errors.push(e.message));
@@ -68,7 +66,6 @@ async function run(browser,touch){
   await page.close();assert.deepEqual(errors,[]);
   console.log(touch?'Touch':'Keyboard and mouse','title, HUD and pause returns passed');
 }
-(async()=>{
-  const browser=await chromium.launch({headless:true,args:['--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
-  try{for(const touch of [false,true])await run(browser,touch)}finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+runBrowser(async browser=>{
+  for(const touch of [false,true])await run(browser,touch);
+},{mute:false});

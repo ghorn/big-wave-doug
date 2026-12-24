@@ -1,8 +1,7 @@
 // PW=/path/to/playwright-core [CAPTURES=/directory] node picker.cjs [site-url]
 // Each run gets a fresh profile. Use the actual menu controls and wait for the first rendered frame.
-const {chromium}=require(process.env.PW||'playwright-core');
+const {site,runBrowser,ridePage}=require('./browser.cjs');
 const assert=require('node:assert/strict');
-const url=process.argv[2]||'http://127.0.0.1:'+(process.env.PORT||8538)+'/';
 const sites={
   break:['blacks','nazare','mavericks','wedge','pipeline','teahupoo','swamis','jaws'],
   open:['crissy','third','hookipa']
@@ -55,7 +54,7 @@ function inspectLayout(dialog){
 }
 
 async function check(browser,width,height,touch){
-  const page=await browser.newPage({viewport:{width,height},hasTouch:touch,isMobile:touch});
+  const page=await ridePage(browser,touch,{width,height});
   page.setDefaultTimeout(8500);
   const errors=new Set();
   page.on('pageerror',e=>errors.add(e.message));
@@ -141,7 +140,7 @@ async function check(browser,width,height,touch){
   try{
     const defaults={location:'Black’s Beach',surfer:'Uncle Doug',gear:'Surfboard',launch:'Paddle in',time:'Sunset'};
     const ocean={location:'3rd Ave',surfer:'Uncle Doug',gear:'Wingfoil',launch:'Wing start',time:'Sunset',weather:'22 kt',feedback:'Pull'};
-    await page.goto(url);
+    await page.goto(site);
     await title('Black’s Beach','Uncle Doug','Surfboard','Paddle in');
     const initial=await saved();
     await tap('#openSetup');
@@ -220,11 +219,8 @@ async function check(browser,width,height,touch){
   assert.equal(errors.size,0,'layout or browser errors');
   console.log(width+'x'+height,touch?'touch':'mouse','layout, locations, drafts, cancellation, apply and reload passed');
 }
-(async()=>{
-  const browser=await chromium.launch({headless:true,args:['--mute-audio','--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
-  try{
+runBrowser(async browser=>{
     for(const [w,h,touch] of [[568,265,true],[844,390,true],[1280,800,false]]){
       try{await check(browser,w,h,touch)}catch(e){console.error(w+'x'+h,e);process.exitCode=1}
     }
-  }finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+});

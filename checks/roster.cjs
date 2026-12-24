@@ -1,34 +1,15 @@
 // Check both earlier shares and the new roster in real rides.
-const {chromium}=require(process.env.PW||'playwright-core');
+const {site,runBrowser,browserErrors,manualClock,waitForTrace}=require('./browser.cjs');
 const assert=require('node:assert/strict');
-const site=process.argv[2]||'http://127.0.0.1:8538/';
-(async()=>{
-  const browser=await chromium.launch({headless:true,args:['--mute-audio','--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
-  try{
+runBrowser(async browser=>{
     const page=await browser.newPage({viewport:{width:1180,height:720}});
-    const errors=[];
+    const errors=browserErrors(page);
     page.setDefaultTimeout(9000);
-    page.on('pageerror',e=>errors.push(e.message));
-    page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
     const shot=name=>process.env.CAPTURES&&page.screenshot({path:process.env.CAPTURES+'/lineup-'+name+'.jpg',quality:93});
-    await page.addInitScript(()=>{
-      const q=[];
-      let t;
-      window.requestAnimationFrame=f=>q.push(f);
-      window.step=n=>{
-        t??=performance.now()+200;
-        while(n>0){
-          const k=Math.min(n,20);n-=k;
-          t+=1000*k/120+.0001;
-          for(const f of q.splice(0))f(t);
-        }
-        return dougTrace.at(-1);
-      };
-    });
-    const tick=n=>page.evaluate(n=>window.step(n),n);
+    const tick=await manualClock(page);
     const start=async query=>{
       await page.goto(site+'?trace&'+query);
-      await page.waitForFunction(()=>Array.isArray(window.dougTrace),null,{polling:30});
+      await waitForTrace(page,30);
       await tick(30);
     };
     for(const [old,name,spot] of [['Kai','Ryan','mavericks'],['Maya','Elsa','wedge'],['Chip','Fabriel','crissy']]){
@@ -61,5 +42,4 @@ const site=process.argv[2]||'http://127.0.0.1:8538/';
       console.log(old,'->',name,'saved choice, links, setup and riding cameras OK');
     }
     assert.deepEqual(errors,[]);
-  }finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+});

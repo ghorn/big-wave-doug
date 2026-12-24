@@ -1,31 +1,15 @@
 // Exercise real key/touch edges, including taps entirely between frames.
 // No direct changes to the game state or physics.
-const {chromium}=require(process.env.PW||'playwright-core');
+const {site,runBrowser,ridePage,initialSetup,browserErrors,manualClock,waitForTrace}=require('./browser.cjs');
 const assert=require('node:assert/strict');
-const site=process.argv[2]||'http://127.0.0.1:8538/';
 async function run(browser,touch,wing){
-  const page=await browser.newPage({isMobile:touch,hasTouch:touch,
-    viewport:touch?{width:844,height:390}:{width:1180,height:750}});
-  const errors=[],key=page.keyboard;
-  page.on('pageerror',e=>errors.push(e.message));
-  page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
-  await page.addInitScript(wing=>{
-    if(!wing)localStorage.setItem('doug.setup.jaws',JSON.stringify({gear:'foil',launch:'tow'}));
-    let q=[],clock;
-    window.requestAnimationFrame=f=>q.push(f);
-    window.playTicks=n=>{
-      clock??=performance.now()+200;
-      while(n>0){
-        const step=Math.min(16,n);n-=step;clock+=1000*step/120+.00001;
-        const calls=q;q=[];for(const f of calls)f(clock);
-      }
-      return dougTrace.at(-1);
-    };
-  },wing);
+  const page=await ridePage(browser,touch,touch?undefined:{width:1180,height:750});
+  const errors=browserErrors(page),key=page.keyboard;
+  if(!wing)await initialSetup(page,{spot:'jaws',gear:'foil',launch:'tow'});
+  const tick=await manualClock(page,{maxTicks:16,epsilonMs:.00001});
   const spot=wing?'crissy':'jaws';
   await page.goto(new URL('?spot='+spot+'&surfer=Fabriel&trace',site).href);
-  await page.waitForFunction(()=>Array.isArray(window.dougTrace),null,{polling:50});
-  const tick=n=>page.evaluate(t=>playTicks(t),n);
+  await waitForTrace(page,50);
   await tick(24);
   if(!touch&&wing)await page.evaluate(async()=>{await import('./checks/leg-pose.mjs')});
   if(touch)await page.tap('#start');else await key.press('Enter');
@@ -86,8 +70,6 @@ async function run(browser,touch,wing){
   assert.deepEqual(errors,[]);
   console.log(spot,touch?'touch':'keyboard',wing?'flag edge, leg pumps, Down regrip':'forward and rear weight taps','passed');
 }
-(async()=>{
-  const browser=await chromium.launch({headless:true,args:['--mute-audio','--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
-  try{for(const wing of [true,false])for(const touch of [false,true])await run(browser,touch,wing)}
-  finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+runBrowser(async browser=>{
+  for(const wing of [true,false])for(const touch of [false,true])await run(browser,touch,wing);
+});

@@ -1,8 +1,9 @@
+import {seededRandom} from './random.js';
 import {wasm,begin,end} from './native.js';
 import {sprayAir,publish,prepareSources} from './spray-state.js';
 import * as T from './vendor/three.module.min.js';
 import {droplets} from './daylight.js';
-import {airVelocity} from './wind-art.js';
+import {airVelocity} from './conditions.js';
 import {waveSpeed} from './breaks.js';
 import {plunge} from './plunge.js';
 import {patch} from './foam.js';
@@ -113,8 +114,7 @@ export function makeSpraySystem(scene,uniforms) {
   const spray=makeSpray(scene,uniforms,L,4);
   const rolling=makeSpray(scene,uniforms,4100,4,true);
   const curtain=makeSpray(scene,uniforms,C,4);
-  let seed=82781;
-  function rnd(){return (seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296;}
+  const rnd=seededRandom(82781);
   const pool=new Float64Array(wasm.memory.buffer,wasm.spray_seed(),L*7);
   for(let i=0;i<pool.length;i++)pool[i]=rnd();
   const foam=makeSpray(scene,uniforms,4150,3,true);
@@ -145,7 +145,7 @@ export function makeSpraySystem(scene,uniforms) {
       draw(foam,wasm.spray_front(wind));
     }else draw(foam,active?wasm.spray_impacts(wind,!!s.cross):0);
     end('spray.particles',start);
-    jets(water,s,air.x,air.z-waveSpeed());
+    jets(s,air.x,air.z-waveSpeed());
   }
   return {update};
 }

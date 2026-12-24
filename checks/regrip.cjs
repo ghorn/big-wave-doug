@@ -1,28 +1,12 @@
 // Real keyboard and touch edges. A tap can begin and end between frames.
-const {chromium}=require(process.env.PW||'playwright-core');
+const {site,runBrowser,ridePage,browserErrors,manualClock,waitForTrace}=require('./browser.cjs');
 const assert=require('node:assert/strict');
-const site=process.argv[2]||'http://127.0.0.1:8538/';
 async function run(browser,touch){
-  const page=await browser.newPage({isMobile:touch,hasTouch:touch,
-    viewport:touch?{width:844,height:390}:{width:1180,height:750}});
-  const errors=[],key=page.keyboard;
-  page.on('pageerror',e=>errors.push(e.message));
-  page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
-  await page.addInitScript(()=>{
-    let q=[],clock;
-    window.requestAnimationFrame=f=>q.push(f);
-    window.playTicks=n=>{
-      clock??=performance.now()+200;
-      while(n>0){
-        const step=Math.min(10,n);n-=step;clock+=1000*step/120+.00001;
-        const calls=q;q=[];for(const f of calls)f(clock);
-      }
-      return dougTrace.at(-1);
-    };
-  });
+  const page=await ridePage(browser,touch,touch?undefined:{width:1180,height:750});
+  const errors=browserErrors(page),key=page.keyboard;
+  const tick=await manualClock(page,{maxTicks:10,epsilonMs:.00001});
   await page.goto(new URL('?spot=third&surfer=Uncle%20Doug&trace',site).href);
-  await page.waitForFunction(()=>Array.isArray(window.dougTrace),null,{polling:50});
-  const tick=n=>page.evaluate(t=>playTicks(t),n);
+  await waitForTrace(page,50);
   const shot=async name=>process.env.CAPTURES&&page.screenshot({path:process.env.CAPTURES+'/'+(touch?'touch-':'keys-')+name+'.jpg'});
   await tick(24);
   if(touch)await page.tap('#start');else await key.press('Enter');
@@ -102,7 +86,6 @@ async function run(browser,touch){
   await page.close();
   assert.deepEqual(errors,[]);
 }
-(async()=>{
-  const browser=await chromium.launch({headless:true,args:['--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
-  try{for(const touch of [false,true])await run(browser,touch)}finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+runBrowser(async browser=>{
+  for(const touch of [false,true])await run(browser,touch);
+},{mute:false});

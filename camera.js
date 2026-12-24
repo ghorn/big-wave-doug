@@ -1,5 +1,5 @@
 import * as T from './vendor/three.module.min.js';
-import {clamp,mix} from './ride.js';
+import {clamp,mix} from './math.js';
 import {activeBreak} from './breaks.js';
 import {seaHeight} from './conditions.js';
 import {smooth,section,slopeAt,reflectionX,runAt} from './shape.js';

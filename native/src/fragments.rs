@@ -3,6 +3,7 @@
 // Each cell emits a packet with a shared launch velocity; the fragments
 // separate under gravity and size-dependent exchange with moving air.
 // A parcel is a visual sample of already-accounted-for jet volume.
+use crate::math::smooth;
 use crate::sea::water_at;
 use crate::shape::render_frame;
 use crate::{exp, floor, sin, sqrt};
@@ -40,10 +41,6 @@ pub extern "C" fn fragments_capacity() -> usize {
     N
 }
 
-fn smooth(x: f64) -> f64 {
-    let t = x.clamp(0., 1.);
-    t * t * (3. - 2. * t)
-}
 struct Stream(u32);
 impl Stream {
     fn random(&mut self) -> f64 {
@@ -86,9 +83,7 @@ pub unsafe extern "C" fn fragments_step(wx: f64, wz: f64) -> usize {
         // bursting air pockets from the upper side of the sheet.
         let c = tip.min(1.78) * (1. - 0.74 * near_tip * near_tip * near_tip * rng.random());
         let (y, z) = r.bare(PI + c, past.t, past.dev);
-        let flight = sqrt(1.16 * r.h / 9.81);
-        let tangent = r.jet_slope() / flight;
-        let vy = -9.81 * flight * c;
+        let (vy, tangent) = r.jet_velocity(c);
         let vy0 = vy + 1.55 * (rng.random() - 0.4);
         let vz0 = tangent + 1.65 * (rng.random() - 0.23);
         let vx0 = 1.81 * (rng.random() - 0.5);

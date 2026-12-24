@@ -1,3 +1,4 @@
+import {fixedStep} from './clock.js';
 import {frameResult} from './camera.js';
 import {rearPoint} from './rear.js';
 import * as T from './vendor/three.module.min.js';
@@ -11,7 +12,7 @@ import {entrySplash} from './entry-splash.js';
 import {waveSpeed,activeBreak} from './breaks.js';
 import {frame} from './dynamics.js';
 import {smooth} from './shape.js';
-import {clamp,mix} from './ride.js';
+import {clamp,mix} from './math.js';
 
 const V=(...a)=>new T.Vector3(...a);
 const {exp,min,max}=Math;
@@ -114,9 +115,9 @@ export function wipeout(view,s,front,trace=null) {
   }
   function advance(dt){
     timer+=dt;
-    while(timer+1e-10>=1/120&&!complete()){
-      timer-=1/120;
-      step(1/120);
+    while(timer+1e-10>=fixedStep&&!complete()){
+      timer-=fixedStep;
+      step(fixedStep);
     }
   }
   function draw() {
@@ -161,7 +162,7 @@ export function wipeout(view,s,front,trace=null) {
       // Spray visibility follows the separated rider. The board
       // keeps its own waterline, shadow and independent trajectory.
       (wave.fallFocus??=V()).copy(doll.center).sub(shift);
-      view.ocean(wave,(free?.position||doll.center).clone().sub(shift),side);
+      view.ocean(wave,(free?.position||doll.center).clone().sub(shift));
       if(complete())frameResult(camera,s.handedness);
       view.transmit?.(camera,rig,wave,aim.copy(doll.center).sub(shift));
       spray.draw(shift);
@@ -189,7 +190,7 @@ export function wipeout(view,s,front,trace=null) {
       camera.position.y=focus.y+cameraLift;
       camera.fov=61+narrow*13;camera.updateProjectionMatrix();
       camera.lookAt(aim);
-      reef.update(wave.t,focus,camera,doll.impact,max(focus.y+.18,doll.center.y+depth));
+      reef.update(wave.t,focus,doll.impact,max(focus.y+.18,doll.center.y+depth));
       if(complete())frameResult(camera,s.handedness);
       renderer.render(reef.scene,camera);
       splash=.22*(1-smooth(wet/.19));

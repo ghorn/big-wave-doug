@@ -1,8 +1,8 @@
+import {seededRandom} from './random.js';
 // Original stylized panoramas, painted only when the break changes.
 import {activeBreak} from './breaks.js';
 export function paintCoast(ctx) {
-  let seed = 384733;
-  const rnd = () => ((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296);
+  const rnd=seededRandom(384733);
   const jitter = r => r * (rnd() * 2 - 1);
   const clamp = v => Math.max(0, Math.min(1, v));
   const mix = (a, b, t) => a + (b - a) * t;
@@ -508,7 +508,7 @@ export function paintCoast(ctx) {
     grove(shore,-60,-4,10,'#384937','#70773c');
     grove(shore,2,22,10,'#344234','#6b7136');
     beach(-94,35,35,'#e7bb81','#ffdec1');
-    people(-740,268,x=>-17+jitter(6),14,169);
+    people(-740,268,()=>-17+jitter(6),14,169);
     // Granite armor. Blocks get progressively smaller out along the arm.
     const base=profile([[11,0],[15,1.17],[33,2.59],[51,2.36],[73,1.8],[90,1.16],[109,.68],[115,.35],[118,0]],.25,'#263341','#445666','#e7ab69');
     for(let row=0;row<3;row++)for(let a=15;a<115;){

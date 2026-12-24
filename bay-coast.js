@@ -1,3 +1,4 @@
+import {sceneryRandom} from './random.js';
 // A continuous hand-shaped horizon. Angular coordinates are stylized for
 // readability at water level. These silhouettes aren't navigation charts.
 export function paintBay(c,id) {
@@ -5,8 +6,7 @@ export function paintBay(c,id) {
   c.setTransform(W/8192,0,0,H/600,0,0);
   c.clearRect(0,0,8192,600);
   if(id==='crissy')return; // Crissy uses the scene's world-space landmarks.
-  let seed=84399;
-  const rnd=()=>((seed=Math.imul(seed,16807)>>>0)/4294967296);
+  const rnd=sceneryRandom(84399);
   const {sin,cos,max,min}=Math;
   const rect=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(x,y,w,h)};
   const gradient=(y,h,...paint)=>{
@@ -293,7 +293,7 @@ export function paintBay(c,id) {
     rocks(-380,60,()=>2,7);rocks(185,350,()=>2,6);rocks(670,1110,()=>2,5);
     for(let x=-1270;x<2500;x+=4+17*rnd())rect(x,top-3-2*rnd(),rnd()*23,.6+rnd()*1.6,'#e4fdf6bb');
   }
-  const initial=seed;
+  const initial=rnd.state();
   maui();
-  c.save();c.translate(8192,0);seed=initial;maui();c.restore();
+  c.save();c.translate(8192,0);rnd.reseed(initial);maui();c.restore();
 }

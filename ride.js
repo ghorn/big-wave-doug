@@ -1,14 +1,16 @@
+import {clamp,damp} from './math.js';
+export {clamp,damp,mix} from './math.js';
 import {legDrive} from './leg-drive.js';
 import {airTurn} from './air-turn.js';
 import {stepContact} from './contact.js';
 import {landAt,crissyLaunch} from './strait.js';
-// Player controls, catch and ride state. Translation is solved in dynamics.js.
+// Player controls, catch and ride state. World motion is integrated in heave.js.
 // Metres, seconds, radians. Coefficients are chosen for play, not calibrated.
 import {swimPosture} from './swimmer.js';
 import {steadyDrink} from './refreshment.js';
 import {activeBreak,courseLength,waveSpeed} from './breaks.js';
 import {towStart,controls,hitch,releaseTow,aero} from './equipment.js';
-import {knot,getSetup,seaHeight} from './conditions.js';
+import {airVelocity,fixedRig,getSetup,seaHeight} from './conditions.js';
 import {Vector3} from './vendor/three.module.min.js';
 import {captureCause,rideGap} from './cause.js';
 import {smooth,covered,section,runout,slopeAt,jetRun,flatAngle,boreFraction} from './shape.js';
@@ -22,9 +24,6 @@ import {airForces} from './force-sample.js';
 import {floatStart,move as heaveMove} from './heave.js';
 import {newWake,track} from './wake.js';
 const {sin,cos,min,max,exp}=Math;
-export const clamp=(v,a=0,b=1)=>min(b,max(a,v));
-export const mix=(a,b,v)=>a+(b-a)*v;
-export const damp=(v,target,k,dt)=>mix(v,target,1-exp(-k*dt));
 // Launch coordinates, not minimum hold times. The approaching set is
 // lower here. Starting farther shoreward lets the crest catch up to a
 // stationary paddler. Paddling changes which slope they intercept.
@@ -46,12 +45,12 @@ function paddleStart(site,board){
 }
 export function makeRide(preview=false,board={turn:1,drag:1,paddle:1},launchState=null) {
   const body=!!board.body,bodyboard=!!board.bodyboard,float=!!board.float;
-  const fixed=body||bodyboard||float,setup=getSetup(activeBreak(),!fixed);
+  const site=activeBreak(),fixed=fixedRig(board),setup=getSetup(site,!fixed);
   const {weather,time:timeOfDay}=setup;
-  const gear=body?'body':bodyboard?'boogie':float?'float':setup.gear,launch=body?'swim':bodyboard||float?'paddle':setup.launch;
-  const open=!!activeBreak().open,foil=gear==='foil'||gear==='wing',wing=gear==='wing',tow=launch==='tow';
+  const {gear,launch}=fixed??setup;
+  const open=!!site.open,foil=gear==='foil'||gear==='wing',wing=gear==='wing',tow=launch==='tow';
   if(foil)board={...board,hull:4,length:1.95};
-  const site=activeBreak(),legacy=!!launchState?.legacy;
+  const legacy=!!launchState?.legacy;
   const startPlan=preview||legacy?null:launchState??(tow?towStart(site,foil):open||wing?null:paddleStart(site,board));
   // Keep the chart origin at East Beach. Move only the launch, so tides,
   // wave phase, land, the tow, and GPS all use the same world coordinates.
@@ -61,15 +60,15 @@ export function makeRide(preview=false,board={turn:1,drag:1,paddle:1},launchStat
   const s={board,body,bodyboard,float,sip:0,brake:0,lead,legacy,timeOfDay,heave:true,wantStand:preview&&!body,armed:false,grab:0,backside:false,
     deckG:0,negativeTime:0,negativePeak:0,footGap:0,footSpeed:0,replant:0,replantRate:0,
     restTime:0,outside:false,completedAt:0,launch:0,landedAt:0,airTime:0,
-    handedness:activeBreak().hand,shoreward:!!activeBreak().shoreward,target:courseLength(),t:1,travel:x0,elapsed:0,distance:0,pocket:preview?5.65:9,a,va:0,
-    height:preview?activeBreak().meters:7.3,developed:+preview,speed:preview?13.1:1.35,
-    maxSpeed:0,...newWake(a,preview),trim:0,trimRate:0,
-    lean:0,turn:activeBreak().shoreward?-Math.PI/2:preview?0:-1.08,angular:0,risk:0,barrel:0,
+    handedness:site.hand,shoreward:!!site.shoreward,target:courseLength(),t:1,travel:x0,elapsed:0,distance:0,pocket:preview?5.65:9,a,va:0,
+    height:preview?site.meters:7.3,developed:+preview,speed:preview?13.1:1.35,
+    maxSpeed:0,wake:newWake(),trim:0,trimRate:0,
+    lean:0,turn:site.shoreward?-Math.PI/2:preview?0:-1.08,angular:0,risk:0,barrel:0,
     // How much can the deck carry before water reaches the rider?
     reserve:max(0,waterline(board,thickness).volume*density/(board.kg||mass)-1),
     sink:0,sinkRate:0,displacement:0,buoyancy:0,planing:0,thickness,freeboard:thickness,
     rollError:0,rollRate:0,stability:1,gap:0,plane:1,minimum:0,foam:0,wipe:0,end:'',cause:null,message:'',stand:+preview,effort:0,stroke:0,run:0,closing:0,catchNeed:4,wash:+preview,
-    stage:preview?'preview':'paddle',caughtAt:0,lowest:a,entry:0,turnAt:0,catchX:0,edge:0,edgeRate:0,hand:0,forward:0,grip:0,fin:0,slip:0,edgeMoment:0,plow:0};
+    stage:preview?'preview':'paddle',caughtAt:0,entry:0,turnAt:0,catchX:0,edge:0,edgeRate:0,hand:0,forward:0,grip:0,fin:0,slip:0,edgeMoment:0,plow:0};
   Object.assign(s,{open,gear,launchMode:launch,foil,wing,tow,weather,sheeting:wing?.29:0,pump:0,wingSide:1,flagged:false,
     apparentVector:new Vector3(),
     foilWet:0,foilLift:0,foilBank:0,rope:null,driver:null});
@@ -125,28 +124,9 @@ export function makeRide(preview=false,board={turn:1,drag:1,paddle:1},launchStat
   return s;
 }
 function updateWind(s){
-  const a=s.weather.angle*Math.PI/180,w=s.weather.wind*knot;
-  s.apparentVector.set(w*cos(a),0,w*sin(a));
+  airVelocity(s.weather,s.apparentVector);
   if(s.velocity)s.apparentVector.sub(s.velocity);
   s.apparent=s.apparentVector.length();
-}
-export function preview(s,dt){
-  s.t+=dt;
-  if(s.float)s.sip=clamp((cos((s.t-2)*1.15)-.66)*5);
-  if(s.open){
-    s.elapsed+=dt;s.position.z+=6*dt;
-    s.gap=s.foil?.41:0;
-    s.keel=s.float?-s.sink:s.gap;
-    s.position.y=seaHeight(0,s.position.z,s.elapsed,s.weather)+s.keel;
-    s.velocity.z=6;s.edge=.18*sin(s.t);s.foilBank=.5*s.edge;
-    if(s.wing)updateWind(s);
-    return;
-  }
-  s.travel+=dt*1.54;
-  s.pocket=5.35+.84*sin(s.t*.42);
-  s.a=.92+.064*sin(s.t*.81);s.va=.052*cos(s.t*.81);
-  s.lean=.12+.15*sin(s.t*1.94);
-  track(s,dt*1.54,dt);
 }
 // Linearized roll about the feet. The hips steer toward a bank and damp
 // the motion. A fraction of the unbalanced rider moment reaches the deck.
@@ -174,7 +154,7 @@ function changeStance(s,up){
   }
 }
 function posture(s,dt,steer,power,toggle,back){
-  if(s.body||s.bodyboard||s.float)return swimPosture(s,dt,steer,power,back,clamp,damp);
+  if(s.body||s.bodyboard||s.float)return swimPosture(s,dt,steer,power,back);
   if(toggle)changeStance(s,!s.wantStand);
   if(s.stage==='down'){
     s.stand=max(0,s.stand-dt/.43);
@@ -324,7 +304,7 @@ export const restSeconds=3;
 // for the HUD and the Wedge exit, including unassisted heave launches.
 export const onFoil=s=>s.foil&&s.gap>.015&&s.foilWet>.05;
 export const airborne=s=>!!s.kick||s.airTime>.08&&!onFoil(s);
-function rideOut(s,r,dt){
+function rideOut(s,r){
   if(s.open)return;
   const off=s.backside?reach(r,s.position.z-waveSpeed()*(s.elapsed-s.lead))>.6:
     s.a>Math.PI+.07||
@@ -356,7 +336,6 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
   if(s.foil)legDrive(s,dt,power,back);
   if(s.driver&&(!s.wantStand||s.kick))releaseTow(s);
   if(!s.open)water(s,dt);
-  const x=s.position.x;
   // Live contact, skips and re-entry always integrate all three axes.
   const rising=s.kick&&!s.backside;
   const previousV=s.float&&!s.forecast?s.velocity.clone():null;
@@ -367,7 +346,7 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
   s.a=q.a;s.va=q.va;s.vx=q.vx;
   s.airTime=s.gap?s.airTime+dt:0;
   airTurn(s,steer,dt);
-  s.speed=s.velocity.length();s.maxSpeed=max(s.maxSpeed,s.speed);s.lowest=min(s.lowest,s.a);
+  s.speed=s.velocity.length();s.maxSpeed=max(s.maxSpeed,s.speed);
   const r=section(0,s,true);
   if(s.open){
     s.height=s.weather.waves;
@@ -385,7 +364,7 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
     s.handleLost=s.rope.ahead<=0?'Passed the ski':'Lost grip';
     releaseTow(s);
   }
-  if(!s.forecast&&!s.open)track(s,s.position.x-x,dt);
+  if(!s.forecast&&!s.open)track(s,dt);
   if(!s.end&&!riding(s)&&!s.backside&&s.a<Math.PI)catchWave(s,dt,power);
   // A standing surfer has to balance even when the swell has not
   // been caught. A prone paddler on a missed wave still floats clear.
@@ -445,7 +424,7 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
     // End a run at a solid shoreline or pier. Open sea has no limit.
     if(place){s.end='land';s.cause={kind:'land',place,t:s.elapsed,value:s.speed}}
   }
-  if(!s.end)rideOut(s,r,dt);
+  if(!s.end)rideOut(s,r);
   if(!s.end&&(riding(s)||s.outside||s.backside))s.message=guidance(s,steer,power);
 }
 

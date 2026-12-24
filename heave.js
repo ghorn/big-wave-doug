@@ -36,29 +36,6 @@ for(let i=0;i<loungeHull.channels;i++){
   const half=loungeHalfLength(offset);
   for(const k of [-1,0,1])loungePoints.push([k*half*Math.sqrt(.6),offset,half*(k?5:8)]);
 }
-function loungeFootprint(q,f,s){
-  const c=cos(q.turn),v=sin(q.turn);
-  const wave=s.open||s.backside?null:swell(q.t,q.x);
-  const bore=wave&&!s.shoreward&&wave.developed>.48&&q.a<1.95?plunge(wave):null;
-  const line=f.X.dot(f.line),skew=f.X.dot(f.up),radius=f.A.length();
-  const field=wave?.developed&&abs(wave.pocket)<34&&q.a>-1.7?
-    nearby(q.t,wave.pocket,(abs(c)*loungeHull.half+abs(v)*loungeHull.beam)/abs(line)+1e-8):null;
-  let sum=0,total=0,highest=-Infinity;
-  for(const [arm,offset,weight] of loungePoints){
-    const along=c*arm-v*offset,across=v*arm+c*offset;
-    const x=along/line,da=(across-x*skew)/radius,a=q.a+da;
-    let height;
-    if(s.open){
-      const y=seaHeight(q.x+x,-8*a,q.t,s.weather);
-      height=(y-f.p.y-x*f.X.y-da*f.A.y)*f.n.y;
-    }else if(s.backside){
-      const point=rearStation(q,x,da);
-      height=point.sub(f.p).dot(f.n);
-    }else height=faceHeight(x,a,wave,field,bore);
-    sum+=weight*height;total+=weight;highest=max(highest,height);
-  }
-  return {mean:sum/total,highest};
-}
 // The ripple and carrier probes are both live through the pressure sample.
 const faceProbe={},carrierProbe={};
 function faceHeight(x,a,wave,field,bore){
@@ -84,52 +61,47 @@ function rearStation(q,x,da){
   }
   return p;
 }
+// Every hull samples the same water frame. Boards have seven weighted
+// stations along the rocker. The inflatable samples all five chambers.
 function footprint(q,f,s){
-  if(s.float)return loungeFootprint(q,f,s);
-  if(s.open){
-    let sum=0,total=0,highest=-Infinity;
-    for(let j=-3;j<=3;j++){
-      const arm=j*.135*s.board.length,weight=(1-.055*j*j)*(1+.17*j*s.trim);
-      const x=arm*cos(q.turn)/f.X.dot(f.line);
-      const da=(arm*sin(q.turn)-x*f.X.dot(f.up))/f.A.length();
-      const y=seaHeight(q.x+x,-8*(q.a+da),q.t,s.weather);
-      const d=(y-f.p.y-x*f.X.y-da*f.A.y)*f.n.y;
-      sum+=weight*d;total+=weight;highest=max(highest,d-.05*(j/3)**2);
-    }
-    return {mean:sum/total,highest};
-  }
-  if(s.backside){
-    const length=s.board.length||2.3;
-    let sum=0,total=0,highest=-Infinity;
-    for(let j=-3;j<=3;j++){
-      const arm=j*.135*length,weight=(1-.055*j*j)*(1+.17*j*(s.trim||0));
-      const x=arm*cos(q.turn)/f.X.dot(f.line);
-      const da=(arm*sin(q.turn)-x*f.X.dot(f.up))/f.A.length();
-      const p=rearStation(q,x,da);
-      const d=p.sub(f.p).dot(f.n);
-      sum+=weight*d;total+=weight;
-      highest=max(highest,d-.05*(j/3)**2);
-    }
-    return {mean:sum/total,highest};
-  }
-  const wave=swell(q.t,q.x);
-  const bore=!s.shoreward&&wave.developed>.48&&q.a<1.95?plunge(wave):null;
-  const c=cos(q.turn),v=sin(q.turn),length=s.board.length||2.3;
+  const c=cos(q.turn),v=sin(q.turn);
   const line=f.X.dot(f.line),skew=f.X.dot(f.up),radius=f.A.length();
-  const field=wave.developed&&abs(wave.pocket)<34&&q.a>-1.7?
-    nearby(q.t,wave.pocket,abs(3*.135*length*c/line)+1e-8):null;
-  let sum=0,total=0,highest=-Infinity,lowest=Infinity;
-  for(let j=-3;j<=3;j++){
-    const arm=j*.135*length,weight=(1-.055*j*j)*(1+.17*j*(s.trim||0));
-    const x=arm*c/line,a=q.a+(arm*v-skew*x)/radius;
-    // A station on the offshore half of a straddling board sees
-    // the crest chop, not the reversed normal of the underside.
-    const height=faceHeight(x,a>Math.PI&&backScale(section(x,wave,true))>0?Math.PI:a,wave,field,bore);
+  const length=s.board.length||2.3,trim=s.trim||0;
+  const wave=s.open||s.backside?null:swell(q.t,q.x);
+  const bore=wave&&!s.shoreward&&wave.developed>.48&&q.a<1.95?plunge(wave):null;
+  const span=s.float?(abs(c)*loungeHull.half+abs(v)*loungeHull.beam)/abs(line):abs(3*.135*length*c/line);
+  const field=wave?.developed&&abs(wave.pocket)<34&&q.a>-1.7?
+    nearby(q.t,wave.pocket,span+1e-8):null;
+  const count=s.float?loungePoints.length:7;
+  let sum=0,total=0,highest=-Infinity;
+  for(let i=0;i<count;i++){
+    let along,across,weight,rocker=0;
+    if(s.float){
+      const [arm,offset,w]=loungePoints[i];
+      along=c*arm-v*offset;across=v*arm+c*offset;weight=w;
+    }else{
+      const j=i-3,arm=j*.135*length;
+      along=arm*c;across=arm*v;
+      weight=(1-.055*j*j)*(1+.17*j*trim);
+      rocker=.05*(j/3)**2;
+    }
+    const x=along/line,da=(across-x*skew)/radius,a=q.a+da;
+    let height;
+    if(s.open){
+      const y=seaHeight(q.x+x,-8*a,q.t,s.weather);
+      height=(y-f.p.y-x*f.X.y-da*f.A.y)*f.n.y;
+    }else if(s.backside){
+      height=rearStation(q,x,da).sub(f.p).dot(f.n);
+    }else{
+      // Board stations crossing the crest see chop above the wave.
+      const offshore=!s.float&&a>Math.PI&&backScale(section(x,wave,true))>0;
+      height=faceHeight(x,offshore?Math.PI:a,wave,field,bore);
+    }
     sum+=weight*height;
-    highest=max(highest,height-.05*(j/3)**2);lowest=min(lowest,height);
     total+=weight;
+    highest=max(highest,height-rocker);
   }
-  return {mean:sum/total,highest,lowest};
+  return {mean:sum/total,highest};
 }
 
 export function floatStart(s,f){

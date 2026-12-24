@@ -58,7 +58,7 @@ function slices(variant){
   const {sections}=outline(variant);
   const middle=sections.find(([x])=>x===0);
   const keel=middle[2]-middle[3],deck=middle[2]+middle[3]+keel;
-  const rows=1+Math.ceil(1000*Math.max(...sections.map(([,w,r,h])=>keel+r+h)));
+  const rows=1+Math.ceil(1000*Math.max(...sections.map(([,,r,h])=>keel+r+h)));
   const area=new Float64Array(rows),moment=new Float64Array(rows);
   const volume=new Float64Array(rows),patch=new Float64Array(rows);
   const power=2/railPower;

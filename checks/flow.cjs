@@ -1,14 +1,10 @@
-const {chromium}=require(process.env.PW||'playwright-core');
+const {site,runBrowser,browserErrors}=require('./browser.cjs');
 const assert=require('node:assert/strict');
-(async()=>{
- const browser=await chromium.launch({headless:true,args:['--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
- try{
+runBrowser(async browser=>{
   const page=await browser.newPage({viewport:{width:1100,height:700}});
-  const errors=[];
-  page.on('pageerror',e=>errors.push(e.message));
-  page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
+  const errors=browserErrors(page);
   await page.route('**/flow.html*',route=>route.fulfill({status:200,contentType:'text/html',body:'<!doctype html><style>body{margin:0}</style><canvas></canvas>'}));
-  await page.goto('http://127.0.0.1:'+(process.env.PORT||8538)+'/flow.html?timings');
+  await page.goto(new URL('flow.html?timings',site).href);
   await page.evaluate(async()=>{
     const [{display},{makePilotRide,autopilot},{locals},{breaks,setBreak},{physics},{nextFrame}]=await Promise.all(['display','pilot','lineup','breaks','draft','native'].map(x=>import('./'+x+'.js')));
     const {surfaceComponent,proximity,arrowLength}=await import('./velocity-field.js');
@@ -94,5 +90,4 @@ const assert=require('node:assert/strict');
     assert.deepEqual(errors,[]);
     if(process.env.CAPTURES)await page.screenshot({path:process.env.CAPTURES+'/flow-current-'+current+'.jpg',quality:94});
   }
- }finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1})
+},{mute:false});

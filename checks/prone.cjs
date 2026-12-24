@@ -1,33 +1,19 @@
 // Paired control checks on a breaking wave and via the open-water stick.
 // Advance the game's normal fixed-step loop, with no simulated ride state.
-const {chromium}=require(process.env.PW||'playwright-core');
+const {site,runBrowser,ridePage,initialSetup,manualClock,waitForTrace}=require('./browser.cjs');
 const assert=require('node:assert/strict');
-const site=process.argv[2]||'http://127.0.0.1:8538/';
 async function play(browser,touch){
-  const page=await browser.newPage({viewport:touch?{width:844,height:390}:{width:1180,height:720},
-    isMobile:touch,hasTouch:touch});
+  const page=await ridePage(browser,touch);
   const errors=[],key=page.keyboard;
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(9000);
-  await page.addInitScript(()=>{
-    Object.defineProperty(document,'fullscreenEnabled',{value:false});
-    let q=[],clock;
-    window.requestAnimationFrame=f=>q.push(f);
-    window.advance=n=>{
-      clock??=performance.now()+200;
-      while(n>0){
-        const k=Math.min(n,16);n-=k;clock+=1000*k/120+.00001;
-        for(const cb of q.splice(0))cb(clock);
-      }
-      return dougTrace.at(-1);
-    };
-  });
-  const tick=n=>page.evaluate(n=>advance(n),n);
+  await initialSetup(page,{disableFullscreen:true});
+  const tick=await manualClock(page,{maxTicks:16,epsilonMs:.00001});
   const dev=await page.context().newCDPSession(page);
   for(const rider of ['Eleanor','Brent','Savannah']){
     const spot=touch?'crissy':'wedge';
     await page.goto(site+'?trace&spot='+spot+'&surfer='+rider);
-    await page.waitForFunction(()=>Array.isArray(window.dougTrace),null,{polling:30});
+    await waitForTrace(page,30);
     await tick(40);
     if(touch)await page.tap('#start');else await key.press('Enter');
     await tick(6);
@@ -65,7 +51,6 @@ async function play(browser,touch){
   assert.deepEqual(errors,[]);
   await page.close();
 }
-(async()=>{
-  const browser=await chromium.launch({headless:true,args:['--mute-audio','--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
-  try{for(const touch of [false,true])await play(browser,touch)}finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+runBrowser(async browser=>{
+  for(const touch of [false,true])await play(browser,touch);
+});

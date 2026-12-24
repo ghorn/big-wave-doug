@@ -1,3 +1,4 @@
+import {clamp} from './math.js';
 // World-space position-based ragdoll. Distances are in metres. The chest and
 // hips make a stiff cage, the head, elbows, knees and extremities lag behind.
 import {wasm,begin,end} from './native.js';
@@ -14,7 +15,6 @@ export function makeDoll(THREE, rig, initialVelocity, spin) {
   const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z), Q=()=>new THREE.Quaternion();
   const center=V(), velocity=V(), particles=[], links=[], chains=[];
   const {min,max,exp,sqrt}=Math;
-  const clamp=(x,a,b)=>min(b,max(a,x));
   const axes=new THREE.Matrix4();
   body.updateWorldMatrix(true,true);
   // Work in the fixed parent frame when rebuilding the pose. This also

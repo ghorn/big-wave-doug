@@ -1,3 +1,5 @@
+import {$,focusGame} from './dom.js';
+import {readSetting,writeSetting} from './storage.js';
 // These instruments observe the committed simulation. They never feed
 // steering, sail trim or the foil solver. Force is in the shore frame.
 import {lbf} from './force-sample.js';
@@ -28,7 +30,7 @@ export function feedback(){
   button.id='powerGauge';button.type='button';button.append(plot);
   const summary=document.createElement('span'),label=document.createElement('span'),value=document.createElement('b');
   summary.className='powerSummary';summary.append(label,value);button.append(summary);
-  document.getElementById('trimPanel').append(button);
+  $('trimPanel').append(button);
   plot.width=320;plot.height=88;
   const ctx=plot.getContext('2d');
   ctx.scale(2,2);
@@ -42,15 +44,13 @@ export function feedback(){
     button.title=tips[mode]+' Tap for '+names[(mode+1)%3]+'.';
     button.setAttribute('aria-label',names[mode]+' · '+button.title);
   }
-  let saved;
-  try{saved=localStorage.getItem('doug.feedback')}catch{}
-  choose(saved);
+  choose(readSetting('doug.feedback'));
   window.addEventListener('doug-feedback',e=>choose(e.detail));
   button.onclick=()=>{
     const type=types[(mode+1)%3];
     choose(type);
-    try{localStorage.setItem('doug.feedback',type)}catch{}
-    document.getElementById('scene').focus({preventScroll:true});
+    writeSetting('doug.feedback',type);
+    focusGame();
   };
   function text(x,y,label,color='#fff',size=13,align='left'){
     ctx.fillStyle=color;ctx.font='800 '+size+'px system-ui,sans-serif';

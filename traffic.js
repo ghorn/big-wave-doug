@@ -1,3 +1,4 @@
+import {seededRandom as random} from './random.js';
 // A cosmetic lineup. Positions are in metres in the fixed beach frame,
 // independent of board controls, seeded once each time a set comes in.
 import * as T from './vendor/three.module.min.js';
@@ -18,9 +19,6 @@ const sites={
   nazare:[0,0,.92,4,.66],jaws:[0,2,.97,4,.68],mavericks:[3,7,.93,3,.53],
   wedge:[2,6,.13,1,.08],pipeline:[8,16,.40,2,.17],teahupoo:[6,11,.82,3,.31]
 };
-function random(seed){
-  return ()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
-}
 export function lineup(id,seed,tow=false){
   const r=random(seed),[lo,hi,skis,count,flight]=sites[id]??sites.blacks;
   const n=lo+Math.floor((hi-lo+1)*r()),m=r()<skis?1+Math.floor(count*r()):0;

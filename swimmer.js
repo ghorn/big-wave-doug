@@ -1,6 +1,7 @@
+import {clamp,damp} from './math.js';
 // Non-standing controls. Their hydrodynamic loads are in native/src/physics.rs.
 const {max}=Math;
-export function swimPosture(s,dt,steer,power,back,clamp,damp){
+export function swimPosture(s,dt,steer,power,back){
   if(s.float){
     // The glass and feet move independently. A sip never pops the rider up.
     // Either foot control starts a sip even while the other is held.

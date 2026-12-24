@@ -1,5 +1,6 @@
 // Spray is passive. Inputs are snapshots of the same water, wake, and
 // impact grids used by the rider. Reuse the staging buffers per draw.
+use crate::math::{mix, sat, smooth, sq};
 use crate::sea::{water_at, Column, REEF_RUN};
 use crate::{cos, exp, floor, hypot, pow, sin, sqrt};
 use core::f64::consts::PI;
@@ -34,28 +35,14 @@ fn fx(i: usize, x: f64, y: f64, z: f64, w: f64) {
 fn plane(i: usize, x: f64, y: f64, z: f64) {
     unsafe { PLANE[i] = [x as f32, y as f32, z as f32] }
 }
-fn sat(x: f64) -> f64 {
-    x.clamp(0., 1.)
-}
-fn smooth(x: f64) -> f64 {
-    let x = sat(x);
-    x * x * (3. - 2. * x)
-}
 fn fract(x: f64) -> f64 {
     x - floor(x)
 }
-fn sq(x: f64) -> f64 {
-    x * x
-}
-fn mix(a: f64, b: f64, f: f64) -> f64 {
-    a + f * (b - a)
-}
 
 use crate::shape::render_frame;
-pub use crate::shape::section;
 fn flat(a: f64, r: &Column) -> (f64, f64, f64) {
-    let base = r.shape * r.rz + (1. - r.shape) * r.width + r.arc;
-    let run = -8. * a + (8. - base) * a / (1. + 4. * a * a);
+    let base = r.flat_base();
+    let run = r.flat_run(a);
     let len = 8. + (base - 8.) * (1. - 4. * a * a) / sq(1. + 4. * a * a);
     let q = (run / REEF_RUN).min(1.);
     let slope = 30. * r.datum / REEF_RUN * q * q * sq(1. - q);
@@ -78,7 +65,7 @@ fn components(a: f64, r: &Column) -> (f64, f64) {
         (1., -flat(a, r).2)
     } else if a > PI && r.spill {
         let d = a - PI;
-        let z = (1. - r.shape) * r.width + r.arc - r.rz * r.shape;
+        let z = r.back_scale();
         let m = sq(z / (r.width + r.arc));
         let w = 1. / (1. + 0.5 * d * d);
         let y = 2. * r.h * exp(-0.25 * d * d * (m + (1. - m) * w));
@@ -235,7 +222,7 @@ fn source(u: f64, age: f64) -> Source {
     }
     let sample = |k: i32| {
         let p = unsafe { &HISTORY[k.rem_euclid(48) as usize] };
-        let x = u / 1.25 - p.left;
+        let x = u / crate::water::LAYER_DX - p.left;
         if x < 0. || x >= p.n - 1. {
             return EMPTY;
         }
@@ -720,23 +707,12 @@ pub unsafe extern "C" fn spray_rim(wind: f64, spill: bool) {
     }
 }
 unsafe fn eddy(addr: usize, offset: f64, r: &Column) -> (f64, f64) {
-    let x = (r.d - offset) * 4.;
-    let y = (r.edge * 7. + 10.) * 4.;
-    if addr == 0 || x < 1. || x >= 254. || y < 1. || y >= 190. {
+    if addr == 0 {
         return (0., 0.);
     }
-    let u = fract(x);
-    let v = fract(y);
-    let data = core::slice::from_raw_parts(addr as *const f32, 256 * 192 * 4);
-    let i = 4 * (x as usize + y as usize * 256);
-    let f = |k: usize| {
-        mix(
-            mix(data[k] as f64, data[k + 4] as f64, u),
-            mix(data[k + 1024] as f64, data[k + 1028] as f64, u),
-            v,
-        )
-    };
-    (f(i), f(i + 1))
+    let data = core::slice::from_raw_parts(addr as *const f32, crate::water::FOAM_LEN);
+    let [u, v] = crate::water::sample_foam(data, offset, r.d, r.edge, [0, 1]);
+    (u, v)
 }
 #[no_mangle]
 pub unsafe extern "C" fn spray_curtain(spill: bool, addr: usize, offset: f64) {
@@ -763,9 +739,7 @@ pub unsafe extern "C" fn spray_curtain(spill: bool, addr: usize, offset: f64) {
         // for bursting bubbles. Previously the entire source was inside
         // the mesh, falling vertically from the inner branch.
         let (y,z) = if surf {
-            let flight = sqrt(1.16*r.h/9.81);
-            let vy = -9.81 * flight * (angle-PI);
-            let vz = r.jet_slope()/flight;
+            let (vy, vz) = r.jet_velocity(angle - PI);
             let speed = hypot(vy,vz).max(0.1);
             let incoming = r.liquid_flux()/speed;
             let skin = 0.10 + 1.7 * incoming;

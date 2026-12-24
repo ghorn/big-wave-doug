@@ -2,7 +2,7 @@
 //! Board frame +x forward, +y left, +z normal. SI, per unit total mass.
 use crate::{
     atan2, cos, hypot,
-    physics::{v, V},
+    math::{smooth, v, V},
     sin,
 };
 use core::f64::consts::PI;
@@ -12,10 +12,6 @@ static mut OUT: Output = [0.; 32];
 #[no_mangle]
 pub extern "C" fn foil_ptr() -> *mut f64 {
     core::ptr::addr_of_mut!(OUT).cast()
-}
-fn smooth(t: f64) -> f64 {
-    let t = t.clamp(0., 1.);
-    t * t * (3. - 2. * t)
 }
 #[derive(Clone, Copy)]
 struct Section {
@@ -307,14 +303,6 @@ pub extern "C" fn foil_hydro(
     out[25] = accel;
     out[26] = air_rate;
 }
-fn unit(x: V) -> V {
-    let d = x.len();
-    if d > 0. {
-        x.scale(1. / d)
-    } else {
-        x
-    }
-}
 // Rider control, advanced once per ride step, never by the force solver.
 // Signed course resolves jibe vs tack even when apparent wind goes to
 // zero or moves forward as the rider overtakes a swell. The time and
@@ -399,7 +387,7 @@ pub extern "C" fn foil_aero(
     grip: f64,
 ) {
     let out = unsafe { &mut *core::ptr::addr_of_mut!(OUT) };
-    let vector = |i: usize| v(out[i], out[i + 1], out[i + 2]);
+    let vector = |i| V::load(out, i);
     let (velocity, nose, across, up) = (vector(0), vector(3), vector(6), vector(9));
     let air = v(wind * cos(angle), 0., wind * sin(angle)).plus(velocity, -1.);
     // Rear handle stroke in metres in the board frame. The leading
@@ -423,8 +411,8 @@ pub extern "C" fn foil_aero(
         let flow = air.scale(1. / speed.max(0.01));
         let transverse = (flow.dot(across) * side).max(0.);
         let drive = nose.plus(flow, -nose.dot(flow));
-        let lift = unit(drive.plus(up, 0.21 * transverse));
-        let lift = unit(lift.plus(flow, -lift.dot(flow)));
+        let lift = drive.plus(up, 0.21 * transverse).unit();
+        let lift = lift.plus(flow, -lift.dot(flow)).unit();
         // Tuned extra camber on the loaded arc and feathered recovery.
         let incidence = smooth((transverse - 0.035) / 0.38)
             * (sheet + 0.5 * grip * smooth(rate * grip / 2.25))

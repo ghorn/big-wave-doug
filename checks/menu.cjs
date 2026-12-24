@@ -1,30 +1,17 @@
 // PW=/path/to/playwright-core PORT=8538 node checks/menu.cjs
-const {chromium}=require(process.env.PW||'playwright-core');
+const {site,runBrowser,ridePage,browserErrors,manualClock,waitForTrace}=require('./browser.cjs');
 const assert=require('node:assert/strict');
-const {PORT=8538,CAPTURES}=process.env;
+const {CAPTURES}=process.env;
 
 async function check(browser,width,height,touch){
-  const page=await browser.newPage({viewport:{width,height},hasTouch:touch,isMobile:touch});
-  const errors=[],key=page.keyboard;
-  page.on('pageerror',e=>errors.push(e.message));
-  page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
+  const page=await ridePage(browser,touch,{width,height});
+  const errors=browserErrors(page),key=page.keyboard;
   const activate=sel=>touch?page.locator(sel).tap():page.locator(sel).click();
   const focus=()=>page.evaluate(()=>document.activeElement.id);
-  // A page load can finish before asynchronous Wasm startup on reload.
-  // Poll by timer because this test deliberately owns requestAnimationFrame.
-  const ready=()=>page.waitForFunction(()=>Array.isArray(window.dougTrace),null,{polling:20});
-  const frame=()=>page.evaluate(()=>advance());
-  await page.addInitScript(()=>{
-    let pending=[],now;
-    window.requestAnimationFrame=f=>pending.push(f);
-    window.advance=()=>{
-      now??=performance.now();
-      const next=pending;pending=[];now+=100.001;
-      for(const f of next)f(now);
-      return dougTrace.at(-1);
-    };
-  });
-  await page.goto((process.argv[2]||'http://127.0.0.1:'+PORT+'/')+'?trace');
+  const ready=()=>waitForTrace(page,20);
+  const tick=await manualClock(page,{leadMs:0,epsilonMs:.001});
+  const frame=()=>tick(12);
+  await page.goto(site+'?trace');
   await ready();
   if(touch&&height>width){
     await frame();
@@ -72,7 +59,7 @@ async function check(browser,width,height,touch){
   await key.up('Space');
   assert.equal(await page.getAttribute('body','data-mode'),'fall');
   await page.evaluate(()=>{
-    for(let i=0;i<160&&document.body.dataset.mode==='fall';i++)advance();
+    for(let i=0;i<160&&document.body.dataset.mode==='fall';i++)step(12);
   });
   assert.equal(await page.getAttribute('body','data-mode'),'end');
   assert.equal(await page.textContent('#heading'),'Bailed out');
@@ -151,12 +138,9 @@ async function check(browser,width,height,touch){
   await page.close();
   console.log(width+'x'+height,'direct play, selections, cancel and home passed');
 }
-(async()=>{
-  const browser=await chromium.launch({headless:true,args:['--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
-  try{
+runBrowser(async browser=>{
     await check(browser,1152,720,false);
     await check(browser,800,600,true);
     await check(browser,320,568,true);
     await check(browser,568,320,true);
-  }finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+},{mute:false});

@@ -1,3 +1,4 @@
+import {focusGame} from './dom.js';
 import {activeBreak} from './breaks.js';
 import {shores,southPier,northPier,span as bridge,rock} from './strait.js';
 // GPS uses horizontal position and ground speed. The water and the camera can
@@ -41,7 +42,7 @@ export function makeGPS(){
     const zoom=overview&&!opening;
     overview=bay&&opening;
     expand(zoom||opening);
-    document.getElementById('scene').focus({preventScroll:true});
+    focusGame();
   };
 
   // Keep eight minutes of fixes at 5 Hz. The launch point and extent survive

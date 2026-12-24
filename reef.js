@@ -1,3 +1,4 @@
+import {seededRandom} from './random.js';
 import {beds,bedHeight,bedVertex,grid} from './bathymetry.js';
 // The same continuous reef height field drives the solid mesh and contact solver.
 export function makeReef(T) {
@@ -8,8 +9,7 @@ export function makeReef(T) {
   const fill = new T.DirectionalLight(0x9deaf6, 1.2);
   fill.position.set(-4,1,5);
   scene.add(new T.HemisphereLight(0xa5edff,0x529fbd,1.65), light, fill);
-  let seed = 271828;
-  const rand = () => ((seed = Math.imul(seed,1664525)+1013904223 >>> 0)/4294967296);
+  const rand=seededRandom(271828);
   const size=256;
   const texels=new Uint8Array(size*size*4);
   for(let i=0; i<texels.length; i++) texels[i] = 256*rand();
@@ -191,7 +191,7 @@ export function makeReef(T) {
     const palette=kelp?[[.28,.33,.087],[.48,.31,.109],[.18,.224,.09]]:
       [[.68,.54,.32],[.68,.32,.29],[.56,.57,.335],[.72,.57,.4]];
     for(let ix=x0-14;ix<x0+14;ix++)for(let iz=z0-14;iz<z0+14;iz++){
-      seed=Math.imul(ix,47821991)^Math.imul(iz,61543931);
+      rand.reseed(Math.imul(ix,47821991)^Math.imul(iz,61543931));
       rand();rand();
       const x=ix+rand()-offsetX,z=iz+rand()-offsetZ;
       const h=floor(x,z);
@@ -297,7 +297,7 @@ export function makeReef(T) {
   dust.frustumCulled=false;
   scene.add(dust);
 
-  function update(t,focus,camera,impact=0,level=0){
+  function update(t,focus,impact=0,level=0){
     windowAt(focus);
     uniforms.surface.value=level;
     uniforms.tm.value=t;

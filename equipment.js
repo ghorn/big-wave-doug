@@ -1,3 +1,4 @@
+import {clamp} from './math.js';
 // Mounted items are extra forces on the same board, in world coordinates.
 // All accelerations are per combined mass. Torque uses the yaw axis at
 // the contact patch. Pitch control is an approximation of a rider trimming
@@ -10,9 +11,8 @@ import {smooth,section,runAt,flatWater} from './shape.js';
 import {waveSpeed} from './breaks.js';
 import {swell} from './swell.js';
 import {knot,seaHeight} from './conditions.js';
-const {cos,sin,abs,max,min,exp,PI,hypot}=Math;
+const {cos,sin,abs,max,exp,PI,hypot}=Math;
 const V=(...a)=>new Vector3(...a);
-const clamp=(x,l,h)=>max(l,min(h,x));
 
 // Keep hands, feet and canopy authority on one simulation clock. Use
 // horizontal crossflow here so a pitching deck cannot initiate a tack.

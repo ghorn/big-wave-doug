@@ -1,3 +1,4 @@
+import {smoothstep} from './math.js';
 import {icePaint,snowflakes} from './ice-art.js';
 import {coronation,snowBadge,windswept,orangeDuck,cutJersey,islandKits,frenchPanels} from './rider-art.js';
 import {lounger,vacation,margarita,lounge} from './poolside.js';
@@ -243,7 +244,7 @@ export function createDoug(THREE,variant=0,tropical=false) {
   const stripes=i=>i===4||i===6||i===8?bone:i===3||i===7?0x54dcd2:jersey;
   const suit=(i,a)=>i>8?amethyst:i<3?navy:Math.abs(sin(a))<.41?0x053852:jersey;
   if(tropical||fabriel)cutJersey(tools,chest,shirt,tropical?shirtPrint:frenchPanels);
-  else loft(chest,elsa?suit:float?stripes:ryan?(i,a)=>Math.abs(sin(a))<.47?bone:jersey:veteran?panels:jersey,shirt,40);
+  else loft(chest,elsa?suit:float?stripes:ryan?(_,a)=>Math.abs(sin(a))<.47?bone:jersey:veteran?panels:jersey,shirt,40);
   if(!uncle&&!swimmer&&!veteran)loft(chest,elsa?gold:fabriel?ink:navy,[[.098,.161,.123],[.121,.162,.124]],24);
   // Tuck the neck inside the tall collar on the fitted jerseys.
   const neck=tropical||fabriel?[.53,.074,.063,0,.004]:[.53,.076,.073,0,.01];
@@ -615,7 +616,7 @@ export function createDoug(THREE,variant=0,tropical=false) {
       loft(foot,ink,[[-.069,.022,.02,0,.04],[-.049,.044,.045,0,.034],
         [.016,.051,.06,0,.022],[.114,.066,.042,0,.041],[.175,.07,.029,0,.056],
         [.196,.066,.016,0,.061]],18,V(),Z,X,.77);
-      loft(foot,(i,a,p)=>p.z>.27+.35*p.x*s?0xffcd21:bodyboard?jersey:0x055896,[
+      loft(foot,(_i,_a,p)=>p.z>.27+.35*p.x*s?0xffcd21:bodyboard?jersey:0x055896,[
         [.114,.062,.02,0,.059],[.199,.084,.013,0,.064],[.247,.091,.01,0,.07],
         [.286,.096,.009,0,.073],[.337,.097,.007,0,.077],[.399,.095,.006,0,.085],
         [.415,.086,.005,0,.09]],22,V(),Z,X,.45);
@@ -807,6 +808,22 @@ export function createDoug(THREE,variant=0,tropical=false) {
     j.position.copy(a);
     j.quaternion.setFromRotationMatrix(basis(b.clone().sub(a),right));
   }
+  const upperArm=.308,forearm=.266;
+  const atChest=(x,y,z)=>V(x,y,z).applyQuaternion(chest.quaternion).add(chest.position);
+  // The wrist fixes reach. Project the pose's preferred bend onto the
+  // elbow circle, keeping both segments the same length across poses.
+  function elbowAt(shoulder,axis,d,bend){
+    bend.addScaledVector(axis,-bend.dot(axis)).normalize();
+    const along=(d*d+upperArm**2-forearm**2)/(2*d);
+    return shoulder.clone().addScaledVector(axis,along)
+      .addScaledVector(bend,sqrt(Math.max(0,upperArm**2-along**2)));
+  }
+  function poseArm(upper,lower,shoulder,wrist,axis,d,bend){
+    const elbow=elbowAt(shoulder,axis,d,bend);
+    const hinge=axis.clone().cross(bend);
+    boneBetween(upper,shoulder,elbow,hinge);
+    boneBetween(lower,elbow,wrist,hinge);
+  }
   function kneePosition(hip,ankle,pole,clearance=-Infinity){
     const d=ankle.clone().sub(hip), distance=d.length();
     d.normalize();
@@ -827,10 +844,7 @@ export function createDoug(THREE,variant=0,tropical=false) {
   }
   // The shoulder and hip animations run in board coordinates, keeping the
   // rider in contact with the deck as the nose tips down on the drop.
-  const smooth=(v,a,b)=>{
-    const x=Math.max(0,Math.min(1,(v-a)/(b-a)));
-    return x*x*(3-2*x);
-  };
+  const smooth=(v,a,b)=>smoothstep(a,b,v);
   const rotation=(x,y,z)=>new T.Quaternion().setFromEuler(new T.Euler(x,y,z,'ZXY'));
   for(const limb of limbs){
     if(float)continue;
@@ -857,7 +871,6 @@ export function createDoug(THREE,variant=0,tropical=false) {
     const angle=extension+tuck*(.177+.052*leap-extension);
     const back=rotation(twist,PI/2+.27*twist,-PI/2+angle);
     chest.quaternion.copy(back.slerp(chest.quaternion,balance));
-    const atChest=(x,y,z)=>V(x,y,z).applyQuaternion(chest.quaternion).add(hip);
     head.position.copy(atChest(0,.596,.039)).add(V(.044,.032+.038*(1-balance),.002));
     head.quaternion.copy(rotation(0,PI/2+.055*sin(t*2.03),-.21-.48*sin(PI*u))
       .slerp(head.quaternion,balance));
@@ -899,10 +912,7 @@ export function createDoug(THREE,variant=0,tropical=false) {
       const bend=V(-.68,.67,-s*.69).lerp(V(-.93,.08,-s*(.35+.41*grab)),hands)
         .lerp(V(-.18,-.94,-s*.74),smooth(u,.40,.69))
         .lerp(lower.position.clone().sub(shoulder).multiplyScalar(3.2),smooth(u,.74,1));
-      bend.addScaledVector(axis,-bend.dot(axis)).normalize();
-      const along=(d*d+.308**2-.266**2)/(2*d);
-      const elbow=shoulder.clone().addScaledVector(axis,along)
-        .addScaledVector(bend,sqrt(Math.max(0,.308**2-along**2)));
+      const elbow=elbowAt(shoulder,axis,d,bend);
       elbow.lerp(lower.position,smooth(u,.83,1));
       // Keep the forearm roll inherited from a heavily banked stance.
       const restore=smooth(u,.78,1);
@@ -1002,7 +1012,6 @@ export function createDoug(THREE,variant=0,tropical=false) {
     pelvis.quaternion.copy(rotation(.45*bank,PI/2,-PI/2+.08));
     chest.position.copy(hip);
     chest.quaternion.copy(rotation(bank,PI/2,-PI/2+.292+.018*sin(t*2.5)-.035*effort-.163*grab));
-    const atChest=(x,y,z)=>V(x,y,z).applyQuaternion(chest.quaternion).add(hip);
     head.position.copy(atChest(0,.597,.042)).add(V(.05,.087-.02*grab,0));
     head.quaternion.copy(rotation(-.08*turn,PI/2+.23*turn+.045*cos(t*1.7),-.13-.10*effort-.19*grab));
     for(const limb of limbs){
@@ -1014,13 +1023,7 @@ export function createDoug(THREE,variant=0,tropical=false) {
       const axis=wrist.clone().sub(shoulder),d=axis.length();
       axis.normalize();
       const bend=V(-.62,.63-.317*grab,-s);
-      bend.addScaledVector(axis,-bend.dot(axis)).normalize();
-      const along=(d*d+.308**2-.266**2)/(2*d);
-      const elbow=shoulder.clone().addScaledVector(axis,along)
-        .addScaledVector(bend,sqrt(Math.max(0,.308**2-along**2)));
-      const hinge=axis.clone().cross(bend);
-      boneBetween(upper,shoulder,elbow,hinge);
-      boneBetween(lower,elbow,wrist,hinge);
+      poseArm(upper,lower,shoulder,wrist,axis,d,bend);
       hand.position.copy(wrist);
       hand.quaternion.copy(palm);
       hand.children[0].morphTargetInfluences[0]=.80+.20*grab;
@@ -1044,7 +1047,6 @@ export function createDoug(THREE,variant=0,tropical=false) {
     pelvis.quaternion.copy(rotation(.52*bank,PI/2,-PI/2+.08));
     chest.position.copy(hip);
     chest.quaternion.copy(rotation(bank,PI/2+.09*turn,-PI/2+.187+.102*glide+.017*sin(t*2.5)));
-    const atChest=(x,y,z)=>V(x,y,z).applyQuaternion(chest.quaternion).add(hip);
     head.position.copy(atChest(0,.596,.039)).add(V(.05,.069,0));
     head.quaternion.copy(rotation(.18*bank,PI/2+.28*turn+.11*pullWeight*cos(phase),-.25-.37*pullWeight));
     for(const limb of limbs){
@@ -1063,13 +1065,7 @@ export function createDoug(THREE,variant=0,tropical=false) {
       // during the recovery, so a lateral pole would flip the elbow as
       // the forearm moves through it.
       const bend=V(-.72,.57,-s*.32*Math.max(0,pull)*pullWeight);
-      bend.addScaledVector(axis,-bend.dot(axis)).normalize();
-      const along=(d*d+.308**2-.266**2)/(2*d);
-      const elbow=shoulder.clone().addScaledVector(axis,along)
-        .addScaledVector(bend,sqrt(Math.max(0,.308**2-along**2)));
-      const hinge=axis.clone().cross(bend);
-      boneBetween(upper,shoulder,elbow,hinge);
-      boneBetween(lower,elbow,wrist,hinge);
+      poseArm(upper,lower,shoulder,wrist,axis,d,bend);
       const pitch=(.32+.94*Math.max(0,pull)-.22*reach)*pullWeight+
         (lead?.05:PI-.05)*glide+.4*(coast-glide);
       const palm=V(cos(pitch),-sin(pitch),0);
@@ -1079,7 +1075,7 @@ export function createDoug(THREE,variant=0,tropical=false) {
   }
   function update({t=0,twist=0,separation=0,crouch=.5,lean=0,balance=null,brace=0,trim=0,legExtension=0,wipe=0,roll=0,pitch=0,stand=1,effort=0,stroke=0,grab=0,riding=false,turnInput=0,stance,sip=0,brake=0,glass}={}){
     body.position.y=footLift=separation;
-    if(float)return lounge({V,X,Y,Z,rotation,boneBetween,smooth},rig,t,stroke,effort,turnInput,brake,sip,glass);
+    if(float)return lounge({V,X,Y,Z,rotation,boneBetween,poseArm,atChest,smooth},rig,t,stroke,effort,turnInput,brake,sip,glass);
     if(swimmer)return swim(t,Math.max(0,Math.min(1,effort)),stroke,riding,turnInput);
     if(bodyboard)return boogie(t,Math.max(0,Math.min(1,effort)),stroke,turnInput,grab);
     const breathe=sin(t*2.36), flex=sin(t*3.83+.3);
@@ -1143,7 +1139,6 @@ export function createDoug(THREE,variant=0,tropical=false) {
     chest.position.copy(hip);
     chest.rotation.set(.11+.29*c-r*.72-.39*carve+.014*flex,.53+.2*lean+.036*breathe,
       -.185-.38*c+.17*lean-p*.65+.12*carve+.022*flex,'ZXY');
-    const atChest=(x,y,z)=>V(x,y,z).applyQuaternion(chest.quaternion).add(hip);
     head.position.copy(atChest(0,.596,.039)).add(V(.044,.032,.002));
     head.rotation.set(.076+.11*c-r*.72-.49*carve+.024*flex,1.276+.11*lean+.04*sin(t*1.57),-.06-.77*p,'ZXY');
     if(stance)head.rotateY(.29*(1-stance.tack));
@@ -1163,9 +1158,9 @@ export function createDoug(THREE,variant=0,tropical=false) {
       const armPitch=a+s*p*.7-w*1.21-brace*(f?.89:.37);
       const elbowPitch=b+s*p*.8-w*1.59-.54*brace;
       const elbow=shoulder.clone().addScaledVector(
-        V(s*cos(armPitch),-sin(armPitch),f ? .1-.28*c : -.15+.18*lean).normalize(),.308);
+        V(s*cos(armPitch),-sin(armPitch),f ? .1-.28*c : -.15+.18*lean).normalize(),upperArm);
       const wrist=elbow.clone().addScaledVector(
-        V(s*cos(elbowPitch),-sin(elbowPitch),f ? .29 : .49+.15*flex).normalize(),.266);
+        V(s*cos(elbowPitch),-sin(elbowPitch),f ? .29 : .49+.15*flex).normalize(),forearm);
       boneBetween(upper,shoulder,elbow,Z);
       boneBetween(lower,elbow,wrist,Z);
       const tip=wrist.clone().addScaledVector(

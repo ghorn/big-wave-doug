@@ -1,18 +1,14 @@
-const {chromium}=require(process.env.PW||'playwright-core');
+const {site,runBrowser,ridePage,browserErrors}=require('./browser.cjs');
 const assert=require('node:assert/strict');
-const url=process.argv[2]||'http://127.0.0.1:8538/';
-(async()=>{
-const browser=await chromium.launch({headless:true,args:['--mute-audio','--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
-try{
+runBrowser(async browser=>{
  for(const [width,height,touch,spot] of [[568,265,true,'crissy'],[844,390,true,'wedge'],[1280,800,false,'mavericks'],[960,540,false,'nazare']]){
- const page=await browser.newPage({viewport:{width,height},isMobile:touch,hasTouch:touch});
+ const page=await ridePage(browser,touch,{width,height});
  page.setDefaultTimeout(9000);
- const errors=[];
- page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
+ const errors=browserErrors(page);
  const press=id=>touch?page.tap('#'+id):page.click('#'+id);
  const shot=key=>process.env.CAPTURES&&page.screenshot({path:process.env.CAPTURES+'/debug-'+width+'-'+key+'.jpg',quality:88});
  const state=()=>page.getAttribute('#flowToggle','aria-pressed');
- await page.goto(url+'?trace&spot='+spot+(touch?'':'&flow=1'));
+ await page.goto(site+'?trace&spot='+spot+(touch?'':'&flow=1'));
  await page.waitForFunction(()=>Array.isArray(window.dougTrace)&&document.getElementById('loading').hidden);
  assert.equal(await state(),String(!touch));
  if(!touch){
@@ -41,5 +37,4 @@ try{
  assert.deepEqual(errors,[]);
  console.log(width,height,spot,'toggle, pause, resume, errors OK');await page.close();
  }
-}finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+});

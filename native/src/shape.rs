@@ -1,15 +1,9 @@
 // Travelling-wave section model. These site-dependent envelopes prescribe
 // the incoming swell. The impact layer evolves separately in water.rs.
+use crate::math::{smooth, sq};
 use crate::sea::Column;
 use crate::{cos, exp, sin, sqrt};
 use core::f64::consts::PI;
-fn sq(x: f64) -> f64 {
-    x * x
-}
-fn smooth(x: f64) -> f64 {
-    let x = x.clamp(0., 1.);
-    x * x * (3. - 2. * x)
-}
 fn fade(x: f64) -> f64 {
     let x = x.clamp(0., 1.);
     x * x * x * (10. + x * (6. * x - 15.))
@@ -572,7 +566,7 @@ impl Wave {
         // Free fall in the local crest frame. Flight time controls
         // BOTH projection and descent. Cap the supply a little beyond
         // landing and let the geometry solver stop it at the moving bed.
-        let time_scale = sqrt(1.16 * h.max(0.1) / 9.81);
+        let time_scale = crate::sea::jet_time(h.max(0.1));
         let scallop = 0.058 * sin(0.81 * u - 0.92 * t) + 0.025 * sin(1.64 * u + 0.62 * t);
         let flight =
             (flight_age + smooth(flight_age / 0.38) * (scallop + ragged)).max(0.) / time_scale;

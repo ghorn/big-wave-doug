@@ -1,6 +1,7 @@
 // The breaking-water chart is sampled once per display frame. JS supplies
 // one wave state and pointers to the dynamic grids for the entire mesh. From here down to
 // the WebGL attributes, no JS objects or callbacks are needed per vertex.
+use crate::math::{mix, sat, smooth};
 use crate::{cos, exp, pow, sin, sqrt};
 use core::{
     f64::consts::PI,
@@ -157,25 +158,6 @@ address!(sea_skin, skin);
 address!(sea_contacts, contacts);
 
 #[inline(always)]
-fn mix(a: f64, b: f64, f: f64) -> f64 {
-    a + (b - a) * f
-}
-#[inline(always)]
-fn sat(x: f64) -> f64 {
-    if x < 0. {
-        0.
-    } else if x > 1. {
-        1.
-    } else {
-        x
-    }
-}
-#[inline(always)]
-fn smooth(x: f64) -> f64 {
-    let x = sat(x);
-    x * x * (3. - 2. * x)
-}
-#[inline(always)]
 fn positive(x: f64) -> f64 {
     if x < 0. {
         0.
@@ -190,9 +172,7 @@ fn length(x: f64, y: f64) -> f64 {
 
 // Foam texture and two consecutive pressure grids are owned by the field
 // solver. Read their displacement and entrained-air channels without copies.
-const FW: usize = 256;
-const FH: usize = 192;
-const NZ: usize = 49;
+use crate::water::{bilinear, layer_row, layer_weight, sample_foam, FOAM_LEN, LAYER_DX, NZ};
 #[derive(Copy, Clone)]
 struct Grids {
     foam: usize,
@@ -232,7 +212,7 @@ impl Grids {
             foam: if self.foam == 0 {
                 &[]
             } else {
-                slice::from_raw_parts(self.foam as *const f32, FW * FH * 4)
+                slice::from_raw_parts(self.foam as *const f32, FOAM_LEN)
             },
             a: if self.nx == 0 {
                 &[]
@@ -252,65 +232,46 @@ impl Grids {
         }
     }
 }
-#[inline(always)]
-fn bilinear(buf: &[f32], i: usize, row: usize, x: f64, y: f64) -> f64 {
-    let j = i + row;
-    mix(
-        mix(buf[i] as f64, buf[i + 4] as f64, x),
-        mix(buf[j] as f64, buf[j + 4] as f64, x),
-        y,
-    )
-}
 impl Water<'_> {
     #[inline]
     fn tracer(&self, d: f64, a: f64) -> f64 {
-        let x = (d - self.offset) * 4.;
-        let y = (a * 7. + 10.) * 4.;
-        if x < 1. || x >= 254. || y < 1. || y >= 190. || self.foam.is_empty() {
-            return 0.;
-        }
-        let i = x as usize;
-        let j = y as usize;
-        bilinear(
-            self.foam,
-            4 * (i + j * FW) + 3,
-            4 * FW,
-            x - i as f64,
-            y - j as f64,
-        )
+        sample_foam(self.foam, self.offset, d, a, [3])[0]
     }
+
+    // Interpolate in Z, X and then time. The mesh only needs height and
+    // entrained energy, while spray also needs both velocity components.
     #[inline]
-    fn skin(&self, u: f64, z: f64, a: f64) -> (f64, f64) {
-        if self.nx == 0 || z <= -12.5 || z >= 17.5 {
-            return (0., 0.);
+    fn layer<const C: usize>(&self, u: f64, z: f64, channels: [usize; C]) -> [f64; C] {
+        let v = layer_row(z);
+        if self.nx == 0 || v <= 0. || v >= (NZ - 1) as f64 {
+            return [0.; C];
         }
-        let v = (z + 12.5) / 0.625;
         let j = v as usize;
-        if j >= NZ - 1 {
-            return (0., 0.);
-        }
         let read = |data: &[f32], left: f64| {
-            let x = u / 1.25 - left;
+            let x = u / LAYER_DX - left;
             if x < 0. || x >= (self.nx - 1) as f64 {
-                return (0., 0.);
+                return [0.; C];
             }
             let i = x as usize;
             let k = 4 * (i * NZ + j);
-            let q = v - j as f64;
-            let f = x - i as f64;
-            (
-                bilinear(data, k, 4 * NZ, q, f),
-                bilinear(data, k + 3, 4 * NZ, q, f),
-            )
+            channels.map(|c| bilinear(data, k + c, 4 * NZ, v - j as f64, x - i as f64))
         };
-        let (h0, e0) = read(self.a, self.left_a);
-        let (h1, e1) = read(self.b, self.left_b);
-        let weight = 1. - smooth((a - 0.75) / 0.85);
-        (
-            weight * mix(h0, h1, self.f),
-            weight * (1. - exp(-mix(e0, e1, self.f) * 0.57)),
-        )
+        let a = read(self.a, self.left_a);
+        let b = read(self.b, self.left_b);
+        core::array::from_fn(|i| mix(a[i], b[i], self.f))
     }
+
+    #[inline]
+    fn skin(&self, u: f64, z: f64, a: f64) -> (f64, f64) {
+        let [h, e] = self.layer(u, z, [0, 3]);
+        let weight = layer_weight(a);
+        (weight * h, weight * aeration(e))
+    }
+}
+
+#[inline]
+fn aeration(energy: f64) -> f64 {
+    1. - exp(-energy * 0.57)
 }
 
 #[derive(Clone, Copy)]
@@ -342,7 +303,18 @@ struct Point {
     height: f64,
     air: f64,
 }
+// Seconds of free fall per radian of curl in the local crest frame.
+#[inline]
+pub(crate) fn jet_time(height: f64) -> f64 {
+    sqrt(1.16 * height / 9.81)
+}
+
 impl Column {
+    #[inline]
+    pub(crate) fn jet_velocity(&self, curl: f64) -> (f64, f64) {
+        let time = jet_time(self.h);
+        (-9.81 * time * curl, self.jet_slope() / time)
+    }
     #[inline]
     pub(crate) fn crown(&self, t: f64) -> f64 {
         let mass = smooth((self.shape-0.45)/0.34).max(smooth((self.edge-PI)/0.4));
@@ -407,7 +379,15 @@ impl Column {
         0.60 * self.rz * self.jet
     }
     #[inline]
-    fn back_scale(&self) -> f64 {
+    pub(crate) fn flat_base(&self) -> f64 {
+        self.shape * self.rz + (1. - self.shape) * self.width + self.arc
+    }
+    #[inline]
+    pub(crate) fn flat_run(&self, a: f64) -> f64 {
+        -8. * a + (8. - self.flat_base()) * a / (1. + 4. * a * a)
+    }
+    #[inline]
+    pub(crate) fn back_scale(&self) -> f64 {
         (1. - self.shape) * self.width + self.arc - self.rz * self.shape
     }
     #[inline]
@@ -423,8 +403,7 @@ impl Column {
         let u = self.u;
         let (mut y, mut z, run, f, c);
         if a < 0. {
-            let base = self.shape * self.rz + (1. - self.shape) * self.width + self.arc;
-            run = -8. * a + (8. - base) * a / (1. + 4. * a * a);
+            run = self.flat_run(a);
             z = self.rz + run;
             let v = z + t * 4.;
             let q = sat((z - self.rz) / REEF_RUN);
@@ -568,7 +547,7 @@ impl Mesh {
             positive(a - PI)
         };
         self.jet[k] = [
-            (c * sqrt(1.16 * r.h / 9.81)) as f32,
+            (c * jet_time(r.h)) as f32,
             if outer { 1. } else { 0. },
         ];
     }
@@ -584,8 +563,8 @@ impl Mesh {
         count: &mut usize,
         x: f64,
     ) {
-        let (mut r, age) = crate::spray::section(x, false);
-        let launch = if spill { 0. } else { r.jet_slope() / sqrt(1.16 * r.h.max(0.1) / 9.81) };
+        let (mut r, age) = crate::shape::section(x, false);
+        let launch = if spill { 0. } else { r.jet_slope() / jet_time(r.h.max(0.1)) };
         self.skin[i] = [r.rz as f32, r.shift as f32, launch as f32, (2. * r.h) as f32];
         let front = if spill {
             crate::spray::spill_edge(&r, time, age).0
@@ -743,7 +722,7 @@ impl Mesh {
             // thickness and fall speed used in the contact calculation.
             // The smooth root is still attached to the thick parent swell.
             // Distinguish liquid thickness from the visible aerated skin.
-            let flow = sqrt(1.16 * r.h / 9.81);
+            let flow = jet_time(r.h);
             let flux = r.liquid_flux();
             barrel = r.crown(t);
             let jet = r.jet_slope();
@@ -806,7 +785,7 @@ impl Mesh {
         // rearHeight uses the *filtered* swell. Anchor its first metres at
         // the detailed shell seam before blending toward the horizon.
         let ridge = -r.run(PI, sin(PI), -1.);
-        let rear = crate::spray::section(r.x, true).0;
+        let rear = crate::shape::section(r.x, true).0;
         let age = t - 1.;
         for j in 1..=BACK {
             let v = j as f64 / BACK as f64;
@@ -969,29 +948,6 @@ impl Column {
 pub fn layer_sample(u: f64, z: f64) -> (f64, f64, f64, f64) {
     let grids = unsafe { CURRENT };
     let w = unsafe { grids.view() };
-    if w.nx == 0 || z <= -12.5 || z >= 17.5 {
-        return (0., 0., 0., 0.);
-    }
-    let v = (z + 12.5) / 0.625;
-    let j = v as usize;
-    if j >= NZ - 1 {
-        return (0., 0., 0., 0.);
-    }
-    let read = |data: &[f32], left: f64| {
-        let x = u / 1.25 - left;
-        if x < 0. || x >= (w.nx - 1) as f64 {
-            return [0.; 4];
-        }
-        let i = x as usize;
-        let k = 4 * (i * NZ + j);
-        core::array::from_fn(|slot| bilinear(data, k + slot, 4 * NZ, v - j as f64, x - i as f64))
-    };
-    let a = read(w.a, w.left_a);
-    let b = read(w.b, w.left_b);
-    (
-        mix(a[0], b[0], w.f),
-        mix(a[1], b[1], w.f),
-        mix(a[2], b[2], w.f),
-        1. - exp(-mix(a[3], b[3], w.f) * 0.57),
-    )
+    let [h, x, z, e] = w.layer(u, z, [0, 1, 2, 3]);
+    (h, x, z, aeration(e))
 }

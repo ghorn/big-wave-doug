@@ -1,7 +1,6 @@
 // Compare an unchanged setup with a pending one, before automation can scroll it into view.
-const {chromium}=require(process.env.PW||'playwright-core');
+const {site,runBrowser}=require('./browser.cjs');
 const assert=require('node:assert/strict');
-const url=process.argv[2]||'http://127.0.0.1:8538/';
 
 function dimensions(){
   const dialog=document.getElementById('breaks');
@@ -31,11 +30,9 @@ function dimensions(){
   return {problems,shapes,font:getComputedStyle(label).fontSize,size};
 }
 
-(async()=>{
-  const browser=await chromium.launch({headless:true,args:['--mute-audio','--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
-  try{
+runBrowser(async browser=>{
     const page=await browser.newPage();
-    await page.goto(url);
+    await page.goto(site);
     await page.locator('#loading').waitFor({state:'hidden'});
     await page.locator('#openSetup').click();
     for(const [width,height] of [[1280,800],[1024,600],[844,390],[812,375],[740,440],[667,375],[568,320],[568,265],[390,844],[320,480]]){
@@ -59,5 +56,4 @@ function dimensions(){
       assert.deepEqual(await measure('break'),await measure('open'),width+' × '+height);
       console.log(width+' × '+height+' mode switch stable');
     }
-  }finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+});

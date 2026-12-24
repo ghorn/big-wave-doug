@@ -1,9 +1,15 @@
 // Scenario data. Wind and tide are expressed in the rider's launch frame.
 // Positive X is left. A positive angle turns the wind toward the start line (+Z).
+import {readJSON,writeJSON} from './storage.js';
 import {wasm} from './native.js';
 import {activeBreak} from './breaks.js';
 export const knot=1852/3600;
 const {PI,sin,cos,min,max}=Math;
+// True wind points downwind in the unmirrored simulation frame.
+export function airVelocity(weather,out){
+  const a=weather.angle*PI/180,speed=weather.wind*knot;
+  return out.set(speed*cos(a),0,speed*sin(a));
+}
 function day(name,wind,waves,current,period,angle=0){
   return {name,weather:{wind,waves,current,period,angle}};
 }
@@ -27,31 +33,36 @@ export function defaultSetup(site=activeBreak()){
 }
 // Special riders bring their own kit, including at open-water spots.
 // The float launches under kick power, using the paddle launch path.
+export function fixedRig(rider){
+  const gear=rider.body?'body':rider.bodyboard?'boogie':rider.float?'float':null;
+  if(gear)return {gear,launch:fixedLaunch(gear)};
+}
 export function fixedLaunch(gear){
   return gear==='body'?'swim':gear==='boogie'||gear==='float'?'paddle':null;
 }
+export function allowedLaunches(site,gear){
+  const fixed=fixedLaunch(gear);
+  if(fixed)return [fixed];
+  if(gear==='wing')return ['sail','tow'];
+  if(gear==='surf'||gear==='foil')return site.open?['tow']:['paddle','tow'];
+  return [];
+}
+export const weatherBounds={wind:[0,40],angle:[-180,180],waves:[0,4],period:[4,15],current:[-4,4]};
 const settings=new Map(),previews=new Map();
 function clean(site,entry){
   const config=defaultSetup(site);
   if(!entry)return config;
   const {gear,launch,weather}=entry;
   if(['day','dawn','sunset'].includes(entry.time))config.time=entry.time;
-  const fixed=fixedLaunch(gear);
-  if(fixed){
-    if(launch!==fixed)return config;
-  }else{
-    if(!['surf','wing','foil'].includes(gear))return config;
-    if(launch!=='tow'&&launch!==(gear==='wing'?'sail':'paddle')||site.open&&launch==='paddle')return config;
-  }
-  if(site.open)for(const [key,lo,hi] of [['wind',0,40],['waves',0,4],['current',-4,4],['angle',-180,180],['period',4,15]]){
+  if(!allowedLaunches(site,gear).includes(launch))return config;
+  if(site.open)for(const [key,[lo,hi]] of Object.entries(weatherBounds)){
     if(Number.isFinite(weather?.[key]))config.weather[key]=min(hi,max(lo,weather[key]));
   }
   return {...config,gear,launch};
 }
 export function getSetup(site=activeBreak(),preferBoard=false){
   if(!settings.has(site.id)){
-    let saved;
-    try{saved=JSON.parse(localStorage.getItem('doug.setup.'+site.id))}catch{}
+    const saved=readJSON('doug.setup.'+site.id);
     // Migrate exact matches to the old presets once. Leave sliders that
     // the player customized, including their wind direction, alone.
     if(saved?.weather&&site.open&&!saved.seaVersion){
@@ -59,8 +70,8 @@ export function getSetup(site=activeBreak(),preferBoard=false){
         crissy:[[23,1.15,-1.6,6,6],[29,1.95,-3,7,10]],
         hookipa:[[24,1.8,-.5,10,12],[31,3.4,-1,13,22]]};
       const rows=old[site.id];
-      const match=[rows[0],rows[1],[9,.35,.5,5,-8]].findIndex(row=>
-        ['wind','waves','current','period','angle'].every((k,i)=>saved.weather[k]===row[i]));
+      const match=rows?[...rows,[9,.35,.5,5,-8]].findIndex(row=>
+        ['wind','waves','current','period','angle'].every((k,i)=>saved.weather[k]===row[i])):-1;
       if(match>=0)saved.weather=presets(site)[[0,2,4][match]].weather;
     }
     settings.set(site.id,clean(site,saved));
@@ -69,8 +80,7 @@ export function getSetup(site=activeBreak(),preferBoard=false){
   if(preview&&(!preferBoard||!fixedLaunch(preview.gear)))return structuredClone(preview);
   const saved=settings.get(site.id);
   if(preferBoard&&fixedLaunch(saved.gear)){
-    let prior;
-    try{prior=JSON.parse(localStorage.getItem('doug.rig.'+site.id))}catch{}
+    const prior=readJSON('doug.rig.'+site.id);
     const board=clean(site,prior);
     return {...board,time:saved.time,weather:structuredClone(saved.weather)};
   }
@@ -82,10 +92,10 @@ export function setSetup(entry,temporary=false){
   previews.delete(site.id);
   const prior=getSetup(site);
   if(fixedLaunch(config.gear)&&!fixedLaunch(prior.gear)){
-    try{localStorage.setItem('doug.rig.'+site.id,JSON.stringify(prior))}catch{}
+    writeJSON('doug.rig.'+site.id,prior);
   }
   settings.set(site.id,config);
-  try{localStorage.setItem('doug.setup.'+site.id,JSON.stringify({...config,seaVersion:2}))}catch{}
+  writeJSON('doug.setup.'+site.id,{...config,seaVersion:2});
 }
 export function recordSuffix(){
   const {gear,launch,weather:w}=getSetup();

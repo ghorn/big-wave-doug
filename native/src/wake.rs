@@ -1,6 +1,9 @@
 // Passive wake. The simulation retains each rail release in its own
 // frame, and these kernels reconstruct the current track once per draw.
-use crate::spray::{metric, section};
+use crate::math::smooth;
+use crate::eddies::current;
+use crate::shape::section;
+use crate::spray::metric;
 use crate::{ceil, cos, exp, floor, hypot, sin};
 const SIZE: usize = 352;
 const TEXELS: usize = SIZE * SIZE;
@@ -31,13 +34,6 @@ pub extern "C" fn wake_pixels() -> *mut u8 {
 // Carry the chart of each sample through to the ballistic spray stage.
 pub(super) unsafe fn rear(i: usize) -> bool {
     RELEASES[i][21] != 0.
-}
-fn smooth(x: f64) -> f64 {
-    let x = x.clamp(0., 1.);
-    x * x * (3. - 2. * x)
-}
-fn current(y: f64) -> f64 {
-    4.4 - 2.85 * smooth(y / 8.26) + 1.65 * smooth((y - 16.52) / 3.15) + 6. * smooth((y - 22.) / 10.)
 }
 fn project(source: [f64; 22], mut length: f64, mut beam: f64) -> [f64; 23] {
     let [age, x, a, turn, f, l, w, edge, force, contact, depth, stand, radius, line, skew, _, _, _, mast, fan, bank, _] =

@@ -1,10 +1,10 @@
 #![no_std]
 
-mod drink;
-
 mod doll;
+mod drink;
 mod eddies;
 mod fragments;
+mod math;
 mod open;
 mod shape;
 mod wake;
@@ -31,6 +31,7 @@ mod host {
         pub fn exp(x: f64) -> f64;
         pub fn atan2(y: f64, x: f64) -> f64;
         pub fn pow(x: f64, y: f64) -> f64;
+        pub fn hypot(x: f64, y: f64) -> f64;
         pub fn sqrt(x: f64) -> f64;
         pub fn floor(x: f64) -> f64;
         pub fn ceil(x: f64) -> f64;
@@ -51,12 +52,7 @@ pub fn pow(x: f64, y: f64) -> f64 {
     unsafe { host::pow(x, y) }
 }
 
-#[link(wasm_import_module = "math")]
-extern "C" {
-    #[link_name = "hypot"]
-    fn math_hypot(x: f64, y: f64) -> f64;
-}
 #[inline(always)]
 pub fn hypot(x: f64, y: f64) -> f64 {
-    unsafe { math_hypot(x, y) }
+    unsafe { host::hypot(x, y) }
 }

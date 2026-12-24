@@ -1,7 +1,6 @@
 // PW=/path/to/playwright-core node checks/portrait-switch.cjs [site-url]
-const {chromium}=require(process.env.PW||'playwright-core');
+const {site,runBrowser}=require('./browser.cjs');
 const assert=require('node:assert/strict');
-const site=process.argv[2]||'http://127.0.0.1:8538/';
 
 // Compare all RGBA pixels, including antialiased edges. A preview painted
 // over the previous outfit would leave pixels outside the new silhouette.
@@ -19,9 +18,7 @@ async function readPortraits(){
   }));
 }
 
-(async()=>{
-  const browser=await chromium.launch({headless:true,args:['--mute-audio','--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
-  try{
+runBrowser(async browser=>{
     const errors=[];
     const reference={};
     for(const [rider,route] of [
@@ -55,5 +52,4 @@ async function readPortraits(){
     }
     reference.cold.forEach((data,i)=>assert.notDeepEqual(data,reference.warm[i],'unchanged outfit '+i));
     assert.deepEqual(errors,[]);
-  }finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+});

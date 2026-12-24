@@ -1,13 +1,15 @@
+import {$} from './dom.js';
+import {smooth} from './math.js';
 // Right stick and Space have independent pointer owners. Use the ordinary
 // input path for fore/aft edges (kicks, braking and sipping). Wing trim
 // also has a continuous axis. Positive values pull the rear hand in.
 export function sheetAxis(y){
   // Leave a small center for steering. Reach full pull at the arrow,
   // including a diagonal pull. Limit distinct forecasts to thumb resolution.
-  const travel=Math.min(1,Math.max(0,(Math.abs(y)-.13)/.60));
+  const travel=(Math.abs(y)-.13)/.60;
   // Ease into trim around center and flatten near the edge, where
   // a diagonal carve would otherwise need very precise thumb placement.
-  const pressure=travel*travel*(3-2*travel);
+  const pressure=smooth(travel);
   return Math.sign(y)*Math.round(64*pressure)/64;
 }
 export function makeStick(pad, {press,release,enabled,pump,flag}){
@@ -74,7 +76,7 @@ export function makeStick(pad, {press,release,enabled,pump,flag}){
 // confirms that either the OS or the player actually rotated the game.
 export function screenMode(touch,button,menuButton,announce,onExit){
   const root=document.documentElement;
-  const turn=document.getElementById('turnDevice'),turnFull=document.getElementById('turnFull');
+  const turn=$('turnDevice'),turnFull=$('turnFull');
   const portrait=matchMedia('(orientation: portrait)');
   // Some phones with a paired mouse report a fine primary pointer.
   const handheld=()=>touch.matches||navigator.userAgentData?.mobile||

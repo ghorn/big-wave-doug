@@ -1,14 +1,9 @@
 // Visual tracers only. Air velocity is the velocity *to*, in the
 // unmirrored world frame. A still observer sees only true wind.
 import * as T from './vendor/three.module.min.js';
-import {knot} from './conditions.js';
-const {PI,cos,sin,min,max}=Math;
+import {smooth as ease} from './math.js';
+const {cos,sin,min,max}=Math;
 const V=(...p)=>new T.Vector3(...p);
-const ease=x=>(x=max(0,min(1,x)),x*x*(3-2*x));
-export function airVelocity(w,out){
-  const a=w.angle*PI/180;
-  return out.set(cos(a),0,sin(a)).multiplyScalar(w.wind*knot);
-}
 
 // These short streamers are exaggerated for visibility. Their mean
 // direction shows free-stream apparent wind plus a little droop under

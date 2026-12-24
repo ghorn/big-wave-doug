@@ -1,9 +1,9 @@
+import {clamp} from './math.js';
 // h is the rider's vertical extension relative to the board. In board
 // coordinates the internal reaction is -m_rider/M * h''. Propulsion
 // still requires an external horizontal load from water, air or tow.
 import {boardMass,mass} from './draft.js';
-const {max,min,exp}=Math;
-const clamp=(x,a,b)=>min(b,max(a,x));
+const {max,exp}=Math;
 
 export function legDrive(s,dt,power,back){
   const wing=s.wing&&!s.flagged;

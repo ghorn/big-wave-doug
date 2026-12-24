@@ -1,19 +1,19 @@
+import {clamp as sat} from './math.js';
+import {sceneryRandom} from './random.js';
 import {windFleet} from './wind-fleet.js';
 import {gateScene} from './golden-gate.js';
 import {solar,daylight,cloudLight,droplets} from './daylight.js';
 // Open water. Geometry samples the same seaHeight used for hull and
 // foil contact. Capillaries, foam, cloud and horizon layers are visual.
 import * as T from './vendor/three.module.min.js';
-import {airVelocity} from './wind-art.js';
 import {activeBreak} from './breaks.js';
-import {seaHeight,seaSample,seaGrid,knot} from './conditions.js';
+import {airVelocity,seaHeight,seaSample,seaGrid,knot} from './conditions.js';
 import {wasm,begin,end} from './native.js';
 import {oceanNoise} from './sea.js';
 import {surfaceTile,surfaceLight} from './surface-light.js';
 import {paintBay} from './bay-coast.js';
 
-const {cos,sin,max,min,hypot,abs,PI,exp}=Math;
-const sat=x=>max(0,min(1,x));
+const {cos,sin,hypot,abs,PI,exp}=Math;
 const common=/* glsl */`
 varying vec3 wp;
 uniform sampler2D grain,panorama;
@@ -239,8 +239,7 @@ function trail(scene,uniforms) {
   uniforms.trail={value:tex};
   const marks=[],drops=[],air=new T.Vector3();
   let prev=null,mist=0;
-  let seed=2731;
-  const rnd=()=>((seed=Math.imul(seed,16807)>>>0)/4294967296);
+  const rnd=sceneryRandom(2731);
   const g=new T.BufferGeometry(),n=348;
   const pos=new T.BufferAttribute(new Float32Array(3*n),3).setUsage(T.DynamicDrawUsage);
   const energy=new T.BufferAttribute(new Float32Array(2*n),2).setUsage(T.DynamicDrawUsage);
@@ -387,7 +386,7 @@ export function offshore(scene){
   dome.frustumCulled=false;dome.renderOrder=-10;scene.add(dome);
   const wake=trail(scene,uniforms),fleet=windFleet(scene);
   const water=surface(scene,uniforms);
-  function update(s,p,camera){
+  function update(s,p){
     const {id}=activeBreak(),{weather:w}=s;
     if(site!==id){
       site=id;

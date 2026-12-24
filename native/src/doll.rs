@@ -1,32 +1,8 @@
 //! World-space ragdoll constraint solver. The caller predicts the ballistic
 //! position once when it samples local seabed planes and water loads. All
 //! eight projection sweeps run here, with no per-link JS calls.
-use crate::physics::{v, V};
+use crate::math::V;
 use crate::{exp, sqrt};
-
-impl V {
-    #[inline]
-    fn sub(self, b: Self) -> Self {
-        v(self.x - b.x, self.y - b.y, self.z - b.z)
-    }
-    #[inline]
-    fn cross(self, b: Self) -> Self {
-        v(
-            self.y * b.z - self.z * b.y,
-            self.z * b.x - self.x * b.z,
-            self.x * b.y - self.y * b.x,
-        )
-    }
-    #[inline]
-    fn unit(self) -> Self {
-        let d = self.len();
-        if d == 0. {
-            self
-        } else {
-            self.scale(1. / d)
-        }
-    }
-}
 
 // Wire layout is f64 throughout. The largest rig has 15 points plus four
 // optional free sockets, 115 links and 15 joint stops. Spare room is bounded.

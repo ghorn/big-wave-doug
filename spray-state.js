@@ -1,11 +1,9 @@
-import {activeBreak} from './breaks.js';
+import {stageWave} from './shape.js';
 import {wasm} from './native.js';
 
 // Staged once per breaking-water frame before sampling any section.
 export function sprayState(s){
-  const b=activeBreak();
-  wasm.spray_state(b.index,b.width,b.rz,b.bank,b.bowl,b.pocket,b.focus??0,b.fade??0,
-    s.stage==='preview',s.t,s.travel,s.pocket,s.height,s.developed);
+  stageWave(wasm.spray_state,s);
 }
 
 // Render buffers share a staging area, so copy each completed batch before

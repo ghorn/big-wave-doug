@@ -1,33 +1,16 @@
 // Check actual values from the fixed-step logger against the published meter.
 // No writes to rider state. Set PW to an existing playwright-core folder.
-const {chromium}=require(process.env.PW||'playwright-core');
+const {site,runBrowser,ridePage,initialSetup,manualClock,waitForTrace}=require('./browser.cjs');
 const assert=require('node:assert/strict');
-const site=process.argv[2]||'http://127.0.0.1:8538/';
 async function run(browser,spot,rider,gear,launch,touch){
-  const page=await browser.newPage({hasTouch:touch,isMobile:touch,
-    viewport:touch?{width:844,height:390}:{width:1180,height:720}});
+  const page=await ridePage(browser,touch);
   page.setDefaultTimeout(9000);
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  await page.addInitScript(({spot,gear,launch})=>{
-    Object.defineProperty(document,'fullscreenEnabled',{value:false});
-    if(gear)localStorage.setItem('doug.setup.'+spot,JSON.stringify({gear,launch}));
-    const q=[];let t;
-    const frame=requestAnimationFrame;
-    window.layout=()=>new Promise(r=>frame(()=>frame(()=>r(true))));
-    window.requestAnimationFrame=f=>q.push(f);
-    window.step=n=>{
-      t??=performance.now()+200;
-      while(n>0){
-        const k=Math.min(n,20);n-=k;t+=1000*k/120+.0001;
-        for(const f of q.splice(0))f(t);
-      }
-      return dougTrace.at(-1);
-    };
-  },{spot,gear,launch});
+  await initialSetup(page,{spot,gear,launch,disableFullscreen:true});
+  const tick=await manualClock(page);
   await page.goto(site+'?trace&spot='+spot+'&surfer='+encodeURIComponent(rider));
-  await page.waitForFunction(()=>Array.isArray(window.dougTrace),null,{polling:30});
-  const tick=n=>page.evaluate(n=>window.step(n),n);
+  await waitForTrace(page,30);
   await tick(12);
   if(touch)await page.tap('#start');else await page.keyboard.press('Enter');
   if(launch==='paddle')await page.keyboard.down('ArrowUp');
@@ -84,14 +67,11 @@ async function run(browser,spot,rider,gear,launch,touch){
   await page.close();
   return errors.map(e=>({spot,rider,...e}));
 }
-(async()=>{
-  const browser=await chromium.launch({headless:true,args:['--mute-audio','--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
-  const issues=[];
-  try{
+runBrowser(async browser=>{
+    const issues=[];
     for(const touch of [false,true])for(const rig of [
       ['crissy','Old Fat Laird','wing','sail'],['wedge','Fabriel','surf','paddle'],
       ['pipeline','Elsa','foil','paddle'],['jaws','Ryan','foil','tow'],['blacks','Brent']
     ])issues.push(...await run(browser,...rig.slice(0,2),rig[2],rig[3],touch));
     assert.deepEqual(issues,[]);
-  }finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+});

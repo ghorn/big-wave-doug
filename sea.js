@@ -1,3 +1,5 @@
+import {sceneryRandom} from './random.js';
+import {clamp,smooth,mix} from './math.js';
 import {surfaceTile,surfaceLight,movingSkin,waveTransport} from './surface-light.js';
 import {transmission} from './transmission.js';
 import {wasm,begin,end} from './native.js';
@@ -16,19 +18,16 @@ import {ARC} from './eddies.js';
 import {makeFoam,patch,W,H,SCALE,BASE} from './foam.js';
 import {ACROSS,RANGE,SIZE,wakeMap} from './wake.js';
 
-const {sin,cos,min,max} = Math;
-const clamp = (x,l=0,h=1) => min(h,max(l,x));
-const smooth = v => (v=clamp(v),v*v*(3-2*v));
-const mix=(a,b,t)=>a+(b-a)*t;
+const {sin,cos,max} = Math;
 
 // A tile of band-limited value noise. Its channels carry different frequency bands
 // for the long swell, wind ripples and spray. Generated once, without image requests.
 export function oceanNoise() {
   const n=512, data=new Uint8Array(n*n*4);
-  let seed=546118;
+  const random=sceneryRandom(546118);
   function noise(f) {
     const grid=new Float32Array(f*f), out=new Float32Array(n*n);
-    for(let i=0;i<grid.length;i++) grid[i]=(seed=Math.imul(16807,seed)>>>0)/4294967296;
+    for(let i=0;i<grid.length;i++) grid[i]=random();
     for(let j=0;j<n;j++) {
       let v=j*f/n,b=Math.floor(v),p=b*f,q=(b+1)%f*f;v=smooth(v-b);
       for(let i=0;i<n;i++) {
@@ -629,7 +628,7 @@ export function makeSea(scene,land){
     wedge:[[1.055,.972,.934],[1.07,.879,.799],.12,.69,0],
     pipeline:[[.96,1.03,1.05],[.71,.87,1.013],.019,.30,0]
   };
-  function update(s,board,flip,hull){
+  function update(s,board,hull){
     uniforms.glassStrength.value=0;
     const id=activeBreak().id;
     if(id!==site){

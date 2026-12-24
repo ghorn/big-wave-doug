@@ -122,6 +122,10 @@ export function velocityField(scene,sea){
   // Interpolate the draw mesh in X and the contact chart. The jet
   // doubles back, so a height-field lookup at (x,z) would jump sheets.
   const pa=new V(),pb=new V();
+  function meshAngle(k,u,back){
+    return back?PI-(jet.getY(k)*(1-u)+jet.getY(k+1)*u)/rearScale:
+      field.getX(k)*(1-u)+field.getX(k+1)*u;
+  }
   function skin(x,a,back,f){
     if(state.open){
       at.set(x-state.position.x,f.p.y,-8*a-state.position.z);
@@ -135,11 +139,7 @@ export function velocityField(scene,sea){
       if(position.getX(i)<local)lo=i;else hi=i;
     }
     const u=(local-position.getX(lo))/(position.getX(hi)-position.getX(lo));
-    const angle=j=>{
-      const k=j*stride+lo;
-      return back?PI-(jet.getY(k)*(1-u)+jet.getY(k+1)*u)/rearScale:
-        field.getX(k)*(1-u)+field.getX(k+1)*u;
-    };
+    const angle=j=>meshAngle(j*stride+lo,u,back);
     const row=(j,out)=>out.fromBufferAttribute(position,j*stride+lo)
       .lerp(other.fromBufferAttribute(position,j*stride+hi),u);
     let l=back?firstRear:0,r=back||state.shoreward?last:last-extraRows;
@@ -225,8 +225,7 @@ export function velocityField(scene,sea){
         let priorAngle=0,gap=spacing*.5;
         for(let j=first;j!==stop;j+=step){
           const k=j*stride+col;
-          const angle=back?PI-(jet.getY(k)*(1-u)+jet.getY(k+1)*u)/rearScale:
-            field.getX(k)*(1-u)+field.getX(k+1)*u;
+          const angle=meshAngle(k,u,back);
           next.fromBufferAttribute(position,k).lerp(other.fromBufferAttribute(position,k+1),u);
           if(j!==first){
             const ds=next.distanceTo(prev);

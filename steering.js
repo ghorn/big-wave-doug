@@ -1,3 +1,4 @@
+import {fixedStep,simulationHz} from './clock.js';
 // A rider requests rail pressure. The load guard can reduce that effort,
 // never reverse it. Predict the same moving surface and leg response as play.
 import {ride} from './ride.js';
@@ -5,7 +6,7 @@ import {loadLimit} from './cause.js';
 import {g} from './draft.js';
 
 export const softRail=.65;
-const interval=1/12,margin=.20;
+const interval=1/12,margin=.20,steps=Math.round(.6*simulationHz);
 
 // Successive 0.6 s predictions overlap by 62 ticks. Reuse only the
 // full-pressure path while the live state still matches that path. A
@@ -33,7 +34,7 @@ export function forecast(s,pressure,forward,back,steps,reuse=false){
   let peak=0;
   for(const p of path)peak=Math.max(peak,p.peak);
   for(let k=path.length;k<steps&&!probe.end&&!probe.kick;k++){
-    ride(probe,1/120,pressure,forward,false,back);
+    ride(probe,fixedStep,pressure,forward,false,back);
     if(reuse)path.push(snapshot(probe));
     peak=Math.max(peak,probe.peakDemand*probe.stand/g);
   }
@@ -58,7 +59,6 @@ export function assistedRail(s,command,forward,back=false){
     // Compare the strongest feasible pressure first. Peak load is not
     // monotone in rail pressure, especially at a moving crest. Only
     // intervene when actually reducing pressure can improve the outcome.
-    const steps=72;
     const held=s.forecastG=forecast(s,command,forward,back,steps,true);
     let target=1,best=held;
     s.coastG=null;

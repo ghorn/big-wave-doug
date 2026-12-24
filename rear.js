@@ -7,7 +7,7 @@ import {wasm} from './native.js';
 import {waveSpeed} from './breaks.js';
 import {section,runAt,smooth,jetSlope} from './shape.js';
 import {swell} from './swell.js';
-const {PI,sin,exp,max,min,sqrt}=Math;
+const {PI,sin,exp,sqrt}=Math;
 export const rearScale=10;
 export const rearA=(z,t)=>PI+(waveSpeed()*t-z)/rearScale;
 export const reach=(r,z)=>-runAt(PI,r)-z;

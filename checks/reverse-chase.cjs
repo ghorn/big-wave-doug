@@ -1,30 +1,14 @@
 // Exercise both camera buttons and the rig-specific camera cycle in a live ride.
-const {chromium}=require(process.env.PW||'playwright-core');
+const {site,runBrowser,ridePage,initialSetup,browserErrors,manualClock,waitForTrace}=require('./browser.cjs');
 const assert=require('node:assert/strict');
-const site=process.argv[2]||'http://127.0.0.1:8538/';
 async function run(browser,spot,rider,touch,gear){
-  const page=await browser.newPage({hasTouch:touch,isMobile:touch,
-    viewport:touch?{width:844,height:390}:{width:1180,height:720}});
+  const page=await ridePage(browser,touch);
   page.setDefaultTimeout(9000);
-  const errors=[];
-  page.on('pageerror',e=>errors.push(e.message));
-  page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
-  await page.addInitScript(({spot,gear})=>{
-    if(gear)localStorage.setItem('doug.setup.'+spot,JSON.stringify({gear,launch:gear==='wing'?'sail':'paddle'}));
-    const q=[];let t;
-    window.requestAnimationFrame=f=>q.push(f);
-    window.step=n=>{
-      t??=performance.now()+200;
-      while(n>0){
-        const k=Math.min(n,20);n-=k;t+=1000*k/120+.0001;
-        for(const f of q.splice(0))f(t);
-      }
-      return dougTrace.at(-1);
-    };
-  },{spot,gear});
+  const errors=browserErrors(page);
+  await initialSetup(page,{spot,gear,launch:gear==='wing'?'sail':'paddle'});
+  const tick=await manualClock(page);
   await page.goto(site+'?trace&spot='+spot+'&surfer='+encodeURIComponent(rider));
-  await page.waitForFunction(()=>Array.isArray(window.dougTrace),null,{polling:30});
-  const tick=n=>page.evaluate(n=>window.step(n),n);
+  await waitForTrace(page,30);
   const shot=tag=>process.env.CAPTURES&&page.screenshot({path:process.env.CAPTURES+'/camera-'+spot+'-'+tag+'.jpg',quality:90});
   const cycle=async expected=>{
     if(touch)await page.tap('#camera');else await page.keyboard.press('c');
@@ -72,12 +56,9 @@ async function run(browser,spot,rider,touch,gear){
   console.log(spot,rider,touch?'touch':'desktop',row.wing?4:5,'views ok');
   await page.close();
 }
-(async()=>{
-  const browser=await chromium.launch({headless:true,args:['--mute-audio','--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
-  try{
+runBrowser(async browser=>{
     await run(browser,'crissy','Fabriel',false);
     await run(browser,'hookipa','Elsa',true);
     await run(browser,'blacks','Uncle Doug',false,'wing');
     await run(browser,'wedge','Ryan',false,'surf');
-  }finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+});

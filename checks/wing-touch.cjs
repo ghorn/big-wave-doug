@@ -1,34 +1,22 @@
 // PW=/path/to/playwright-core node checks/wing-touch.cjs http://127.0.0.1:8538/
 // Chromium touch emulation. Only advance the clock and model OS safe insets.
 // Use real pointer capture via CDP and read the game's opt-in simulation trace.
-const {chromium}=require(process.env.PW||'playwright-core');
+const {site,runBrowser,ridePage,initialSetup,manualClock,waitForTrace}=require('./browser.cjs');
 const assert=require('node:assert/strict');
-const base=process.argv[2]||'http://127.0.0.1:8538/';
 const screens=[[874,402,70],[844,390,55],[812,375,55],[932,430,67],
   [896,414,52],[780,320,55],[740,280,16],[844,310,55],[720,334,16],
   [667,375,16],[667,306,16],[640,360,16],[600,280,16],[568,320,16],
   [568,265,16],[1024,768,16]];
 async function run(browser){
- const page=await browser.newPage({viewport:{width:874,height:402},hasTouch:true,isMobile:true});
+ const page=await ridePage(browser,true,{width:874,height:402});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(8000);
- await page.addInitScript(()=>{
-   Object.defineProperty(document,'fullscreenEnabled',{value:false});
-   const raf=window.requestAnimationFrame.bind(window);
-   window.layout=()=>new Promise(done=>raf(()=>raf(()=>done(true))));
-   let q=[],t;
-   window.requestAnimationFrame=f=>q.push(f);
-   window.step=n=>{
-     t??=performance.now()+250;
-     while(n>0){
-       const k=Math.min(n,24);n-=k;t+=k*1000/120+.00001;
-       const batch=q;q=[];for(const cb of batch)cb(t);
-     }
-     const a=window.dougTrace.at(-1);
-     if(a)return {t:a.t,sheet:a.sheeting,hand:a.handPull,force:a.handForce,pump:a.pumpPower,
-       flagged:a.flagged,steer:a.steer,back:a.back,power:a.power,end:a.end};
-   };
- });
- const tick=n=>page.evaluate(n=>step(n),n);
+ await initialSetup(page,{disableFullscreen:true});
+ await manualClock(page,{maxTicks:24,leadMs:250,epsilonMs:.00001});
+ const tick=n=>page.evaluate(n=>{
+   const a=window.step(n);
+   if(a)return {t:a.t,sheet:a.sheeting,hand:a.handPull,force:a.handForce,pump:a.pumpPower,
+     flagged:a.flagged,steer:a.steer,back:a.back,power:a.power,end:a.end};
+ },n);
  const shot=async name=>process.env.CAPTURES&&page.screenshot({path:process.env.CAPTURES+'/'+name+'.jpg',quality:94});
  const c=await page.context().newCDPSession(page);
  const size=async(width,height,x)=>{
@@ -40,8 +28,8 @@ async function run(browser){
      await layout();
    },x);
  };
- await page.goto(new URL('?trace&spot=crissy&surfer=Old%20Fat%20Laird',base).href);
- await page.waitForFunction(()=>Array.isArray(window.dougTrace),null,{polling:40});
+ await page.goto(new URL('?trace&spot=crissy&surfer=Old%20Fat%20Laird',site).href);
+ await waitForTrace(page,40);
  await size(...screens[0]);await tick(24);await page.tap('#start');await tick(565);
  await shot('wing-neutral');
  for(const [w,h,x] of screens){
@@ -129,7 +117,4 @@ async function run(browser){
  assert.deepEqual(errors,[]);
  console.log('Sheet ramp, steady pull, diagonal, cancel, gauge modes, rotation pause and resume passed');
 }
-(async()=>{
- const browser=await chromium.launch({headless:true,args:['--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
- try{await run(browser)}finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+runBrowser(run,{mute:false});

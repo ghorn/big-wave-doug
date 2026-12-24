@@ -1,16 +1,14 @@
+import {seededRandom} from './random.js';
 import * as T from './vendor/three.module.min.js';
-import {airVelocity} from './wind-art.js';
+import {airVelocity} from './conditions.js';
 
 // Sparse virtual tracers, distinct from the apparent-wind ribbons on the
 // wing. Uniform advection gives an exact path x(t) = x(0) + wind * t.
 // Recycle a finite volume around the rider, fading before each wrap.
 export function breeze(scene){
   const count=540,seeds=new Float32Array(count*4);
-  let seed=13525;
-  for(let j=0;j<seeds.length;j++){
-    seed=(Math.imul(1664525,seed)+1013904223)>>>0;
-    seeds[j]=seed/4294967296;
-  }
+  const random=seededRandom(13525);
+  for(let j=0;j<seeds.length;j++)seeds[j]=random();
   const geometry=new T.InstancedBufferGeometry();
   geometry.instanceCount=count;
   geometry.setAttribute('seed',new T.InstancedBufferAttribute(seeds,4));

@@ -66,7 +66,7 @@ export function makeJets(scene,uniforms){
   drops.frustumCulled=false;
   drops.renderOrder=3;
   scene.add(drops);
-  return function update(water,s,wx=0,wz=-4){
+  return function update(s,wx=0,wz=-4){
     drops.visible=false;
     if(uniforms.coastMix.value.x>.5||uniforms.formation.value<.42)return;
     const start=begin();

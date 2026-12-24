@@ -1,21 +1,12 @@
 // Local rendered browser smoke at the real 120 Hz game tick. Only keyboard inputs and the frame clock.
-const {chromium}=require(process.env.PW||'playwright-core'),assert=require('node:assert/strict');
-(async()=>{
-const browser=await chromium.launch({headless:true,args:['--mute-audio','--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
-try{
-for(const spot of ['nazare','mavericks','wedge','pipeline','teahupoo','swamis','jaws','blacks']){
- const page=await browser.newPage({viewport:{width:960,height:540}}),key=page.keyboard,errors=[];
- page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
- await page.addInitScript(()=>{
-  let queue=[],time; window.requestAnimationFrame=f=>queue.push(f);
-  window.advance=ticks=>{time??=performance.now()+250;
-    while(ticks>0){const n=Math.min(ticks,20);time+=n*1000/120+.0001;ticks-=n;const pending=queue;queue=[];for(const f of pending)f(time)}
-    return dougTrace.at(-1);
-  }
- });
- await page.goto('http://127.0.0.1:'+(process.env.PORT||8538)+'/?spot='+spot+'&surfer=Fabriel&trace');
- await page.waitForFunction(()=>Array.isArray(window.dougTrace),null,{polling:50});
- const tick=n=>page.evaluate(n=>advance(n),n);
+const {site,runBrowser,browserErrors,manualClock,waitForTrace}=require('./browser.cjs');
+const assert=require('node:assert/strict');
+runBrowser(async browser=>{
+  for(const spot of ['nazare','mavericks','wedge','pipeline','teahupoo','swamis','jaws','blacks']){
+ const page=await browser.newPage({viewport:{width:960,height:540}}),key=page.keyboard,errors=browserErrors(page);
+ const tick=await manualClock(page,{leadMs:250});
+ await page.goto(site+'?spot='+spot+'&surfer=Fabriel&trace');
+ await waitForTrace(page,50);
  await tick(36);await key.press('Enter');await key.down('ArrowUp');
  const first=await tick(12),tow=['nazare','jaws'].includes(spot);assert.equal(!!first.rope,tow,spot);
  let pop=false,turn=false,release=0,record=0,r;
@@ -32,5 +23,4 @@ for(const spot of ['nazare','mavericks','wedge','pipeline','teahupoo','swamis','
  console.log(spot,JSON.stringify({...report,launch:release,end:r.end,errors}));assert(report.finite&&pop&&report.stood);assert.deepEqual(errors,[]);
  await page.close()
 }
-}finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1})
+});

@@ -1,6 +1,31 @@
 // Stylized big sets. Metres. Width is run per radian on the unbroken
 // face. Pocket controls the fraction that can roll over at the lip.
 // Shape coefficients are tuned, not surveys of individual waves.
+/**
+ * @typedef {object} Site
+ * @property {string} id
+ * @property {string} name
+ * @property {string} place
+ * @property {string} tag
+ * @property {string} color
+ * @property {number} index
+ * @property {number} hand
+ * @property {number|null} length
+ * @property {number} meters
+ * @property {number} width
+ * @property {number} rz
+ * @property {number} bank
+ * @property {number} bowl
+ * @property {number} pocket
+ * @property {number} cue
+ * @property {number} entry
+ * @property {number} [advance]
+ * @property {number} [focus]
+ * @property {number} [fade]
+ * @property {boolean} [shoreward]
+ * @property {boolean} [open]
+ */
+/** @type {Site[]} */
 export const breaks=[
   {id:'blacks',name:'Black’s Beach',place:'San Diego, USA',length:105,tag:'South Peak left',color:'#3cc7cf',meters:6.2,cue:1.4,
     width:5.8,rz:5.1,bank:.09,bowl:.32,pocket:.89,focus:14,fade:4.8,entry:2.35},

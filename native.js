@@ -1,4 +1,4 @@
-const url = new URL('./ocean.wasm?v=08c23e6ff5ba', import.meta.url);
+const url = new URL('./ocean.wasm?v=dff472703fcf', import.meta.url);
 async function load() {
     const imports = { math: Math };
     let module;

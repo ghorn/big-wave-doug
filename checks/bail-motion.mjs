@@ -17,6 +17,12 @@ function momentum(doll){
   }
   return {linear,angular};
 }
+function braceError(doll,brace,water){
+  const pre=momentum(doll);
+  brace.brace(dt,water);
+  const post=momentum(doll);
+  return Math.max(pre.linear.distanceTo(post.linear),pre.angular.distanceTo(post.angular));
+}
 function launch(speed,support=1,spin=0,enabled=true){
   const rider=createDoug(T,3),{rig}=rider;
   rider.update({t:5,crouch:.36,stand:1});
@@ -34,10 +40,7 @@ function launch(speed,support=1,spin=0,enabled=true){
     const hand=doll.chains.find(c=>!c.leg).end;
     if(i===48)reach=vec().subVectors(hand.p,doll.skull.p).dot(axis);
     if(i===72)entry=hand.p.y-doll.skull.p.y;
-    const pre=momentum(doll);
-    if(enabled)brace.brace(dt);
-    const post=momentum(doll);
-    error=Math.max(error,pre.linear.distanceTo(post.linear),pre.angular.distanceTo(post.angular));
+    if(enabled)error=Math.max(error,braceError(doll,brace));
     doll.step(dt,(p,t)=>p.v.y-=9.81*t);
   }
   assert.ok(error<1e-9,'Joint impulses must conserve linear and angular momentum');
@@ -67,10 +70,7 @@ function immersed({feet=1,speed=4,water=vec(),spin=0,slam=0,hit=0,hand=0}={}){
   for(let i=0;i<90;i++){
     for(const p of doll.particles)p.slam=(hands.includes(p)?hand:slam)*Math.exp(-i*dt/.06);
     if(i===0)doll.skull.hit=hit;
-    const pre=momentum(doll);
-    brace.brace(dt,water);
-    const post=momentum(doll);
-    error=Math.max(error,pre.linear.distanceTo(post.linear),pre.angular.distanceTo(post.angular));
+    error=Math.max(error,braceError(doll,brace,water));
     doll.step(dt,(p,t)=>p.v.lerp(water,1-Math.exp(-t)));
   }
   const axis=vec().subVectors(doll.skull.p,doll.hip.p).normalize();

@@ -1,10 +1,9 @@
+import {smoothstep as smooth,mix} from './math.js';
 // Distances in metres. +x is along the ride, +z toward shore in the
 // *inertial* frame of the solver. A higher z means farther inshore,
 // regardless of how the camera or the crest has moved. See SEABED.md
 // for real observations, game-scale approximations and vertical datum.
-const {sin,cos,abs,min,max,floor,imul}=Math;
-const smooth=(l,h,x)=>{const t=min(1,max(0,(x-l)/(h-l)));return t*t*(3-2*t)};
-const mix=(a,b,t)=>a+(b-a)*t;
+const {sin,cos,max,floor,imul}=Math;
 function hash(x,z){
   let v=imul(x,0x1664525)^imul(z,0x1b873593);
   v=imul(v^(v>>>16),0x7feb352d);

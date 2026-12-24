@@ -1,7 +1,8 @@
+import {$} from './dom.js';
+import {readSetting,writeSetting,readJSON,writeJSON} from './storage.js';
 import {makeLineup,locals} from './lineup.js';
-import {getSetup,setSetup,presets,defaultSetup,fixedLaunch} from './conditions.js';
+import {getSetup,setSetup,presets,defaultSetup,fixedRig,fixedLaunch,allowedLaunches,weatherBounds} from './conditions.js';
 import {breaks,activeBreak,setBreak,courseLength} from './breaks.js';
-const $=id=>document.getElementById(id);
 const feet=site=>Math.round(3.28084*site.meters)+' ft';
 
 // Small, original surf travel posters in the same palette as the lineup.
@@ -76,75 +77,41 @@ function importHeaveScores(url){
   if(!url.hash.startsWith(prefix))return;
   const records=new URLSearchParams(url.hash.slice(prefix.length));
   url.hash='';
-  try{
-    for(const [stat,value] of records){
-      if(!/^(best|time)(?:\.nazare\.(?:210|shore)|\.mavericks(?:\.160)?|\.wedge(?:\.60)?|\.pipeline(?:\.100)?)?$/.test(stat))continue;
-      const key='doug.heave.'+stat,prior=Number(localStorage.getItem(key)),next=Number(value);
-      if(!(next>0&&Number.isFinite(next)))continue;
-      if(!prior||(stat.startsWith('time')?next<prior:next>prior))localStorage.setItem(key,String(next));
-    }
-  }catch{}
+  for(const [stat,value] of records){
+    if(!/^(best|time)(?:\.nazare\.(?:210|shore)|\.mavericks(?:\.160)?|\.wedge(?:\.60)?|\.pipeline(?:\.100)?)?$/.test(stat))continue;
+    const key='doug.heave.'+stat,prior=Number(readSetting(key)),next=Number(value);
+    if(!(next>0&&Number.isFinite(next)))continue;
+    if(!(prior>0&&Number.isFinite(prior))||(stat.startsWith('time')?next<prior:next>prior))writeSetting(key,String(next));
+  }
 }
 
 const gearNames={body:'Bodysurf',boogie:'Boogie board',float:'Pool float',surf:'Surfboard',foil:'Hydrofoil',wing:'Wingfoil'};
 const launchNames={swim:'Swim in',paddle:'Paddle in',sail:'Wing start',tow:'Tow in'};
 const launchLabel=(gear,launch)=>gear==='float'?'Kick in':launchNames[launch];
 const sliders=[
-  ['wind','Wind',0,40,1,n=>n+' kt'],
-  ['angle','Blows toward',-180,180,1,n=>['←','↖','↑','↗','→','↘','↓','↙'][(Math.round(n/45)+8)%8]+' '+n+'°'],
-  ['waves','Swell',0,4,.05,n=>n+' m'],
-  ['period','Period',4,15,1,n=>n+' s'],
-  ['current','Current',-4,4,.1,n=>(n>0?'← ':n<0?'→ ':'')+Math.abs(n).toFixed(1)+' kt']
+  ['wind','Wind',1,n=>n+' kt'],
+  ['angle','Blows toward',1,n=>['←','↖','↑','↗','→','↘','↓','↙'][(Math.round(n/45)+8)%8]+' '+n+'°'],
+  ['waves','Swell',.05,n=>n+' m'],
+  ['period','Period',1,n=>n+' s'],
+  ['current','Current',.1,n=>(n>0?'← ':n<0?'→ ':'')+Math.abs(n).toFixed(1)+' kt']
 ];
 function sameWeather(a,b){
   return sliders.every(([key])=>a[key]===b[key]);
 }
-function updateGear(site){
+function update(site){
   const {gear,launch,weather}=getSetup();
-  const body=gear==='body',boogie=gear==='boogie',floating=gear==='float',fixed=!!fixedLaunch(gear);
-  const wing=gear==='wing',tow=launch==='tow',paddle=launch==='paddle';
-  const touch=matchMedia('(pointer:coarse)').matches;
-  for(const id of ['rigIcon','rideRigIcon'])$(id).setAttribute('href',floating?'#i-float':'#i-board');
+  const course=site.shoreward?'Shoreward':site.hand<0?'Right':'Left';
+  const length=courseLength(site);
+  document.title='Big Wave Doug • '+site.name;
+  $('breakName').textContent=site.name;
+  $('waveSize').textContent=site.open?weather.wind+' kt':feet(site);
+  $('startDistance').textContent=site.open?weather.waves+' m swell':length+' m · '+course;
+  $('rideGoal').textContent=String(length??'');
+  $('openSetup').title='Set up your ride · '+site.name+' · '+site.place;
+  for(const id of ['rigIcon','rideRigIcon'])$(id).setAttribute('href',gear==='float'?'#i-float':'#i-board');
   $('rigName').textContent=$('rideGear').textContent=gearNames[gear];
   $('launchName').textContent=$('rideLaunch').textContent=launchLabel(gear,launch);
   $('scene').setAttribute('aria-label','3D view of '+gearNames[gear].toLowerCase()+' riding at '+site.name);
-  if(site.open){
-    $('waveSize').textContent=weather.wind+' kt';
-    $('startDistance').textContent=weather.waves+' m swell';
-  }
-  $('bodyHelp').hidden=!body;
-  $('boogieHelp').hidden=!boogie;
-  $('floatHelp').hidden=!floating;
-  $('floatKick').textContent=touch?'Kick':'↑';
-  $('floatBrake').textContent=touch?'Brake':'↓';
-  $('kickKey').textContent=touch?'Kick':'↑';
-  $('trimKey').textContent=touch?'Back':'↓';
-  $('stanceInfo').parentElement.hidden=$('railHint').hidden=$('guideStance').parentElement.hidden=fixed;
-  $('towKey').textContent=touch?'Release tow':'Space';
-  $('flagKey').textContent=touch?'Full ↑':'↑';
-  $('openHint').hidden=!site.open;
-  $('wingNote').hidden=!wing;
-  $('sheetKey').textContent=touch?'Sheet in':'↓';
-  $('easeKey').textContent=touch?'Ease':'E';
-  $('guideBack').textContent=touch?'Dig':'↓';
-  $('cueHint').textContent=site.open?' to carve left.':' at the cue. Release just before you reach your line.';
-  $('draftHint').hidden=$('splitHint').hidden=fixed||!!site.open;
-  $('towHelp').hidden=!tow;
-  $('wingHelp').hidden=!wing;
-  $('foilHelp').hidden=gear!=='foil'&&!wing;
-  for(const id of ['guidePower','guideBack','guideDrop','guideCarve'])$(id).parentElement.hidden=wing||fixed;
-  $('guidePower').textContent=touch?(paddle?'Paddle':'Drive'):'↑';
-  $('guideStance').textContent=touch?(paddle?'Stand':'Get down'):'Space';
-  $('powerHint').innerHTML=(paddle?'<strong>Hold to paddle</strong> for about 4–7 seconds until the wave picks you up. Once standing, hold ':'Hold ')+
-    (touch?'<strong>Drive</strong> to shift forward and carry speed.':'to <strong>lean forward</strong>.')+
-    ' Release to center your weight.';
-  $('stanceHint').innerHTML='Tap to <strong>stand</strong> or <strong>get down</strong>. '+
-    (paddle?'Standing early ends your strokes. ':'')+(site.open?'':'Tap in the air to grab. ')+'<strong>Hold to bail.</strong>';
-  if(site.open){
-    $('stanceInfo').textContent='In the weather settings, ↑ is straight ahead at launch.';
-    $('guideTip').textContent=' to carve right.';
-  }
-  if(wing)$('stanceInfo').textContent='Face the wing. Your feet switch after the turn settles on the new tack.';
 }
 
 export function makeBreakPicker({current,audition,onChange,temporaryRider=false}){
@@ -162,21 +129,16 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
   const lineup=makeLineup($('lineup'),(i,activate)=>{audition(i);picked(activate)});
   // Special riders bring their own gear. Keep the underlying rig in
   // the draft so switching back to another rider restores it immediately.
-  function fixedRig(index){
-    const rider=locals[index];
-    const gear=rider.float?'float':rider.bodyboard?'boogie':rider.body?'body':null;
-    if(gear)return {gear,launch:fixedLaunch(gear)};
-  }
   function withRider(setup,index){
-    return {...setup,...fixedRig(index)};
+    return {...setup,...fixedRig(locals[index])};
   }
-  function changes(){
-    const live=getSetup(),rider=current()!==lineup.index;
-    const base=getSetup(activeBreak(),true);
-    const options=selected!==activeBreak().index||live.time!==draft.time||
-      (!fixedRig(lineup.index)&&(base.gear!==draft.gear||base.launch!==draft.launch))||
-      (activeBreak().open&&!sameWeather(live.weather,draft.weather));
-    const meter=feedback!==initialFeedback&&draft.gear==='wing'&&!fixedRig(lineup.index);
+  function changes(fixed){
+    const site=activeBreak(),live=getSetup(site),rider=current()!==lineup.index;
+    const base=getSetup(site,true);
+    const options=selected!==site.index||live.time!==draft.time||
+      (!fixed&&(base.gear!==draft.gear||base.launch!==draft.launch))||
+      (site.open&&!sameWeather(live.weather,draft.weather));
+    const meter=feedback!==initialFeedback&&draft.gear==='wing'&&!fixed;
     return {rider,options,meter,any:rider||options||meter};
   }
   const cards=breaks.map(site=>{
@@ -203,7 +165,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
   // between them, including selections made since opening this dialog.
   const locations=new Map();
   function remember(site){
-    try{localStorage.setItem('doug.last.'+water(site),JSON.stringify(site.id))}catch{}
+    writeJSON('doug.last.'+water(site),site.id);
   }
   for(const button of modes)button.onclick=()=>{
     const mode=button.dataset.modeChoice,from=water(breaks[selected]);
@@ -212,7 +174,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     select(locations.get(mode).index);
   };
   let page='setup',previewRider,previewSpot;
-  function syncHome(rider,site,gear,launch,time,weather,fixed,lockedLaunch){
+  function syncHome(rider,site,{gear,launch,time,weather},fixed,lockedLaunch){
     // Mirror the selected artwork without rendering a second Three.js scene.
     lineup.portraits(site);
     if(previewRider!==rider||previewSpot!==site){
@@ -248,10 +210,6 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     $('destinations').hidden=open;
     $('openWater').hidden=!open;
   }
-  function spotFocus(){
-    const group=breaks[selected].open?ocean:surf;
-    return group.includes(cards[selected])?cards[selected]:group[0];
-  }
   // A card activation returns to the setup overview. Arrow navigation
   // only previews the draft, so consecutive arrows stay in the same list.
   function picked(activate){
@@ -276,7 +234,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     if(!$('spots').hidden)showSpots(!!breaks[selected].open);
     refresh();
     const focus=root?(previous&&!previous.hidden?previous:menus.surfer):
-      name==='surfer'?lineup.card:!$('spots').hidden?spotFocus():name==='weather'?
+      name==='surfer'?lineup.card:name==='location'?cards[selected]:name==='weather'?
         (conditions.querySelector('[aria-pressed=true]')||conditions.firstElementChild):
       $(name+'Set').querySelector('[aria-pressed=true]');
     if(!dialog.open)dialog.showModal();
@@ -296,10 +254,11 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
 
   function refresh(){
     const site=breaks[selected],rider=locals[lineup.index];
-    const fixed=fixedRig(lineup.index);
-    const {gear,launch,weather,time}={...draft,...fixed};
+    const fixed=fixedRig(locals[lineup.index]);
+    const selection={...draft,...fixed};
+    const {gear,launch,weather,time}=selection;
     const wing=gear==='wing',tow=launch==='tow',body=gear==='body',right=site.hand<0;
-    const change=changes();
+    const change=changes(fixed);
     const verb=change.meter&&!change.rider&&!change.options?'Apply feedback':midRide?(!change.any?'Keep this ride':change.options?'End ride and switch':'Restart as '+rider.name):
       (change.rider||dialog.dataset.focus==='surfer')&&!change.options&&page==='surfer'?'Select '+rider.name:'Apply setup';
     $('rideName').textContent=verb;
@@ -319,8 +278,8 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       b.hidden=fixed?b.dataset.gear!==gear:!!fixedLaunch(b.dataset.gear);
       b.setAttribute('aria-pressed',String(b.dataset.gear===gear));
     }
-    const allowed=fixed?[launch]:wing?['sail','tow']:site.open?['tow']:['paddle','tow'];
-    syncHome(rider,site,gear,launch,time,weather,fixed,allowed.length===1);
+    const allowed=allowedLaunches(site,gear);
+    syncHome(rider,site,selection,fixed,allowed.length===1);
     for(const b of launches){
       b.setAttribute('aria-pressed',String(b.dataset.launch===launch));
       b.hidden=!allowed.includes(b.dataset.launch);
@@ -348,7 +307,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       const match=weatherList.findIndex(p=>sameWeather(p.weather,weather));
       for(const button of conditions.children)button.setAttribute('aria-pressed',String(+button.dataset.preset===match));
       if(page==='weather')$('breakTitle').textContent=match<0?'Custom weather':'Weather';
-      for(const [key,,,,,format] of sliders){
+      for(const [key,,,format] of sliders){
         const input=$('weather-'+key),value=format(weather[key]);
         input.value=weather[key];
         input.setAttribute('aria-valuetext',value);
@@ -365,7 +324,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       weatherList=presets(site);
       conditions.replaceChildren(...weatherList.map(({name,weather},i)=>{
         const button=document.createElement('button'),detail=document.createElement('small');
-        button.dataset.preset=i;
+        button.dataset.preset=String(i);
         button.textContent=name;
         detail.textContent=weather.wind+' kt · '+weather.waves+' m';
         button.append(detail);
@@ -381,7 +340,8 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     });
     picked(activate);
   }
-  for(const [key,label,min,max,step] of sliders){
+  for(const [key,label,step] of sliders){
+    const [min,max]=weatherBounds[key];
     const row=document.createElement('label');
     row.htmlFor='weather-'+key;
     row.innerHTML='<span>'+label+'</span><input type="range" id="weather-'+key+'" min="'+min+'" max="'+max+'" step="'+step+'"><span id="reading-'+key+'"></span>';
@@ -389,55 +349,25 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     $('weatherControls').append(row);
   }
   for(const b of gears)b.onclick=()=>{
-    if(fixedRig(lineup.index)||draft.gear===b.dataset.gear)return;
+    if(fixedRig(locals[lineup.index])||draft.gear===b.dataset.gear)return;
     draft.gear=b.dataset.gear;
     if(draft.gear==='wing')draft.launch='sail';
     else if(breaks[selected].open)draft.launch='tow';
     else if(draft.launch==='sail')draft.launch=defaultSetup(breaks[selected]).launch;
     refresh();
   };
-  for(const b of launches)b.onclick=()=>{if(!fixedRig(lineup.index)){draft.launch=b.dataset.launch;refresh()}};
-  function update(site){
-    const right=site.hand<0;
-    $('guideTip').textContent=site.shoreward?' toward either open shoulder. Distance counts toward shore.':' to drop for speed or correct the turn.';
-    $('lineTurn').textContent=right?'right':'left';
-    $('guideCarve').textContent=$('lineKey').textContent=right?'→':'←';
-    $('guideDrop').textContent=right?'←':'→';
-    $('guideFirst').textContent='Weight the '+(right?'right':'left')+' rail';
-    $('guideOther').textContent='Weight the '+(right?'left':'right')+' rail';
-    $('stanceInfo').textContent=right?'Goofy, backside.':'Goofy, frontside.';
-    $('lineStart').textContent=site.shoreward?'Pick a shoulder. Hold':'On the drop, hold';
-    $('lineVerb').textContent=site.shoreward?'to angle':'to carve';
-    if(site.shoreward){
-      $('lineKey').textContent=$('guideCarve').textContent='← / →';
-      $('lineTurn').textContent='out';
-      $('guideDrop').textContent='↑';
-      $('guideFirst').textContent='Hold either rail';
-      $('guideOther').textContent='Lean forward';
-      $('stanceInfo').textContent='Goofy, shoreward drop.';
-    }
-    if(site.id==='wedge')$('stanceInfo').textContent='Goofy, frontside. Lean back and turn up the face to kick out before the closeout.';
-    if(!site.open)$('startDistance').textContent=courseLength()+' m · '+(site.shoreward?'Shoreward':right?'Right':'Left');
-    $('rideGoal').textContent=courseLength()??'';
-    document.title='Big Wave Doug • '+site.name;
-    $('breakName').textContent=site.name;
-    $('waveSize').textContent=feet(site);
-    updateGear(site);
-    $('openSetup').title='Set up your ride · '+site.name+' · '+site.place;
-  }
+  for(const b of launches)b.onclick=()=>{if(!fixedRig(locals[lineup.index])){draft.launch=b.dataset.launch;refresh()}};
   for(const b of times)b.onclick=()=>{draft.time=b.dataset.time;refresh()};
   function show(duringRide=false,focus='setup'){
     if(document.activeElement===document.body)$('start').focus({preventScroll:true});
     drafts.clear();
-    let saved;
-    try{saved=localStorage.getItem('doug.feedback')}catch{}
+    const saved=readSetting('doug.feedback');
     initialFeedback=feedback=feedbackModes.some(b=>b.dataset.feedback===saved)?saved:'pull';
     for(const site of breaks)drafts.set(site.index,{time:'sunset',...getSetup(site,true)});
     midRide=duringRide;
     locations.clear();
     const other=activeBreak().open?'break':'open';
-    let last;
-    try{last=JSON.parse(localStorage.getItem('doug.last.'+other))}catch{}
+    const last=readJSON('doug.last.'+other);
     // Existing saves stored [location, rider] independently per type.
     const id=Array.isArray(last)?last[0]:last;
     locations.set(other,breaks.find(b=>water(b)===other&&b.id===id)||breaks.find(b=>water(b)===other));
@@ -447,11 +377,11 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     panel(focus);
   }
   function apply(paddle=false){
-    const change=changes();
+    const change=changes(fixedRig(locals[lineup.index]));
     dialog.close();
     // A display preference alone must never reset a ride.
     if(change.meter){
-      try{localStorage.setItem('doug.feedback',feedback)}catch{}
+      writeSetting('doug.feedback',feedback);
       window.dispatchEvent(new CustomEvent('doug-feedback',{detail:feedback}));
     }
     if(!change.options&&!change.rider&&!paddle){
@@ -463,7 +393,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     const site=setBreak(selected);
     remember(site);
     setSetup(withRider(draft,lineup.index));
-    try{localStorage.setItem('doug.break',site.id)}catch{}
+    writeSetting('doug.break',site.id);
     update(site);
     const restart=paddle||midRide&&change.rider&&!change.options;
     onChange(lineup.index,restart,paddle);
@@ -483,18 +413,18 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       return;
     }
     if(target===close||target===confirm||target===back)return;
+    const dir=({ArrowLeft:-1,KeyA:-1,ArrowRight:1,KeyD:1,ArrowUp:-1,ArrowDown:1})[key];
+    const adjacent=list=>list[(list.indexOf(target)+dir+list.length)%list.length];
     if(target.matches('[data-menu],[data-mode-choice]')){
-      const dir=({ArrowLeft:-1,KeyA:-1,ArrowRight:1,KeyD:1,ArrowUp:-1,ArrowDown:1})[key];
       if(dir||key==='Home'||key==='End'){
         e.preventDefault();
         const list=[...modes,...Object.values(menus)].filter(b=>!b.hidden);
-        const i=key==='Home'?0:key==='End'?list.length-1:(list.indexOf(target)+dir+list.length)%list.length;
-        list[i].focus();
+        const next=key==='Home'?list[0]:key==='End'?list.at(-1):adjacent(list);
+        next.focus();
       }
       return;
     }
     const rider=target.closest('.rider'),group=target.closest('.segment,#weatherPresets');
-    const dir=({ArrowLeft:-1,KeyA:-1,ArrowRight:1,KeyD:1,ArrowUp:-1,ArrowDown:1})[key];
     if(rider&&key==='ArrowUp'){
       e.preventDefault();
       if(!e.repeat){
@@ -505,13 +435,12 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       e.preventDefault();
       if(group){
         const choices=[...group.querySelectorAll('button:not([hidden])')];
-        const i=(choices.indexOf(target)+dir+choices.length)%choices.length;
-        choices[i].focus();choices[i].click();
+        const next=adjacent(choices);
+        next.focus();next.click();
       }else if(rider){
         lineup.move(dir);lineup.card.focus();
       }else{
-        const group=breaks[selected].open?ocean:surf;
-        const next=group[(group.indexOf(target)+dir+group.length)%group.length];
+        const next=adjacent(breaks[selected].open?ocean:surf);
         select(cards.indexOf(next));next.focus();
       }
     }else if(enter){
@@ -523,8 +452,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       apply();
     }
   };
-  let saved;
-  try{saved=localStorage.getItem('doug.break')}catch{}
+  let saved=readSetting('doug.break');
   // Old bookmarks may include a physics selector and a one-time record export.
   const url=new URL(location.href);
   if(url.searchParams.has('physics')||url.hash.startsWith('#heave-scores:')){

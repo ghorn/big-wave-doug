@@ -1,7 +1,8 @@
 //! Vortex pairs on the unrolled wave. Screens and riders use the same
 //! ordered f32 endpoints. Accumulate advection and pressure at f64.
+use crate::math::smooth;
 use crate::{cos, exp, sin};
-const N: usize = 2048;
+pub(crate) const MAX_EDDIES: usize = 2048;
 const DT: f64 = 1. / 20.;
 #[derive(Default, Copy, Clone)]
 struct Core {
@@ -27,27 +28,23 @@ const EMPTY: Core = Core {
 struct Flow {
     seed: u32,
     n: usize,
-    points: [Core; N],
-    output: [[f32; 8]; N],
-    snap: [[f32; 8]; N],
-    active: [[f64; 4]; N],
+    points: [Core; MAX_EDDIES],
+    output: [[f32; 8]; MAX_EDDIES],
+    snap: [[f32; 8]; MAX_EDDIES],
+    active: [[f64; 4]; MAX_EDDIES],
     drift: [f64; 2],
 }
 static mut FLOW: Flow = Flow {
     seed: 0,
     n: 0,
-    points: [EMPTY; N],
-    output: [[0.; 8]; N],
-    snap: [[0.; 8]; N],
-    active: [[0.; 4]; N],
+    points: [EMPTY; MAX_EDDIES],
+    output: [[0.; 8]; MAX_EDDIES],
+    snap: [[0.; 8]; MAX_EDDIES],
+    active: [[0.; 4]; MAX_EDDIES],
     drift: [0.; 2],
 };
 fn flow() -> &'static mut Flow {
     unsafe { &mut *core::ptr::addr_of_mut!(FLOW) }
-}
-fn smooth(x: f64) -> f64 {
-    let x = x.clamp(0., 1.);
-    x * x * (3. - 2. * x)
 }
 #[no_mangle]
 pub extern "C" fn current(y: f64) -> f64 {
@@ -154,18 +151,24 @@ pub extern "C" fn eddy_ptr(slot: i32) -> *const u8 {
         _ => m.drift.as_ptr().cast(),
     }
 }
+// Snapshot layout is [x, z, radius squared, circulation] at two
+// consecutive water ticks. Keep the cheap x rejection before other probes.
+#[inline]
+fn interpolate(e: &[f32; 8], f: f64, i: usize) -> f64 {
+    (1. - f) * e[i] as f64 + f * e[i + 4] as f64
+}
+
 #[no_mangle]
 pub extern "C" fn eddy_near(n: usize, f: f64, center: f64, half: f64) -> usize {
     let m = flow();
     let mut count = 0;
     for e in &m.snap[..n] {
-        let lerp = |i: usize| (1. - f) * e[i] as f64 + f * e[i + 4] as f64;
-        let x = lerp(0);
+        let x = interpolate(e, f, 0);
         let dist = (x - center).abs() - half;
         if dist > 0. && dist * dist > 9. * e[6] as f64 {
             continue;
         }
-        m.active[count] = [x, lerp(1), lerp(2), lerp(3)];
+        m.active[count] = [x, interpolate(e, f, 1), interpolate(e, f, 2), interpolate(e, f, 3)];
         count += 1;
     }
     count
@@ -193,18 +196,17 @@ pub extern "C" fn eddy_drift(n: usize, f: f64, d: f64, y: f64, length: f64, deve
     let mut v = 0.;
     let foot = length * 0.36;
     for e in &m.snap[..n] {
-        let lerp = |i: usize| (1. - f) * e[i] as f64 + f * e[i + 4] as f64;
-        let x = d - lerp(0);
+        let x = d - interpolate(e, f, 0);
         if x * x > 9. * e[6] as f64 {
             continue;
         }
-        let z = y - lerp(1);
+        let z = y - interpolate(e, f, 1);
         let q = x * x + z * z;
-        let r = lerp(2);
+        let r = interpolate(e, f, 2);
         if q >= 9. * r {
             continue;
         }
-        let w = spin(lerp(3), r, q) * r / (r + foot * foot);
+        let w = spin(interpolate(e, f, 3), r, q) * r / (r + foot * foot);
         u -= w * z;
         v += w * x;
     }

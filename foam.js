@@ -44,19 +44,16 @@ export function makeFoam(){
     get velocityPtr(){activate();return velocity.byteOffset},
     get meshPtr(){activate();return prev.byteOffset},
     save(){prev=prev.slice();velocity=velocity.slice()},
-    sample(d,a){
-    if(!velocity)return null;
+    sample(d,a){return samplePatch(d,a,true)},
+    height(d,a){return samplePatch(d,a,false)}
+  };
+  function samplePatch(d,a,flow){
     const x=(d-region.offset)*SCALE,y=(a*ARC+BASE)*SCALE;
-    if(x<1||x>=W-2||y<1||y>=H-2)return null;
+    if(!prev||x<1||x>=W-2||y<1||y>=H-2)return flow?null:0;
     const i=floor(x),j=floor(y),k=4*(i+j*W);
+    if(!flow)return bilinear(prev,k+3,x-i,y-j);
     return {u:bilinear(velocity,k,x-i,y-j),v:bilinear(velocity,k+1,x-i,y-j)};
-  },height(d,a){
-    if(!prev)return 0;
-    const x=(d-region.offset)*SCALE,y=(a*ARC+BASE)*SCALE;
-    if(x<1||x>=W-2||y<1||y>=H-2)return 0;
-    const i=floor(x),j=floor(y);
-    return bilinear(prev,4*(i+j*W)+3,x-i,y-j);
-  }};
+  }
   function prepare(s){
     activate();
     if(last===s&&s.t===clock)return region;

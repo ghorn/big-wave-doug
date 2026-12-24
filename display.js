@@ -16,7 +16,7 @@ import {frameResult,ridingCamera} from './camera.js';
 import * as T from './vendor/three.module.min.js';
 import {makeSea,surface} from './sea.js';
 import {profile,slopeAt,section,smooth} from './shape.js';
-import {clamp,mix} from './ride.js';
+import {clamp,mix} from './math.js';
 import {paintCoast} from './coast.js';
 import {deckAxis} from './balance.js';
 import {frame} from './dynamics.js';
@@ -153,7 +153,7 @@ export function display(canvas) {
     end('water.velocity',start);
   }
   const lineup=traffic(surfGroup,sea.mesh);
-  const spray=makeSpraySystem(surfGroup,sea.uniforms,sea.waterAt),birds=seabirds(surfGroup);
+  const spray=makeSpraySystem(surfGroup,sea.uniforms),birds=seabirds(surfGroup);
   const gear=gearArt(scene,sea.mesh),windTracers=breeze(scene);
   const riders=[[],[]];
   let doug;
@@ -166,7 +166,7 @@ export function display(canvas) {
   select(3);
   const light=sceneLight(scene),flock=makeFlock(bayGroup);
   const reef=makeReef(T);
-  function ocean(s,p,flip,hull=null) {
+  function ocean(s,p,hull=null) {
     light(s);
     // Once the board separates during a wipeout it has no shared draft.
     const {submerged}=doug.rig, depth=s.sink||0;
@@ -178,14 +178,14 @@ export function display(canvas) {
     if(s.open){
       bay??=offshore(bayGroup);
       const start=begin();
-      bay.update(s,p,camera);
+      bay.update(s,p);
       end('water.open',start);
       flock.update(s);
       if(!hull)updateFlow(s,p);
       return;
     }
     const waves=begin();
-    sea.update(s,p,flip,s.body?null:hull);
+    sea.update(s,p,s.body?null:hull);
     end('water.break',waves);
     const sprayStart=begin();
     spray.update(s,canvas.height);
@@ -196,7 +196,6 @@ export function display(canvas) {
   const transmit=transmissionView(renderer,scene,sea);
   const follow=ridingCamera(camera,sea.waterAt);
   function draw(s,mode,dt,title=null) {
-    const front=mode!==1;
     // Convert the wave-local view to shore coordinates once. This
     // also covers spray, the loose board and the underwater camera.
     const direction=s.handedness<0?'scaleX(-1)':'';
@@ -205,7 +204,7 @@ export function display(canvas) {
     if(!s.open)sea.prepare(s);
     const stance=gear.prepare(s);
     const p=poseRider(s,doug,stance);
-    ocean(s,p,front?1:-1,doug.rig.hull);
+    ocean(s,p,doug.rig.hull);
     gear.update(s,doug,stance);
     if(title)title.frame(camera,s,mode,dt,doug,stance?.side);
     else{

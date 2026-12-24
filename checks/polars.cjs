@@ -1,36 +1,20 @@
 // Real UI toggles, a fixed animation clock and the game's read-only trace.
 // PW=/path/to/playwright-core node checks/polars.cjs http://127.0.0.1:8538/
-const {chromium}=require(process.env.PW||'playwright-core');
+const {site,runBrowser,ridePage,initialSetup,browserErrors,manualClock,waitForTrace}=require('./browser.cjs');
 const assert=require('node:assert/strict');
-const site=process.argv[2]||'http://127.0.0.1:8538/';
 const errors=[];
 const fine=[[1280,800],[1024,768],[960,540],[768,540]];
 const coarse=[[844,390,55],[874,402,70],[812,375,55],[740,280,16],[667,375,16],[568,265,16],[1024,768,16]];
 const cases=[['crissy','wing','sail'],['wedge','surf','paddle'],['pipeline','foil','paddle']];
 async function run(browser,[spot,gear,launch],touch){
   const sizes=touch?coarse:fine;
-  const page=await browser.newPage({hasTouch:touch,isMobile:touch,viewport:{width:sizes[0][0],height:sizes[0][1]}});
+  const page=await ridePage(browser,touch,{width:sizes[0][0],height:sizes[0][1]});
   page.setDefaultTimeout(8500);
-  page.on('pageerror',e=>errors.push(e.message));
-  page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
-  await page.addInitScript(({spot,gear,launch})=>{
-    Object.defineProperty(document,'fullscreenEnabled',{value:false});
-    localStorage.setItem('doug.setup.'+spot,JSON.stringify({gear,launch}));
-    const frame=requestAnimationFrame,q=[];
-    let t;
-    window.layout=()=>new Promise(r=>frame(()=>frame(()=>r(true))));
-    window.requestAnimationFrame=f=>q.push(f);
-    window.step=n=>{
-      t??=performance.now()+200;
-      while(n>0){
-        const k=Math.min(n,20);n-=k;t+=1000*k/120+.0001;
-        for(const f of q.splice(0))f(t);
-      }
-      return dougTrace.length;
-    };
-  },{spot,gear,launch});
+  browserErrors(page,errors);
+  await initialSetup(page,{spot,gear,launch,disableFullscreen:true});
+  await manualClock(page);
+  const tick=n=>page.evaluate(n=>{window.step(n);return dougTrace.length},n);
   const key=k=>page.keyboard.press(k),tap=id=>touch?page.tap('#'+id):page.click('#'+id);
-  const tick=n=>page.evaluate(n=>step(n),n);
   const shot=(width,mode)=>process.env.CAPTURES&&page.screenshot({
     path:process.env.CAPTURES+'/polars-'+gear+'-'+(touch?'touch':'desktop')+'-'+width+'-'+mode+'.jpg',quality:94});
   const resize=async([width,height,x])=>{
@@ -98,7 +82,7 @@ async function run(browser,[spot,gear,launch],touch){
     }
   };
   await page.goto(site+'?trace&spot='+spot+'&surfer=Fabriel'+(touch?'&polar':''));
-  await page.waitForFunction(()=>Array.isArray(window.dougTrace),null,{polling:30});
+  await waitForTrace(page,30);
   await tick(12);
   await tap('start');
   // Same reset, same controller sequence, every fixed step compared.
@@ -144,10 +128,7 @@ async function run(browser,[spot,gear,launch],touch){
   console.log(gear,touch?'touch':'desktop',a.length,'identical steps,',sizes.length,'sizes,',await page.getAttribute('#forcePolars','aria-label'));
   await page.close();
 }
-(async()=>{
-  const browser=await chromium.launch({headless:true,args:['--mute-audio','--enable-webgl','--enable-unsafe-swiftshader','--use-angle=metal','--ignore-gpu-blocklist']});
-  try{
+runBrowser(async browser=>{
     for(const rig of cases)for(const touch of [false,true])await run(browser,rig,touch);
     assert.deepEqual(errors,[]);
-  }finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+});

@@ -1,3 +1,4 @@
+import {fixedStep} from './clock.js';
 // Passive wake in moving wave coordinates. Each fixed physics step leaves
 // a source with its own heading, water-relative velocity and local metric.
 // Drawing reconstructs transport from these samples, never from camera FPS.
@@ -11,12 +12,11 @@ const {hypot,abs,min,max,exp}=Math;
 // tangent frame. Retain three seconds of the 120 Hz physics history.
 export const ACROSS=8,RANGE=21,SIZE=352,SPRAY_HZ=60;
 const N=384,life=3;
-export function newWake(a,preview){
-  return {trail:new Float32Array(N).fill(a),trailX:new Float32Array(N),
-    wake:{i:0,count:0,history:[]}};
+export function newWake(){
+  return {i:0,count:0,history:[]};
 }
 
-export function track(s,dx,dt=1/120){
+export function track(s,dt=fixedStep){
   if(dt<=0||s.stage==='preview')return;
   // A loaded rail traps a small moving wedge of water. Estimate its
   // cross-section from immersion, bank and pressure. It drains through
@@ -40,7 +40,6 @@ export function track(s,dx,dt=1/120){
   const w=s.wake,i=w.i,point=w.history[i]??={};
   point.fan=s.fan;point.bank=side||s.lastBank||0;
   if(side&&edge>.035)s.lastBank=side;
-  s.trail[i]=s.a;s.trailX[i]=s.travel;
   point.t=s.t;point.x=s.travel;point.a=s.a;point.turn=s.turn;
   point.f=s.forward;point.l=s.slip;point.w=s.angular;
   point.stand=s.stand;point.edge=s.edge;point.force=s.side||0;

@@ -2,10 +2,10 @@
 // All detail lives in the existing joint meshes, including the drink.
 import {loungeHull,loungeHalfLength} from './hull.js';
 
-const {PI,sin,cos,sqrt}=Math;
-const pink=0xff3784,peach=0xff89ae,berry=0xd10d58,ivory=0xfffbec,ink=0x14112a;
+const {PI,sin,cos}=Math;
+const pink=0xff3784,peach=0xff89ae,berry=0xd10d58,ivory=0xfffbec;
 export function lounger({V,X,Y,loft,stroke},deck){
-  const {half,beam,radius,channels}=loungeHull;
+  const {beam,radius,channels}=loungeHull;
   const tube=beam/channels;
   const mango=0xff8120,melon=0xff5968;
   // Five long, welded air chambers. Round the ends of the outer two.
@@ -35,7 +35,7 @@ export function lounger({V,X,Y,loft,stroke},deck){
     [...stripe,...stripe.slice().reverse().map(([z,a,b])=>[-z,a,b])],28,V(-.68,.385,0),V(0,0,1),Y,.73);
 }
 
-export function vacation({V,X,Y,Z,loft,oval,stroke},head,hair,lock){
+export function vacation({V,Y,oval,stroke},head,hair,lock){
   // Messy topknot, coral scrunchie, a loose lock and gold hoops.
   oval(head,pink,V(0,.119,-.057),.069,.038,.059);
   oval(head,hair,V(.003,.168,-.064),.084,.064,.081);
@@ -61,7 +61,7 @@ export function vacation({V,X,Y,Z,loft,oval,stroke},head,hair,lock){
 // The hand points along local +Y. Curl the fingers around the stem.
 // The straw endpoint is also the reach target, in this same wrist frame.
 const tip=[.196,-.079,.157];
-export function margarita({V,X,Y,Z,loft,oval,stroke},hand,skin){
+export function margarita({V,X,Y,loft,oval,stroke},hand,skin){
   hand.name='Left hand · margarita';
   hand.userData.straw=V(...tip);
   for(let j=0;j<4;j++){
@@ -91,7 +91,7 @@ export function margarita({V,X,Y,Z,loft,oval,stroke},hand,skin){
   }
 }
 
-export function lounge({V,X,Y,Z,rotation,boneBetween,smooth},rig,t,stroke,effort,turn,brake,sip,glass){
+export function lounge({V,X,Y,Z,rotation,boneBetween,poseArm,atChest,smooth},rig,t,stroke,effort,turn,brake,sip,glass){
   const {pelvis,chest,head,limbs,board}=rig;
   board.position.set(0,0,0);
   board.quaternion.identity();
@@ -100,7 +100,6 @@ export function lounge({V,X,Y,Z,rotation,boneBetween,smooth},rig,t,stroke,effort
   pelvis.quaternion.copy(rotation(0,PI/2,.38));
   chest.position.copy(hip);
   chest.quaternion.copy(rotation(-.115*turn,PI/2-.087*drink,1.043-.165*drink-.054*effort+.019*cos(2.6*t)));
-  const atChest=(x,y,z)=>V(x,y,z).applyQuaternion(chest.quaternion).add(hip);
   head.position.copy(atChest(0,.66,.053));
   head.quaternion.copy(rotation(-.085*turn,PI/2-.37+.14*sin(t)+.2*turn,.36-.31*drink));
   const lips=V(0,-.063,.092).applyQuaternion(head.quaternion).add(head.position);
@@ -147,12 +146,6 @@ export function lounge({V,X,Y,Z,rotation,boneBetween,smooth},rig,t,stroke,effort
     wrist.copy(shoulder).add(axis);
     axis.normalize();
     const bend=s<0?V(.07,-.55,1):V(-.71,-.8,-.05).lerp(V(-.56,.08,-.93),effort);
-    bend.addScaledVector(axis,-bend.dot(axis)).normalize();
-    const along=(d*d+.308**2-.266**2)/(2*d);
-    const elbow=shoulder.clone().addScaledVector(axis,along)
-      .addScaledVector(bend,sqrt(Math.max(0,.308**2-along**2)));
-    const hinge=axis.clone().cross(bend);
-    boneBetween(upper,shoulder,elbow,hinge);
-    boneBetween(lower,elbow,wrist,hinge);
+    poseArm(upper,lower,shoulder,wrist,axis,d,bend);
   }
 }

@@ -1,27 +1,28 @@
 // Fixed-size staging buffers for one rendered patch. Keep historical fields
 // in the owning replay. Arithmetic follows the game's f64 simulation with
 // f32 storage between steps, including each deposit into a cell.
+use crate::math::{mix, smooth};
 use crate::{ceil, exp, floor, sqrt};
 const W: usize = 256;
 const H: usize = 192;
-const M: usize = W * H * 4;
+pub(crate) const FOAM_LEN: usize = W * H * 4;
 const STRIDE: usize = W * 4;
 const S: f64 = 4.0;
-const MAX_EDDIES: usize = 2048;
+use crate::eddies::MAX_EDDIES;
 
 #[repr(C)]
 struct Foam {
-    velocity: [f32; M],
-    field: [[f32; M]; 2],
-    pixels: [u8; M],
+    velocity: [f32; FOAM_LEN],
+    field: [[f32; FOAM_LEN]; 2],
+    pixels: [u8; FOAM_LEN],
     eddies: [f32; 8 * MAX_EDDIES],
     mean: [f32; H],
     fade: [f64; W + H],
 }
 static mut FOAM: Foam = Foam {
-    velocity: [0.; M],
-    field: [[0.; M]; 2],
-    pixels: [0; M],
+    velocity: [0.; FOAM_LEN],
+    field: [[0.; FOAM_LEN]; 2],
+    pixels: [0; FOAM_LEN],
     eddies: [0.; 8 * MAX_EDDIES],
     mean: [0.; H],
     fade: [0.; W + H],
@@ -31,15 +32,39 @@ pub extern "C" fn foam_ptr() -> *mut u8 {
     core::ptr::addr_of_mut!(FOAM).cast()
 }
 
-fn smooth(v: f64) -> f64 {
-    let a = v.clamp(0., 1.);
-    a * a * (3. - 2. * a)
+// Four interleaved channels per cell. The foam grid is X-major within
+// each row, while the jet pressure grid is Z-major.
+#[inline(always)]
+pub(crate) fn bilinear(buf: &[f32], i: usize, row: usize, x: f64, y: f64) -> f64 {
+    let line = |k: usize| mix(buf[k] as f64, buf[k + 4] as f64, x);
+    mix(line(i), line(i + row), y)
+}
+
+// Spray reads the velocity pair and the mesh reads displacement. They
+// must use the same angle chart and the same border interpolation rule.
+#[inline]
+pub(crate) fn sample_foam<const C: usize>(
+    data: &[f32], offset: f64, d: f64, a: f64, channels: [usize; C],
+) -> [f64; C] {
+    let x = (d - offset) * S;
+    let y = (a * 7. + 10.) * S;
+    if data.is_empty() || x < 1. || x >= (W - 2) as f64 || y < 1. || y >= (H - 2) as f64 {
+        return [0.; C];
+    }
+    let (i, j) = (x as usize, y as usize);
+    let start = 4 * (i + j * W);
+    channels.map(|c| bilinear(data, start + c, STRIDE, x - i as f64, y - j as f64))
+}
+
+pub(crate) const NZ: usize = 49;
+pub(crate) const LAYER_DX: f64 = 1.25;
+#[inline]
+pub(crate) fn layer_row(z: f64) -> f64 {
+    (z + 12.5) / 0.625
 }
 #[inline]
-fn bilinear(a: &[f32], p: usize, x: f64, y: f64) -> f64 {
-    let line = |i: usize| a[i] as f64 + x * (a[i + 4] as f64 - a[i] as f64);
-    let lo = line(p);
-    lo + (line(p + STRIDE) - lo) * y
+pub(crate) fn layer_weight(a: f64) -> f64 {
+    1. - smooth((a - 0.75) / 0.85)
 }
 
 // The impact solver uses metres forward from the trough. Surface
@@ -61,12 +86,12 @@ fn impact_drift(out: &mut Streaks, offset: f64, nx: usize, left_a: i32, left_b: 
             angle,
             crate::sin(angle),
             crate::cos(angle),
-            1. - smooth((angle - 0.75) / 0.85),
+            layer_weight(angle),
         );
     }
     for i in 0..W {
         let x = offset + i as f64 / S - wave.pocket;
-        let u = (wave.travel + x) / 1.25;
+        let u = (wave.travel + x) / LAYER_DX;
         let ix = floor(u);
         let a = ix as i32 - left_a;
         let b = ix as i32 - left_b;
@@ -96,12 +121,11 @@ fn impact_drift(out: &mut Streaks, offset: f64, nx: usize, left_a: i32, left_b: 
         for j in 0..ROWS {
             let (angle, sine, cosine, weight) = chart[j];
             let z = if angle < 0. {
-                let base = r.shape * r.rz + (1. - r.shape) * r.width + r.arc;
-                -8. * angle + (8. - base) * angle / (1. + 4. * angle * angle)
+                r.flat_run(angle)
             } else {
                 -r.run(angle, sine, cosine)
             };
-            let q = (z + 12.5) / 0.625;
+            let q = layer_row(z);
             let l = q as usize;
             // The chart folds over the crest. Project only the receiving
             // side. Limit the metric near the vertical tangent where a
@@ -163,8 +187,7 @@ pub extern "C" fn foam_step(
                 if d > 9. * r2 {
                     continue;
                 }
-                let w = (1. - d / (9. * r2)).max(0.);
-                let w = g * w * w / (r2 + d);
+                let w = crate::eddies::spin(g, r2, d);
                 let energy = w * w * r2;
                 let k = 4 * (j * W + i);
                 v[k] = (v[k] as f64 - w * y) as f32;
@@ -201,7 +224,7 @@ pub extern "C" fn foam_step(
             let (mut du, mut dv) = (0., 0.);
             if !init && x >= 0. && x < (W - 1) as f64 && y >= 0. && y < (H - 1) as f64 {
                 let p = 4 * (x as usize + W * y as usize);
-                let at = |k| bilinear(prev, p + k, x - x as usize as f64, y - y as usize as f64);
+                let at = |k| bilinear(prev, p + k, STRIDE, x - x as usize as f64, y - y as usize as f64);
                 du = at(0);
                 dv = at(1);
                 bubbles = at(2);
@@ -245,7 +268,6 @@ fn encode(x: f64) -> u8 {
 
 // Two mesh time slices, plus solver input, flux source terms and output.
 // The mesh never aliases the flux workspace during a physics prediction.
-const NZ: usize = 49;
 const N: usize = 112 * NZ;
 static mut WATER: [f32; N * 20] = [0.; N * 20];
 #[no_mangle]

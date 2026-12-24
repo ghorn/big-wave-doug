@@ -1,11 +1,11 @@
+import {smooth as fade} from './math.js';
 // Decorative traffic. Fixed lanes travel across the wind in world space,
 // passing through the same moving sea as the player. No collision bodies.
 import * as T from './vendor/three.module.min.js';
 import {seaHeight,seaSample,knot} from './conditions.js';
 import {landAt} from './strait.js';
-const {PI,cos,sin,abs,hypot,floor,min,max}=Math;
+const {PI,cos,sin,abs,hypot,floor,min}=Math;
 const random=x=>{const y=sin(x*787.726+13)*43758.55;return y-floor(y)};
-const fade=x=>x<=0?0:x>=1?1:x*x*(3-2*x);
 const V=(...a)=>new T.Vector3(...a);
 const palettes=[[0xff593d,0xffca49],[0x33cabf,0xf5fae9],[0xf4c63e,0xff6547],[0xbacd32,0xeefff6]];
 // Distances are metres. Realize only nearby cells, even on long crossings.

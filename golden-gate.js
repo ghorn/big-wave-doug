@@ -1,3 +1,4 @@
+import {sceneryRandom} from './random.js';
 // Meter-scale landmarks in the same floating origin as the rider.
 // One indexed draw with a vertex colour palette. Geometry is built
 // once on first visiting the Gate. Land and bridge never follow yaw.
@@ -7,8 +8,7 @@ import {span,city,marin,angel,rock,island,project} from './strait.js';
 const {PI,sin,cos,sqrt,max,min}=Math;
 function landscape(){
   const positions=[],paints=[],indices=[],palette=new Map();
-  let seed=732;
-  const random=()=>((seed=Math.imul(seed,16807)>>>0)/4294967296);
+  const random=sceneryRandom(732);
   function paint(hex,f,count){
     if(!palette.has(hex))palette.set(hex,[hex>>16,(hex>>8)&255,hex&255]);
     const p=palette.get(hex);

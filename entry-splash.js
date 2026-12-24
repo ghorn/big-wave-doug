@@ -1,3 +1,4 @@
+import {seededRandom} from './random.js';
 import * as T from './vendor/three.module.min.js';
 
 // All contacts share one draw call. The emitter spends impulse, so splitting
@@ -64,12 +65,9 @@ export function entrySplash(scene){
   scene.add(points);
 
   const forward=new T.Vector3(), side=new T.Vector3(), radial=new T.Vector3();
-  let count=0, budget=0, seed=18793;
+  let count=0, budget=0;
   // Local sequence keeps visual randomness out of gameplay.
-  function random(){
-    seed=(Math.imul(1664525,seed)+1013904223)>>>0;
-    return seed/4294967296;
-  }
+  const random=seededRandom(18793);
   function emit(p,normal,velocity,relative,impulse,radius){
     if(!(impulse>0))return;
     const vn=relative.dot(normal);

@@ -2,11 +2,9 @@
 // and mean current are prescribed. Board coefficients are game tuning.
 import {wasm,begin,end} from './native.js';
 import {activeBreak,waveSpeed} from './breaks.js';
-import {loadLimit,overload} from './cause.js';
 import {disturbance} from './eddies.js';
 import {Vector3} from './vendor/three.module.min.js';
-import {mass,density,g,settle,balanceHeight,weightTransfer,physics,riderMode} from './draft.js';
-import {trackLoad} from './balance.js';
+import {mass,density,g,weightTransfer,physics,riderMode} from './draft.js';
 import {smooth,section,runAt,runout,jetSlope,jetRun,backScale,backHeight,flatWater} from './shape.js';
 import {roller,contactEdge} from './plunge.js';
 import {rearScale,reach} from './rear.js';
@@ -245,111 +243,4 @@ export function forces(s,q,f,uniform,compact=false){
   return b;
 }
 
-// Solve the two tangent equations of Newton's law. For positive load,
-// (a_world - force) = load*n. A negative load initiates free flight.
-export function rates(q,f,force){
-  const b=force.clone().sub(f.bias);
-  const ax=b.dot(f.line)/f.X.dot(f.line);
-  return {x:q.vx,a:q.va,t:1,vx:ax,va:(b.dot(f.up)-f.X.dot(f.up)*ax)/f.A.length()};
-}
-function advance(q,d,h,omega,alpha){
-  const yaw=q.turn===undefined?{}:{turn:q.turn+h*omega,angular:q.angular+h*alpha};
-  return {...yaw,x:q.x+h*d.x,a:q.a+h*d.a,t:q.t+h,vx:q.vx+h*d.vx,va:q.va+h*d.va};
-}
-export function step(q,dt,loads,point=surface){
-  const f=frame(q,point);
-  const start=loads(q,f);
-  const mid=advance(q,rates(q,f,start.force),dt/2,q.angular,start.alpha);
-  const m=frame(mid,point),terms=loads(mid,m);
-  const next=advance(q,rates(mid,m,terms.force),dt,mid.angular,terms.alpha);
-  return {next,f,m,terms,mid};
-}
 export const energy=(p,v,s)=>g*p.y+.5*v.lengthSq()+(s ? .5*inertia(s.board)*s.angular**2+(s.twistEnergy||0) : 0);
-
-// Ballistic motion when water would have to pull the board. Track the
-// nearby foot of the normal for re-entry, including on the overhang.
-function flight(s,q,dt){
-  const p=sum(s.position,s.velocity,dt).addScaledVector(gravity,.5*dt*dt);
-  const v=sum(s.velocity,gravity,dt);
-  const next={...q,turn:q.turn+dt*q.angular,x:p.x,a:q.a+q.va*dt,t:q.t+dt,vx:v.x};
-  let hit;
-  for(let k=0;k<3;k++){
-    hit=frame(next);
-    const delta=p.clone().sub(hit.p);
-    next.x+=delta.dot(hit.line)/hit.X.dot(hit.line);
-    next.a+=delta.dot(hit.up)/hit.A.length();
-  }
-  hit=frame(next);
-  const rel=v.clone().sub(hit.T);
-  next.vx=rel.dot(hit.line)/hit.X.dot(hit.line);
-  next.va=(rel.dot(hit.up)-next.vx*hit.X.dot(hit.up))/hit.A.length();
-  const wave=swell(next.t,next.x),r=section(0,wave,true);
-  const edge=next.a>3.65?contactEdge(r,wave):r.edge;
-  s.gap=!s.shoreward&&next.a>edge?p.distanceTo(surface(next.x,edge,next.t)):max(0,p.clone().sub(hit.p).dot(hit.n));
-  s.position=s.gap?p:hit.p;
-  s.velocity=s.gap?v:frame(next).v;
-  s.turn=next.turn;s.riderMoment=0;s.grip=0;s.fin=0;s.edgeMoment=0;s.plow=0;s.load=0;s.capacity=0;s.side=0;s.eddyU=s.eddyV=0;s.resultant.set(0,0,0);
-  s.buoyancy=s.planing=s.displacement=s.sinkRate=s.sink=0;
-  s.freeboard=s.thickness;
-  // Inelastic landing removes the relative normal component. The moving
-  // sheet can supply work in the ground frame. Track projection separately.
-  const impulse=s.gap?0:-rel.dot(hit.n);
-  s.work={impact:impulse*(v.dot(hit.n)+.5*impulse),projection:g*(s.position.y-p.y)};
-  return next;
-}
-function advanceBoard(s,q,dt){
-  if(s.gap>0||s.end)return flight(s,q,dt);
-  const {next,f,m,mid,terms:b}=step(q,dt,(q,f)=>forces(s,q,f));
-  s.peakDemand=max(s.peakDemand,f.load,m.load);
-  s.minDemand=min(s.minDemand??Infinity,f.load,m.load);
-  if(f.load<0||m.load<0||!b.contact)return flight(s,q,dt);
-  // High normal acceleration can knock the rider off even when sufficient
-  // planing pressure is available. Game balance limit, not injury data.
-  if(m.load>loadLimit*g||f.load>loadLimit*g){
-    s.cause=overload(s.stage==='paddle',f.load>loadLimit*g?q.t:mid.t,max(f.load,m.load));
-    s.end=s.stage==='paddle'?'late':'overload';
-    return flight(s,q,dt);
-  }
-  const n=frame(next);
-  s.position=n.p;s.velocity=n.v;
-  s.turn=next.turn;s.angular=next.angular;
-  s.grip=b.grip;s.forward=b.forward;s.fin=b.fin;s.edgeMoment=b.edgeMoment;s.plow=b.plow;
-  s.eddyU=b.eddy.u;s.eddyV=b.eddy.v;
-  s.wakeRadius=m.A.length();s.wakeLine=m.X.dot(m.line);s.wakeSkew=m.X.dot(m.up);
-  s.load=m.load;s.capacity=b.lift.capacity;s.required=b.lift.required;
-  s.plane=b.lift.ratio;s.minimum=b.lift.minimum;
-  s.wet=b.wet;s.slip=b.slip;s.side=b.side+b.fin+b.plow;
-  s.downhill=b.downhill;s.catchNeed=b.catchNeed;
-  s.inverted=m.n.y<0;
-  settle(s,dt,waterLoad(mid,m,b.catchNeed),b.contact);
-  trackLoad(s,m.n,b.force,gravity,dt);
-  // Moment of apparent gravity about the board's long axis. Use the
-  // lagging rider mass axis, measured from the foot support. Leaning
-  // farther across the deck than the load line presses the near rail.
-  const across=m.up.clone().multiplyScalar(cos(mid.turn)).addScaledVector(m.line,-sin(mid.turn));
-  s.riderMoment=balanceHeight*(s.balance.dot(across)*s.load-s.balance.dot(m.n)*s.resultant.dot(across));
-  // Work includes yaw. The fore rail has zero power at its own contact
-  // point: rail·relative + edgeMoment*omega = 0. Dissipation at each
-  // aft contact is force times the local slip there, including rotation.
-  const diss=b.wet*dt;
-  s.work={support:m.load*m.n.dot(m.v)*dt,water:b.water.dot(b.rail.clone().add(b.lateralDrag).add(b.drag))*dt,
-    plow:b.plow*b.skid*dt,fin:b.fin*b.tail*dt,yaw:b.twist*mid.angular*dt,paddleMoment:b.pull*mid.angular*dt,
-    thrust:b.thrust.dot(m.v)*dt,drag:-b.hull*diss,induced:-b.induced*diss,foam:-b.foam*diss,immersion:-b.immersion*diss};
-  return next;
-}
-
-// The turning lip has tighter radii than the riding face. Resolve it with
-// shorter internal steps while keeping input and rendering at the same rate.
-export function move(s,dt){
-  let q={x:s.travel,a:s.a,t:s.elapsed,vx:s.vx,va:s.va,turn:s.turn,angular:s.angular};
-  s.peakDemand=0;s.minDemand=null;
-  const count=s.shoreward?4:q.a>2.92?8:q.a>2.48||Math.abs(q.va)>1.6?3:1;
-  if(count===1)return advanceBoard(s,q,dt);
-  const total={};
-  for(let i=0;i<count;i++){
-    q=advanceBoard(s,q,dt/count);
-    for(const k in s.work)total[k]=(total[k]||0)+s.work[k];
-  }
-  s.work=total;
-  return q;
-}

@@ -7,7 +7,7 @@ import {wasm} from './native.js';
 export const physics=new Float64Array(wasm.memory.buffer,wasm.physics_ptr(),80);
 export const boardMass=s=>s.float?3:s.bodyboard?1.5:6.8;
 export const riderMode=s=>s.body?1:s.bodyboard?2:s.float?3:0;
-const {max,abs,sqrt}=Math;
+const {max}=Math;
 export const mass=88,density=1025,g=9.81,balanceHeight=.76,rollInertia=.58;
 // Effective fraction of pressure on the rear foot for a given trim.
 // Both the rail and the foil use the same assumed weight transfer.
@@ -38,20 +38,6 @@ export function trim(s,load,lift,waterG=1,contact=1){
   record(s,supportAt(s,s.sink,load,lift,waterG,contact));
 }
 
-export function settle(s,dt,waterG,contact){
-  const prev=supportAt(s,s.sink,s.load,s,waterG,contact);
-  const support=prev.buoyancy+prev.planing;
-  // Approximate critical damping from the secant stiffness of the
-  // wetted hull. Treat damping implicitly at the fast end of the range.
-  const damping=2*sqrt(support/max(.001,s.sink))+6*abs(s.sinkRate);
-  s.sinkRate=(s.sinkRate+dt*(s.load-support))/(1+dt*damping);
-  s.sink=max(0,s.sink+dt*s.sinkRate);
-  if(!s.sink)s.sinkRate=0;
-  const b=supportAt(s,s.sink,s.load,s,waterG,contact);
-  record(s,b);
-
-  balanceRoll(s,dt,b);
-}
 // Transfer from hands to feet peaks midway through the pop-up.
 // The same motion is harder to steady in displacement than on plane.
 export function weightTransfer(s){

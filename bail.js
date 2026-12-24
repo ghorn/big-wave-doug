@@ -1,10 +1,11 @@
+import {simulationHz} from './clock.js';
 // Voluntary separation only. Continue to give an accidental wipeout the
 // incoming rider and board velocity without any extra launch energy.
 import {Vector3} from './vendor/three.module.min.js';
 import {smooth} from './shape.js';
 import {g} from './draft.js';
 
-export const holdTicks=48; // 400 ms at the fixed 120 Hz control rate
+export const holdTicks=Math.round(.4*simulationHz);
 
 export function bail(s){
   if(s.end||s.float||s.body||s.bodyboard)return;

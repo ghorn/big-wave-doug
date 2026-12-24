@@ -1,11 +1,12 @@
+import {clamp as unit,smooth as blend} from './math.js';
 // Equipment in deck coordinates. Board nose +X, rail +Z before the goofy
 // reflection. All lengths in metres. Wing and tow-line poses are visual
 // approximations; the forces come from the ride, never the render clock.
 import * as T from './vendor/three.module.min.js';
 import {foilPrint} from './foil-livery.js';
 import {outline,railPower} from './hull.js';
-import {seaHeight} from './conditions.js';
-import {airVelocity,windMarks} from './wind-art.js';
+import {airVelocity,seaHeight} from './conditions.js';
+import {windMarks} from './wind-art.js';
 import {waveSpeed} from './breaks.js';
 import {section} from './shape.js';
 import {towCourse} from './equipment.js';
@@ -13,10 +14,8 @@ import {rider,spray,surfaceProbe} from './traffic.js';
 
 const {PI,sin,cos,sqrt,abs,max,min,sign,hypot}=Math;
 const V=(...p)=>new T.Vector3(...p);
-const X=V(1),Y=V(0,1),Z=V(0,0,1);
+const X=V(1),Y=V(0,1);
 const carbon=0x0d1825,sun=0xffc327,red=0xff4226;
-const unit=x=>max(0,min(1,x));
-const blend=x=>(x=unit(x),x*x*(3-2*x));
 
 // The solver's positive "across" is the board's left in the wave
 // frame. The unreflected deck's +Z is its RIGHT. Only after that sign

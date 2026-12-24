@@ -1,22 +1,29 @@
+import {smooth} from './math.js';
+export {smooth};
 // Travelling wave coordinates. A bank of cross sections links a broad unbroken
 // swell to an overturning lip. This is a prescribed shape, not a fluid solver.
 import {wasm} from './native.js';
 import {activeBreak} from './breaks.js';
 const {sin,cos,min,max,PI}=Math;
-export const smooth=x=>(x=min(1,max(0,x)),x*x*(3-2*x));
 // Zero first and second derivatives at the start and end of shoaling.
 const fade=x=>(x=min(1,max(0,x)),x*x*x*(10+x*(6*x-15)));
 // Signed distance from a wave section to the incoming reflected peak.
 export const reflectionX=s=>132-s.travel-4.5*(s.t-1);
+// Both native kernels take this wave state in the same ABI order.
+// Only shape_section consumes the three trailing probe arguments.
+export function stageWave(kernel,s,x=0,filtered=false,carrier=false){
+  const b=activeBreak();
+  kernel(b.index,b.width,b.rz,b.bank,b.bowl,b.pocket,b.focus??0,b.fade??0,
+    s.stage==='preview',s.t,s.travel,s.pocket,s.height,s.developed,x,filtered,carrier);
+  return b;
+}
 // The renderer consumes native sections directly. Physics probes use the
 // same equations but an independent clock, including for future samples.
 // Pass a dedicated scratch object only when the caller consumes it before
 // its next probe. Other callers can retain their snapshots indefinitely.
 const row=new Float64Array(wasm.memory.buffer,wasm.shape_probe(),20);
 export function section(x,s,filtered=false,carrier=false,out={}){
-  const b=activeBreak();
-  wasm.shape_section(b.index,b.width,b.rz,b.bank,b.bowl,b.pocket,b.focus??0,b.fade??0,
-    s.stage==='preview',s.t,s.travel,s.pocket,s.height,s.developed,x,filtered,carrier);
+  const b=stageWave(wasm.shape_section,s,x,filtered,carrier);
   out.u=row[0];out.x=row[1];out.d=row[2];out.strength=row[3];
   out.shape=row[4];out.breaking=row[5];out.datum=row[6];out.shelf=row[7];
   out.jet=row[8];out.broken=row[9];out.spillAge=b.shoreward?row[10]:undefined;out.h=row[11];
@@ -113,7 +120,7 @@ export function rimAt(u,t){
   return .082*sin(3.6*u+t*5.5)+.155*sin(1.33*u+t*2.73)+.036*sin(7.52*u-t*3.9);
 }
 export function profile(a,r,s,out,carrier=false,rimWave) {
-  const {x,u,shape,h,rz,shift,width}=r;
+  const {x,u,h,rz,shift}=r;
   let z,y;
   if(a<0) {
     z=rz+runout(a,r);

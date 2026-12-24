@@ -2,6 +2,7 @@
 //! Water geometry and the interpolated hull table come from the caller.
 //! Only the initial and midpoint samples enter a tick. All shared storage is
 //! scratch, not the persistent state of a rider or a steering forecast.
+use crate::math::{smooth, sq, v, V};
 use crate::{cos, hypot, pow, sin, sqrt};
 const G: f64 = 9.81;
 const RHO: f64 = 1025.;
@@ -18,57 +19,6 @@ pub extern "C" fn physics_ptr() -> *mut f64 {
     core::ptr::addr_of_mut!(OUT).cast()
 }
 
-#[derive(Copy, Clone, Default)]
-#[repr(C)]
-pub(crate) struct V {
-    pub(crate) x: f64,
-    pub(crate) y: f64,
-    pub(crate) z: f64,
-}
-pub(crate) fn v(x: f64, y: f64, z: f64) -> V {
-    V { x, y, z }
-}
-impl V {
-    #[inline]
-    pub(crate) fn scale(self, k: f64) -> Self {
-        v(self.x * k, self.y * k, self.z * k)
-    }
-    #[inline]
-    pub(crate) fn add(self, b: Self) -> Self {
-        v(self.x + b.x, self.y + b.y, self.z + b.z)
-    }
-    #[inline]
-    pub(crate) fn plus(self, b: Self, k: f64) -> Self {
-        self.add(b.scale(k))
-    }
-    #[inline]
-    pub(crate) fn dot(self, b: Self) -> f64 {
-        self.x * b.x + self.y * b.y + self.z * b.z
-    }
-    #[inline]
-    pub(crate) fn len(self) -> f64 {
-        sqrt(self.dot(self))
-    }
-    #[inline]
-    fn store(self, out: &mut Scratch, i: usize) {
-        out[i] = self.x;
-        out[i + 1] = self.y;
-        out[i + 2] = self.z;
-    }
-    #[inline]
-    fn load(out: &Scratch, i: usize) -> Self {
-        v(out[i], out[i + 1], out[i + 2])
-    }
-}
-#[inline]
-fn sq(x: f64) -> f64 {
-    x * x
-}
-#[inline]
-fn smooth(x: f64) -> f64 {
-    let u = x.clamp(0., 1.);
-    u * u * (3. - 2. * u)
-}
 #[inline]
 fn inertia(len: f64) -> f64 {
     0.31 * len / 3.
