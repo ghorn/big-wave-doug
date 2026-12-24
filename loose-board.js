@@ -2,13 +2,13 @@
 // Inertia and forces are per kg. The shape is symmetric about the stringer.
 import {Vector3,Quaternion} from './vendor/three.module.min.js';
 import {drag,immersed} from './wash.js';
-import {g,density} from './draft.js';
+import {g,density,boardMass} from './draft.js';
 import {loungeHull,loungeHalfLength,waterline} from './hull.js';
 const V=(...a)=>new Vector3(...a);
 const {min,max,exp}=Math;
 export function looseBoard(rig,velocity,spin,doll){
   const {half,beam,thickness}=rig.hull;
-  const mass=rig.float?3:rig.bodyboard?1.5:6.8,tetherLength=rig.float?0:rig.bodyboard?1.15:2.75;
+  const mass=boardMass(rig),tetherLength=rig.float?0:rig.bodyboard?1.15:2.75;
   const position=rig.group.position.clone(),rotation=rig.group.quaternion.clone();
   const omega=spin.clone(),v=velocity.clone();
   const stations=rig.float?Array.from({length:3*loungeHull.channels},(_,j)=>{

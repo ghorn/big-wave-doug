@@ -28,7 +28,9 @@ export function wipeout(view,s,front,trace=null) {
   const axis=s.kick?V(0,1,0).applyQuaternion(rig.group.quaternion):frame(q,s.backside?rearPoint:undefined).n;
   if(s.open)axis.copy(frame({...q,weather:s.weather}).n);
   const spin=axis.multiplyScalar(s.angular);
-  const doll=makeDoll(T,rig,s.velocity,spin);
+  // Preserve the relative motion that already exists on release.
+  const riderVelocity=s.footGap>0?V(0,s.footSpeed,0).applyQuaternion(rig.group.quaternion).add(s.velocity):s.velocity;
+  const doll=makeDoll(T,rig,riderVelocity,spin);
   const free=s.body?null:looseBoard(rig,s.velocity,spin,doll);
   const push=free&&s.end==='bail'?separate(s.cause,doll,free,rig.group.scale.z):null;
   const flow=wash(s),wave=flow.wave;

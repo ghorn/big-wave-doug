@@ -8,7 +8,7 @@ export function sample(s,steer,power,toggle=false,back=false){
   // Keep the original local frame for replay. The shore frame uses
   // +X toward viewer right when looking seaward from the beach.
   const hand=s.handedness,r=section(0,s,true);
-  return {t,stage,end,hand,body:s.body,bodyboard:s.bodyboard,float:!!s.float,sip:s.sip||0,glass:s.glass?Array.from(s.glass):undefined,brake:s.brake||0,lead:s.lead,timeOfDay:s.timeOfDay,open:s.open,foil:s.foil,wing:s.wing,tow:s.tow,rope:s.rope?{...s.rope}:null,
+  return {t,stage,end,hand,deckG:s.deckG,negativeTime:s.negativeTime,footGap:s.footGap,footSpeed:s.footSpeed,replant:s.replant,body:s.body,bodyboard:s.bodyboard,float:!!s.float,sip:s.sip||0,glass:s.glass?Array.from(s.glass):undefined,brake:s.brake||0,lead:s.lead,timeOfDay:s.timeOfDay,open:s.open,foil:s.foil,wing:s.wing,tow:s.tow,rope:s.rope?{...s.rope}:null,
     sheeting:s.sheeting,pump:s.pump,foilWet:s.foilWet,foilDepth:s.foilDepth,foilLift:s.foilLift,foilBank:s.foilBank,
     impact:s.impact?{...s.impact}:null,flagged:s.flagged,air:s.apparentVector.toArray(),leeway:s.leeway,foilPitch:s.foilPitch,sections:s.foilSections,
     foilForward:s.foilForward,foilStall:s.foilStall,ventilation:s.ventilation,foilPitchRate:s.foilPitchRate,

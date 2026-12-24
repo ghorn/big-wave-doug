@@ -31,7 +31,6 @@ const gps=makeGPS(),inputs=new Map();
 let stanceTaps=0,stanceTicks=0,pendingKick=false,pendingBrake=false;
 const touchControls=matchMedia('(pointer: coarse)');
 const stick=makeStick($('stick'),{press,release,enabled:()=>touchControls.matches&&mode==='play'&&!sheet.open&&!destinations.open});
-const screenView=screenMode(touchControls,$('full'),$('screenMode'),announce,away);
 function clearInputs(){
   title.cancel();
   stick.clear();
@@ -223,7 +222,8 @@ function show(type){
     (s.body?'':' Left thumb · Tap the action button or hold it to bail.'):'';
   $('thumbHelp').hidden=!touchControls.matches;
   $('changeSetup').hidden=info;
-  $('spot').textContent=locals[surfer].name+' · '+activeBreak().name+' · '+activeBreak().place;
+  $('spotName').textContent=locals[surfer].name+' · '+activeBreak().name;
+  $('spotPlace').textContent=' · '+activeBreak().place;
   if(!sheet.open)sheet.showModal();
   pages.open(type);
   $('heading').focus({preventScroll:true});
@@ -300,7 +300,7 @@ function press(code,key){
   inputs.set(code,key);
 }
 window.addEventListener('keydown',e=>{
-  if(e.altKey||e.metaKey||e.ctrlKey)return;
+  if(screenView.blocked||e.altKey||e.metaKey||e.ctrlKey)return;
   const code=e.key==='Enter'||e.code==='NumpadEnter'?'Enter':e.code;
   if(destinations.open)return;
   if(code==='KeyS'&&!e.repeat&&(sheet.open?!$('changeSetup').hidden:mode==='ready')){
@@ -364,6 +364,7 @@ function away(){
   clearInputs();
   if((mode==='play'||mode==='fall')&&!sheet.open&&!destinations.open)show('pause');
 }
+const screenView=screenMode(touchControls,$('full'),$('screenMode'),announce,away);
 window.onblur=away;
 document.addEventListener('visibilitychange',()=>{if(document.hidden)away()});
 const write=(id,value)=>{if($(id).textContent!==String(value))$(id).textContent=value};
@@ -508,9 +509,9 @@ function hud(){
 function frame(now){
   const dt=clamp((now-last)/1000,0,.25);last=now;
   if(now>notice)$('status').hidden=true;
-  if(!destinations.open&&(!sheet.open||dirty)){
+  if(!destinations.open&&((!sheet.open&&!screenView.blocked)||dirty)){
     const frameStart=begin();
-    const tick=sheet.open?0:dt;
+    const tick=sheet.open||screenView.blocked?0:dt;
     let wet=false;
     if(mode==='ready'){
       const step=begin();
@@ -570,7 +571,7 @@ function frame(now){
       }
     }
     sound.update({underwater:wet,speed:s.speed/20,barrel:wet||s.covered?1:clamp(1-s.pocket/16)*s.developed*.55,
-      carve:Math.abs(s.va),danger:s.risk,t:fall?.time??s.t,paused:sheet.open});
+      carve:Math.abs(s.va),danger:s.risk,t:fall?.time??s.t,paused:sheet.open||screenView.blocked});
     dirty=false;
     $('loading').hidden=true;
     finishTiming('frame.cpu',frameStart);

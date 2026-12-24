@@ -1,3 +1,4 @@
+import {stepContact} from './contact.js';
 import {landAt} from './strait.js';
 // Player controls, catch and ride state. Translation is solved in dynamics.js.
 // Metres, seconds, radians. Coefficients are chosen for play, not calibrated.
@@ -47,6 +48,7 @@ export function makeRide(preview=false,board={turn:1,drag:1,paddle:1},launchStat
   const lead=startPlan?.lead||0,x0=startPlan?.x||0;
   const a=startPlan?.a??(open?0:preview ? .92 : (site.entry??2.26)-(body?.39:0)),thickness=waterline(board,0).deck;
   const s={board,body,bodyboard,float,sip:0,brake:0,lead,legacy,timeOfDay,heave:true,wantStand:preview&&!body,armed:false,grab:0,backside:false,
+    deckG:0,negativeTime:0,negativePeak:0,footGap:0,footSpeed:0,replant:0,replantRate:0,
     restTime:0,outside:false,completedAt:0,launch:0,landedAt:0,airTime:0,
     handedness:activeBreak().hand,shoreward:!!activeBreak().shoreward,target:courseLength(),t:1,travel:0,elapsed:0,distance:0,pocket:preview?5.65:9,a,va:0,
     height:preview?activeBreak().meters:7.3,developed:+preview,speed:preview?13.1:1.35,
@@ -219,8 +221,10 @@ function riseFree(s,dt){
     const avg=v.clone().addScaledVector(wing,.5*dt);avg.y-=.5*g*dt;
     s.wingForce=wing.length();s.wingSide=wingSide;s.apparent=apparent;
     s.work.wing=dt*avg.dot(wing);
+    stepContact(s,dt,wing.y,wing.y,s.elapsed+dt);
     p.addScaledVector(avg,dt);v.addScaledVector(wing,dt);v.y-=g*dt;
   }else{
+    stepContact(s,dt,0,0,s.elapsed+dt);
     p.addScaledVector(v,dt);p.y-=.5*g*dt*dt;v.y-=g*dt;
   }
   s.foilLift=s.foilWet=s.foilBank=s.tailDrag=s.limbDrag=0;
@@ -387,6 +391,7 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
 
 const arrow=(text,direction)=>direction>0?'← '+text:text+' →';
 function guidance(s,steer,power){
+  if(s.negativeTime>.35)return 'Losing contact · '+s.negativeTime.toFixed(1)+' s';
   if(s.float){
     if(s.outside)return riding(s)?'Floating clear':'Missed wave';
     if(s.brake>.5)return 'Dragging feet';

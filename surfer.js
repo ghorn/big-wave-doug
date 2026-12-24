@@ -762,15 +762,17 @@ export function createDoug(THREE,variant=0) {
     if(attach+sway>0) cord.push([i,attach,sway]);
   }
   let contactFade=0;
+  let footLift=0;
   function updateCord(ankle,knee,t,w){
     const cuff=ankle.clone().lerp(knee,.13).multiplyScalar(body.scale.x).sub(cuffRest);
+    cuff.y+=footLift;
     const bounce=.021*sin(5*t), drift=.075*sin(3.1*t);
     for(const [i,attach,sway] of cord) {
       leashAttr.setXYZ(i,rest[3*i]+cuff.x*attach,
         rest[3*i+1]+cuff.y*attach+bounce*sway,rest[3*i+2]+cuff.z*attach+drift*sway);
     }
     leashAttr.needsUpdate=true;
-    deckContact(Math.min(1,w*9));
+    deckContact(Math.min(1,w*9+footLift*18));
   }
   function deckContact(fade){
     if(fade!==contactFade) {
@@ -1052,7 +1054,8 @@ export function createDoug(THREE,variant=0) {
       hand.children[0].morphTargetInfluences[0]=0;
     }
   }
-  function update({t=0,crouch=.5,lean=0,balance=null,brace=0,trim=0,wipe=0,roll=0,pitch=0,stand=1,effort=0,stroke=0,grab=0,riding=false,turnInput=0,stance,sip=0,brake=0,glass}={}){
+  function update({t=0,separation=0,crouch=.5,lean=0,balance=null,brace=0,trim=0,wipe=0,roll=0,pitch=0,stand=1,effort=0,stroke=0,grab=0,riding=false,turnInput=0,stance,sip=0,brake=0,glass}={}){
+    body.position.y=footLift=separation;
     if(float)return lounge({V,X,Y,Z,rotation,boneBetween,smooth},rig,t,stroke,effort,turnInput,brake,sip,glass);
     if(swimmer)return swim(t,Math.max(0,Math.min(1,effort)),stroke,riding,turnInput);
     if(bodyboard)return boogie(t,Math.max(0,Math.min(1,effort)),stroke,turnInput,grab);
@@ -1141,7 +1144,7 @@ export function createDoug(THREE,variant=0) {
     // Rotate around the centre of mass as the board is thrown forward.
     const a=2.31*w;
     body.rotation.set(-.61*w,.33*w,-a);
-    body.position.set(1.26*w-.7*sin(a),.7*(1-cos(a))+.28*sin(PI*w)-1.61*w*w,.32*w);
+    body.position.set(1.26*w-.7*sin(a),separation+.7*(1-cos(a))+.28*sin(PI*w)-1.61*w*w,.32*w);
     board.rotation.set(-.67*w,-.57*w,-.54*w);
     board.position.set(.19*w,-.32*w*w,0);
     leash.visible=w<.17;

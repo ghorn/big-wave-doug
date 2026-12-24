@@ -1,3 +1,4 @@
+import {bankAngle} from './contact.js';
 import {breeze} from './breeze.js';
 import {transmissionView} from './transmission.js';
 import {drinkPose} from './refreshment.js';
@@ -95,9 +96,9 @@ export function poseRider(s,doug,stance){
   const bank=-Math.asin(clamp(side.y,-1,1));
   // Keep some rail clear of the slope. The weighted edge tips the deck
   // even during a skid, while the rider's mass follows the actual load.
-  const roll=.78*bank-.14*(s.edge||0)*s.stand-.11*s.lean;
+  const roll=bank-bankAngle(s,bank);
   group.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(f,normal,side));
-  group.rotateX(s.foil&&s.foilWet?-s.foilBank:roll-bank);
+  group.rotateX(roll-bank);
   if(s.foil&&s.foilWet)group.rotateZ(s.foilPitch||0);
   if(!s.body)group.translateY(s.foil?.07:(doug.rig?.hull.keel??.043));
   const balance=s.stand&&s.balance&&!s.kick?deckAxis(group,s.balance):null;
@@ -107,7 +108,11 @@ export function poseRider(s,doug,stance){
   // separates. This is pose only, with no change in trim or trajectory.
   const held=s.bailHold||0;
   const preload=smooth((held-.22)/.48)*(.32-.58*smooth((held-.72)/.28));
-  doug.update({t:s.t,lean:s.lean,balance,brace,trim,stance,crouch:.54+preload-.09*trim+.18*Math.abs(Math.asin(Math.sin(s.turn))),
+  const separation=s.footGap||0;
+  const reach=smooth(separation/.16)*s.stand;
+  const flex=Math.min(.42,(s.replant||0)/.305)*s.stand;
+  doug.update({t:s.t,lean:s.lean,balance,brace:Math.max(brace,reach),trim,stance,
+    separation,crouch:.54+preload+flex-.19*reach-.09*trim+.18*Math.abs(Math.asin(Math.sin(s.turn))),
     roll,pitch,stand:s.stand,grab:s.grab,sip:s.sip,glass:s.float?drinkPose(s,group):null,brake:s.brake,effort:s.effort,stroke:s.stroke,riding:!!s.caughtAt||s.gliding||s.stage==='preview',turnInput:s.edge||s.hand||0});
   return p;
 }

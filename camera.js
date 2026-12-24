@@ -23,7 +23,11 @@ function followAxis(rate,limit=Infinity){
 export function frameResult(camera,hand){
   if(typeof innerWidth==='undefined')return;
   const w=innerWidth,h=innerHeight,portrait=h>=w;
-  camera.setViewOffset(w,h,portrait?0:-.23*w*hand,portrait?.27*h:0,w,h);
+  // On a short phone the result actions move beside the stats. Keep
+  // the resting rider in the middle of the remaining view.
+  const panel=h<=300?clamp(410/w,.50,.65):h<=380?Math.max(.50,278/w):.50;
+  const offset=.23+.5*(panel-.50);
+  camera.setViewOffset(w,h,portrait?0:-offset*w*hand,portrait?.27*h:0,w,h);
 }
 // Two distances along the same sailing line. A small windward offset
 // leaves the patch of water straight ahead beside the sail. Follow yaw

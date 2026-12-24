@@ -17,9 +17,9 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/svg+xml" href="./logo.svg">
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./setup.css?v=f48082e8d3">
+  <link rel="stylesheet" href="./setup.css?v=237243ce1a">
   <link rel="stylesheet" href="./gps.css">
-  <link rel="stylesheet" href="./mobile.css?v=9080e96253">
+  <link rel="stylesheet" href="./mobile.css?v=449c097027">
   <link rel="manifest" href="./app.webmanifest">
   <link rel="apple-touch-icon" href="./icon-180.png">
   <meta name="mobile-web-app-capable" content="yes">
@@ -74,7 +74,6 @@
     <button class="round playing" id="pause" data-tip="Pause · P" aria-label="Pause ride"><svg><use href="#i-pause"/></svg></button>
   </nav>
   <div class="launch">
-    <div id="rotateHint"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="11" width="18" height="10" rx="2"/><path d="M10 3q9 0 11 6m-4-1 4 1 1-4M5 15v2"/></svg>Turn sideways for a wider view</div>
     <button class="menuChoice" id="openSetup" aria-haspopup="dialog" aria-controls="breaks" aria-keyshortcuts="S B">
       <span class="setupLabel"><svg aria-hidden="true"><use href="#i-setup"/></svg>Set up your ride</span>
       <span><strong id="surferName"></strong><small id="boardName"></small></span>
@@ -174,7 +173,7 @@
   </div>
   <dialog id="sheet" aria-labelledby="heading">
     <button class="round" id="close" aria-label="Close"><svg><use href="#i-close"/></svg></button>
-    <div class="eyebrow"><svg><use href="#i-wave"/></svg><span id="spot">Black’s Beach</span></div>
+    <div class="eyebrow"><svg><use href="#i-wave"/></svg><span id="spot"><span id="spotName"></span><span id="spotPlace"></span></span></div>
     <div class="sheetInfo">
     <h2 tabindex="-1" id="heading">How to play</h2>
     <p id="reading" hidden></p>
@@ -182,48 +181,48 @@
     <p id="aftermath" hidden></p>
     <div id="guide">
       <p id="thumbHelp"></p>
-      <div id="bodyHelp" hidden>
-        <div class="row"><kbd>↑</kbd><span><strong>Swim</strong> with the swell. Keep holding to glide at speed.</span></div>
-        <div class="row"><kbd>← →</kbd><span><strong>Turn</strong> across the face.</span></div>
-        <div class="row"><kbd>↓</kbd><span><strong>Tuck</strong> into a streamlined glide.</span></div>
-        <p>Brent rides prone with swim fins. Choose another surfer to use a board.</p>
+      <div class="guideRows">
+        <div id="bodyHelp" hidden>
+          <div class="row"><kbd>↑</kbd><span>Swim, then keep holding to glide.</span></div>
+          <div class="row"><kbd>← →</kbd><span>Steer across the face.</span></div>
+          <div class="row"><kbd>↓</kbd><span>Tuck for a streamlined glide.</span></div>
+        </div>
+        <div id="boogieHelp" hidden>
+          <div class="row"><kbd id="kickKey">↑</kbd><span>Kick with the swell.<span id="kickTiming"> Watch for Glide.</span></span></div>
+          <div class="row"><kbd>← →</kbd><span>Steer across the face.</span></div>
+          <div class="row"><kbd id="trimKey">↓</kbd><span>Shift back to lift the nose.</span></div>
+          <div class="row"><kbd id="gripKey">Space</kbd><span>Tap to grip or relax. Hold to bail.</span></div>
+        </div>
+        <div id="floatHelp" hidden>
+          <div class="row"><kbd id="floatKick">↑</kbd><span>Kick and paddle one-handed.</span></div>
+          <div class="row"><kbd>← →</kbd><span>Turn the lounger.</span></div>
+          <div class="row"><kbd id="floatBrake">↓</kbd><span>Drag your feet to slow down.</span></div>
+          <div class="row"><kbd id="floatSip">Space</kbd><span>Tap to sip your margarita. Hold to bail.</span></div>
+        </div>
+        <div id="towHelp" class="row" hidden><kbd id="towKey">Space</kbd><span>Tap, then lift to reset.</span></div>
+        <div id="wingHelp" hidden>
+          <div class="row"><kbd id="sheetKey">↓</kbd><span>Hold for power. Tap in rhythm to pump.</span></div>
+          <div class="row"><kbd id="easeKey">↑</kbd><span>Ease the wing to glide.</span></div>
+          <div class="row"><kbd id="flagKey">G</kbd><span>Flag to surf. Tap again to regrip.</span></div>
+          <div class="row"><kbd>← →</kbd><span>Carve across the wind to build speed.</span></div>
+        </div>
+        <div class="row"><kbd id="guidePower">↑</kbd><span id="powerHint"></span></div>
+        <div class="row"><kbd id="guideStance">Space</kbd><span id="stanceHint"></span></div>
+        <div class="row"><kbd id="guideCarve">←</kbd><span><strong id="guideFirst"></strong><span id="cueHint"></span></span></div>
+        <div class="row"><kbd id="guideDrop">→</kbd><span><strong id="guideOther"></strong><span id="guideTip"></span></span></div>
+        <div class="row"><kbd id="guideBack">↓</kbd><span>Brake. Add ↓ to cut hard or ↑ to carve wide.</span></div>
       </div>
-      <div id="boogieHelp" hidden>
-        <div class="row"><kbd id="kickKey">↑</kbd><span><strong>Kick</strong> with the swell.<span id="kickTiming"> Watch for the glide cue as the wave picks you up.</span></span></div>
-        <div class="row"><kbd>← →</kbd><span><strong>Steer</strong> across the face.</span></div>
-        <div class="row"><kbd id="trimKey">↓</kbd><span><strong>Shift back</strong> to lift the nose.</span></div>
-        <div class="row"><kbd id="gripKey">Space</kbd><span>Tap to <strong>grip the rails</strong>. Tap again to loosen your grip and kick freely. <strong>Hold to bail.</strong></span></div>
-        <p>Eleanor rides prone on her boogie board. Pick a different surfer for other gear.</p>
+      <div class="guideNotes">
+        <p id="foilHelp" hidden>Gold marks estimated foil stall speed. Aqua shows forward speed through water.</p>
+        <p><strong id="stanceInfo"></strong> Red shows your weight and blue shows your course.</p>
+        <p id="railHint">The gold bar shows rail pressure. Easing turn means you’re unloading the rail to avoid overload.</p>
+        <p id="draftHint">Turn downhill for speed as the board sinks. Hard landings can throw you off even when prone.</p>
+        <p id="openHint" hidden>The map arrow points downwind. The yarn shows apparent wind. Tap the wing gauge to switch views.</p>
+        <p>GPS colors show ground speed. The white arrow shows your heading and the ring marks launch.</p>
+        <p id="splitHint">To finish safely, lie down clear of the wave for three seconds.</p>
+        <p id="orbitHelp">Drag the title view to orbit. Pinch or scroll to zoom. Pan with two fingers or Shift-drag. Double-tap to reset.</p>
       </div>
-      <div id="floatHelp" hidden>
-        <div class="row"><kbd id="floatKick">↑</kbd><span>Hold to <strong>kick and paddle</strong> with your free hand.</span></div>
-        <div class="row"><kbd>← →</kbd><span><strong>Turn</strong> left or right.</span></div>
-        <div class="row"><kbd id="floatBrake">↓</kbd><span><strong>Brake</strong> by dragging your feet.</span></div>
-        <div class="row"><kbd id="floatSip">Space</kbd><span>Tap to <strong>sip</strong> your lime margarita. <strong>Hold to bail.</strong></span></div>
-      </div>
-      <div id="towHelp" class="row" hidden><kbd id="towKey">Space</kbd><span>Stay on the rope while the ski builds speed. Tap to <strong>release the tow</strong>. Let go before pressing again to change stance or holding to bail.</span></div>
-      <div id="wingHelp" hidden>
-        <div class="row"><kbd id="sheetKey">↓</kbd><span><strong>Sheet in</strong> for power. Tap repeatedly to pump the wing.</span></div>
-        <div class="row"><kbd id="easeKey">↑</kbd><span><strong>Ease out</strong> to reduce power and glide.</span></div>
-        <div class="row"><kbd id="flagKey">G</kbd><span><strong>Flag the wing</strong> to surf a swell downwind. Press again to power up and tack back upwind.</span></div>
-        <div class="row"><kbd>← →</kbd><span><strong>Carve</strong> across the wind to build speed. Turn gradually to stay on foil.</span></div>
-        <p>The <strong>WIND</strong> arrow on the map points downwind. The yarn streams with the <strong>apparent wind</strong> Doug feels as he moves. It droops in a lull.</p>
-      </div>
-      <div id="foilHelp" hidden><p>The aqua bar shows forward speed through water in knots. The gold mark estimates <strong>foil stall speed</strong>. Crossing the mark alone won’t cause a fall.</p></div>
-      <div class="row"><kbd id="guidePower">↑</kbd><span id="powerHint"></span></div>
-      <div class="row"><kbd id="guideStance">Space</kbd><span id="stanceHint">Tap to <strong>stand</strong> or <strong>get down</strong>. Tap in the air to grab the board. <strong>Hold to bail</strong> and let go of the board.</span></div>
-      <div class="row"><kbd id="guideCarve">←</kbd><span><strong id="guideFirst">Weight the left rail</strong><span id="cueHint"> at the cue. Release just before you reach your line.</span></span></div>
-      <div class="row"><kbd id="guideDrop">→</kbd><span><strong id="guideOther">Weight the right rail</strong><span id="guideTip"> to drop for speed or correct the turn.</span></span></div>
-      <div class="row"><kbd id="guideBack">↓</kbd><span><strong>Lean back</strong> to slow down on a straight line. Steer with ↓ for a hard cut, steer alone for a regular turn or hold ↑ for a wide arc that saves speed.</span></div>
-      <p><strong id="stanceInfo">Goofy, frontside.</strong> The red dot on the board shows where your weight is. The blue dot shows your course through the water.</p>
-      <p id="railHint">The gold bar shows rail pressure. <strong>Easing turn</strong> means Doug is unloading the rail to avoid a 3.6 g overload. You can still fall.</p>
-      <p id="draftHint"><strong>Draft</strong> is how deep the board sits. As the deck sinks, turn downhill for speed. Get down before you lose your balance. A hard landing can throw you off even when prone.</p>
-      <p id="openHint" hidden>Watch <strong>Upwind</strong> and <strong>Downwind</strong> to see your progress along the wind in knots. In calm air, the same display shows current.</p>
-      <p>Your GPS track shows speed over the ground by color. The white arrow shows your heading. The ring marks where you started.</p>
-      <p id="splitHint">Cross the timed split and keep riding. To finish safely, lie down clear of the wave for three seconds.</p>
-      <p id="orbitHelp"><strong>Title camera</strong> · Drag to look around. Pinch or scroll to zoom. Move two fingers together or Shift-drag to pan. Double-tap or double-click to reset.</p>
-      <p class="keys">A / D also steer · C camera · P pause · R restart<br>M sound · H help · B breaks · S surfers</p>
-      <p class="fine">Made for Uncle Doug. The swell, board dynamics, falls and reef impacts are approximations. The physics have not been validated.</p>
+      <p class="keys">A / D steer · C camera · P pause · R restart · M sound · H help · B breaks · S surfers</p>
     </div>
     <div id="result" hidden>
       <div><span>Distance</span><b id="endDist"></b></div>
@@ -231,11 +230,6 @@
       <div><span>Ride time</span><b id="endTime"></b></div>
     </div>
     <p id="record" hidden></p>
-    <div id="infoPages" hidden>
-      <button id="infoPrev" aria-label="Previous page"><svg><use href="#i-left"/></svg>Back</button>
-      <span id="infoNumber" aria-live="polite"></span>
-      <button id="infoNext" aria-label="Next page">Next<svg class="right"><use href="#i-left"/></svg></button>
-    </div>
     </div>
     <div class="sheetActions">
       <button class="cta" id="continue"><svg><use href="#i-play"/></svg><span>Resume</span></button>
@@ -286,20 +280,10 @@
         </div>
       </section>
       <section id="lineup" aria-labelledby="breakTitle" hidden>
-        <div class="pageTools">
-          <button id="castPrev" class="pageArrow" aria-label="Previous surfers"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
-          <div class="riderBio" aria-live="polite"><strong id="riderMeta"></strong><span id="riderQuip"></span></div>
-          <span id="castPage" class="pageReadout" aria-live="polite"></span>
-          <button id="castNext" class="pageArrow" aria-label="Next surfers"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
-        </div>
+        <div class="riderBio" aria-live="polite"><strong id="riderMeta"></strong><span id="riderQuip"></span></div>
         <div class="cast"></div>
       </section>
       <section id="spots" aria-labelledby="breakTitle" hidden>
-        <div class="pageTools">
-          <button id="surfPrev" class="pageArrow" aria-label="Previous breaks"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
-          <span id="surfPage" class="pageReadout" aria-live="polite"></span>
-          <button id="surfNext" class="pageArrow" aria-label="Next breaks"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
-        </div>
         <div id="destinations" role="group" aria-label="Surf breaks"></div>
         <div id="openWater" role="group" aria-label="Open water"></div>
       </section>
@@ -356,10 +340,7 @@
         </div>
       </section>
       <section id="weatherBlock" aria-labelledby="breakTitle" hidden>
-        <div class="weatherHeader">
-          <label for="weatherPreset">Conditions</label>
-          <select id="weatherPreset"></select>
-        </div>
+        <div id="weatherPresets" role="group" aria-label="Weather presets"></div>
         <div id="weatherControls"></div>
       </section>
     </div>
@@ -370,10 +351,21 @@
       <button id="confirmBreak" class="cta"><span id="breakAction"><span id="rideName"></span></span><kbd><svg><use href="#i-return"/></svg></kbd></button>
     </footer>
   </dialog>
+  <dialog id="turnDevice" aria-labelledby="turnTitle" aria-describedby="turnHelp">
+    <img src="./logo.svg" alt="Big Wave Doug">
+    <svg class="turnIcon" viewBox="0 0 104 94" aria-hidden="true">
+      <path d="M21 29Q29 9 55 9m-8-7 9 7-8 7"/>
+      <g><rect x="18" y="33" width="68" height="38" rx="7"/>
+        <path d="M77 46v12M29 58q8 3 14-6t17-4q-8-1-6 7t13 3"/></g>
+    </svg>
+    <h2 id="turnTitle">Turn sideways</h2>
+    <p id="turnHelp">Big Wave Doug plays in landscape. If the screen stays upright, turn off rotation lock.</p>
+    <button type="button" class="cta" id="turnFull" hidden><svg aria-hidden="true"><use href="#i-expand"/></svg>Full screen</button>
+  </dialog>
   <div id="loading"><svg><use href="#i-wave"/></svg><div>Setting up the wave…</div></div>
 </main>
 <script src="./sound.js"></script>
-<script type="importmap">{"imports":{"./bail.js":"./bail.js?v=145030be8b","./balance.js":"./balance.js?v=bc402ba507","./bathymetry.js":"./bathymetry.js?v=f3dfd19dbd","./bay-coast.js":"./bay-coast.js?v=26f1e48e01","./break-picker.js":"./break-picker.js?v=c64147e780","./breaks.js":"./breaks.js?v=97a17e10f5","./breeze.js":"./breeze.js?v=a4025812bb","./camera.js":"./camera.js?v=0e5c94e92f","./cause.js":"./cause.js?v=fd87a1ec0f","./coast.js":"./coast.js?v=b48dd117a8","./conditions.js":"./conditions.js?v=33d52571fe","./crest.js":"./crest.js?v=5d412348b7","./daylight.js":"./daylight.js?v=1dcf2a317f","./display.js":"./display.js?v=90191fb8be","./draft.js":"./draft.js?v=43b80d3987","./dynamics.js":"./dynamics.js?v=d769066e38","./eddies.js":"./eddies.js?v=3852ae5484","./equipment.js":"./equipment.js?v=a7a4bc7b30","./fall.js":"./fall.js?v=018787d125","./flock.js":"./flock.js?v=e7c83bc32e","./foam.js":"./foam.js?v=7a7cfc22c5","./foil.js":"./foil.js?v=3d8982ab56","./gear-art.js":"./gear-art.js?v=1238097044","./golden-gate.js":"./golden-gate.js?v=5f90eb817f","./gps.js":"./gps.js?v=bf03506af6","./heave.js":"./heave.js?v=a62d5b3cfe","./hull.js":"./hull.js?v=85b2688c65","./impact.js":"./impact.js?v=44a4ba0eaf","./jets.js":"./jets.js?v=828eef53eb","./lineup.js":"./lineup.js?v=40e7b838a4","./loose-board.js":"./loose-board.js?v=70c6fb548a","./native.js":"./native.js?v=c40de3d763","./offshore.js":"./offshore.js?v=76a1728183","./pilot.js":"./pilot.js?v=cd5e5cb09e","./plunge.js":"./plunge.js?v=ea3ecd92d4","./poolside.js":"./poolside.js?v=f68fddc05f","./power.js":"./power.js?v=df89076b81","./ragdoll.js":"./ragdoll.js?v=6b9891dd78","./rear.js":"./rear.js?v=9c2dde3ae7","./reef.js":"./reef.js?v=414a97a646","./refreshment.js":"./refreshment.js?v=ed9f6e34b7","./ride.js":"./ride.js?v=a4baac142e","./sea.js":"./sea.js?v=70a215d269","./shape.js":"./shape.js?v=5c1b84269f","./sheet-pages.js":"./sheet-pages.js?v=1de4c7f1e4","./spill.js":"./spill.js?v=2a813be186","./splash.js":"./splash.js?v=b0e2a827a5","./spray-state.js":"./spray-state.js?v=29b5dbc813","./spray.js":"./spray.js?v=7adba5317e","./steering.js":"./steering.js?v=fde071c4d3","./strait.js":"./strait.js?v=cb0f5c160f","./surfer.js":"./surfer.js?v=aec9b515db","./swell.js":"./swell.js?v=72d8c0b895","./swimmer.js":"./swimmer.js?v=a6052d5094","./title-camera.js":"./title-camera.js?v=4354758dbb","./touch.js":"./touch.js?v=95301e56ce","./trace.js":"./trace.js?v=f57c0a71a6","./traffic.js":"./traffic.js?v=1d666c461f","./transmission.js":"./transmission.js?v=2a3adef14d","./wake.js":"./wake.js?v=74af8b5e1c","./wash.js":"./wash.js?v=e1e9d445ba","./whitewater.js":"./whitewater.js?v=4a7fb4c594","./wind-art.js":"./wind-art.js?v=db96528279"}}</script>
-<script type="module" src="./game.js?v=3d24b3cb7c"></script>
+<script type="importmap">{"imports":{"./bail.js":"./bail.js?v=145030be8b","./balance.js":"./balance.js?v=bc402ba507","./bathymetry.js":"./bathymetry.js?v=f3dfd19dbd","./bay-coast.js":"./bay-coast.js?v=26f1e48e01","./break-picker.js":"./break-picker.js?v=8792c2024f","./breaks.js":"./breaks.js?v=97a17e10f5","./breeze.js":"./breeze.js?v=a4025812bb","./camera.js":"./camera.js?v=97c98a2ae8","./cause.js":"./cause.js?v=687f9dbe57","./coast.js":"./coast.js?v=b48dd117a8","./conditions.js":"./conditions.js?v=33d52571fe","./contact.js":"./contact.js?v=49049f0e3d","./crest.js":"./crest.js?v=5d412348b7","./daylight.js":"./daylight.js?v=1dcf2a317f","./display.js":"./display.js?v=f7a5fe6cd2","./draft.js":"./draft.js?v=5f871b6b69","./dynamics.js":"./dynamics.js?v=d769066e38","./eddies.js":"./eddies.js?v=3852ae5484","./equipment.js":"./equipment.js?v=a7a4bc7b30","./fall.js":"./fall.js?v=9dcd291b1e","./flock.js":"./flock.js?v=e7c83bc32e","./foam.js":"./foam.js?v=7a7cfc22c5","./foil.js":"./foil.js?v=3d8982ab56","./gear-art.js":"./gear-art.js?v=1238097044","./golden-gate.js":"./golden-gate.js?v=5f90eb817f","./gps.js":"./gps.js?v=bf03506af6","./heave.js":"./heave.js?v=244d08a862","./hull.js":"./hull.js?v=85b2688c65","./impact.js":"./impact.js?v=44a4ba0eaf","./jets.js":"./jets.js?v=828eef53eb","./lineup.js":"./lineup.js?v=40e7b838a4","./loose-board.js":"./loose-board.js?v=368f64aa4a","./native.js":"./native.js?v=c40de3d763","./offshore.js":"./offshore.js?v=76a1728183","./pilot.js":"./pilot.js?v=cd5e5cb09e","./plunge.js":"./plunge.js?v=ea3ecd92d4","./poolside.js":"./poolside.js?v=f68fddc05f","./power.js":"./power.js?v=df89076b81","./ragdoll.js":"./ragdoll.js?v=6b9891dd78","./rear.js":"./rear.js?v=9c2dde3ae7","./reef.js":"./reef.js?v=414a97a646","./refreshment.js":"./refreshment.js?v=ed9f6e34b7","./ride.js":"./ride.js?v=4fd0c4063e","./sea.js":"./sea.js?v=70a215d269","./shape.js":"./shape.js?v=5c1b84269f","./sheet-pages.js":"./sheet-pages.js?v=2a7f95bae4","./spill.js":"./spill.js?v=2a813be186","./splash.js":"./splash.js?v=b0e2a827a5","./spray-state.js":"./spray-state.js?v=29b5dbc813","./spray.js":"./spray.js?v=7adba5317e","./steering.js":"./steering.js?v=fde071c4d3","./strait.js":"./strait.js?v=cb0f5c160f","./surfer.js":"./surfer.js?v=ed5a638edc","./swell.js":"./swell.js?v=72d8c0b895","./swimmer.js":"./swimmer.js?v=a6052d5094","./title-camera.js":"./title-camera.js?v=4354758dbb","./touch.js":"./touch.js?v=06f0cfb13a","./trace.js":"./trace.js?v=d7cc4497a7","./traffic.js":"./traffic.js?v=1d666c461f","./transmission.js":"./transmission.js?v=2a3adef14d","./wake.js":"./wake.js?v=74af8b5e1c","./wash.js":"./wash.js?v=e1e9d445ba","./whitewater.js":"./whitewater.js?v=4a7fb4c594","./wind-art.js":"./wind-art.js?v=db96528279"}}</script>
+<script type="module" src="./game.js?v=83ce26ecc3"></script>
 </body>
 </html>

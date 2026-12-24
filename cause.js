@@ -38,6 +38,9 @@ function reading(value,limit,unit,digits,label){
 export function explain(s){
   const {cause:c,end}=s;
   const result=(heading,metric,summary)=>({heading,metric,summary});
+  if(c.kind==='separated')return result('Lost contact with the board',
+    c.value.toFixed(2)+' s of negative load · '+c.minimum.toFixed(2)+' g peak',
+    'You were pulled off the deck for a full second. Ease the turn before the crest.');
   if(c.kind==='land')return result(c.place,'Reached land at '+mph(c.value),'Your route reached the shoreline or a bridge pier.');
   if(s.float){
     if(c.kind==='bail')return result('Bailed out','Pushed off at '+c.t.toFixed(2)+' s','You pushed off the lounge. With no leash, it drifts away.');

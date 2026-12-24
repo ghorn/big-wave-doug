@@ -1,5 +1,5 @@
 #stick{display:contents}
-.stickTrack,.stickGrip,#rotateHint{display:none}
+.stickTrack,.stickGrip{display:none}
 @media(pointer:coarse){
   :root{
     --ls:max(16px,calc(env(safe-area-inset-left) + 8px));
@@ -165,9 +165,6 @@
   :root{--dial:clamp(139px,42vw,190px)}
   .launch{left:50%;right:auto;transform:translateX(-50%);bottom:max(var(--bs),5dvh)}
   .brand{top:calc(var(--ts) + 58px);left:6vw}
-  #rotateHint{justify-self:center;display:flex;align-items:center;gap:7px;font-size:13px;
-    background:#06243fcc;border:1px solid #c9edff55;border-radius:24px;padding:5px 12px}
-  #rotateHint svg{width:20px;height:20px;stroke:#85ede6}
   body[data-mode=play] .ridePanel{top:calc(var(--ts) + 51px)}
   body[data-mode=play] .stats{width:min(64vw,360px);min-width:0;padding-inline:8px}
   .rideIdentity{font-size:12px;padding-inline:4px}
@@ -240,28 +237,14 @@ body[data-mode=ready] #status{top:var(--ts,4vh);bottom:auto;max-width:36vw;font-
 @media(pointer:coarse) and (orientation:portrait) and (max-height:620px){
   .brand{top:var(--ts);left:var(--ls)}
   .brand img{width:clamp(60px,calc(100vw - var(--ls) - var(--rs) - 202px),145px)}
-  #rotateHint{display:none}
 }
 @media(pointer:coarse) and (max-height:620px) and (max-width:600px){
   body[data-mode=ready] #status{top:calc(var(--ts) + 45px);right:var(--rs);left:auto;bottom:auto;
     transform:none;width:max-content;max-width:42vw;padding:4px 6px;font-size:12px}
 }
 
-/* Keep the actions in reach while paging through instructions or a long result. */
+/* Ride cards always fit one screen. */
 #sheet[open][data-card]{touch-action:none;overflow:hidden}
-#sheet .folded{display:none!important}
-#infoPages{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:6px;
-  font-size:13px;font-variant-numeric:tabular-nums;color:#ccdeef}
-#infoPages button{gap:4px;border:1px solid #85e7ed66;color:#9affee;background:#164760;border-radius:12px;
-  min-height:40px;padding:5px 11px;font-size:14px}
-#infoPages button:disabled{opacity:.42;cursor:default}
-#infoPages svg{width:17px;height:17px}
-#sheet[data-card=help] #guide .row kbd{min-width:44px;height:auto;min-height:30px;padding:5px 8px}
-#sheet[data-card=help] #guide .row{line-height:1.34}
-#sheet[data-card=help] #guide .row span{min-width:0}
-#sheet[data-card=help] #guide p:only-child{margin:8px 0}
-#sheet[data-card=help] #guide p{margin:9px 0}
-#sheet[open][data-card=help]{width:min(600px,94vw)}
 @media(pointer:coarse),(max-height:590px){
   body #sheet[open][data-card]{
     inset:var(--ts,6px) var(--rs,8px) var(--bs,8px) var(--ls,8px);
@@ -275,7 +258,6 @@ body[data-mode=ready] #status{top:var(--ts,4vh);bottom:auto;max-width:36vw;font-
   body #sheet[open][data-card] .cta{padding:8px 12px;margin:9px 0 12px;font-size:17px}
   #sheet[data-card] #changeSetup{min-height:44px;font-size:15px;padding:5px}
   #sheet[data-card] .secondary{margin-top:6px}
-  body #sheet[open][data-card=help] #guide :is(p,.row){font-size:14px;line-height:1.31;margin:8px 0}
   body #sheet[open][data-card] #result{margin:6px 0 0;padding:8px 9px;gap:4px}
   body #sheet[open][data-card] #result b{font-size:17px}
   body #sheet[open][data-card] #result span{font-size:9px;letter-spacing:.5px}
@@ -305,7 +287,7 @@ body[data-mode=ready] #status{top:var(--ts,4vh);bottom:auto;max-width:36vw;font-
   body #sheet[open][data-card]:not([data-card=end]) .eyebrow{grid-column:1/-1}
   body #sheet[open][data-card]:not([data-card=end]) .sheetInfo{align-self:start}
   body #sheet[open][data-card] #heading{font-size:23px;margin-top:5px}
-  body #sheet[open][data-card=help] #guide :is(p,.row),body #sheet[open][data-card] :is(#summary,#reading,#aftermath,#record){
+  body #sheet[open][data-card] :is(#summary,#reading,#aftermath,#record){
     font-size:13px;line-height:1.26;margin:5px 0
   }
   body #sheet[open][data-card] .secondary button{font-size:13px;padding:5px 1px}
@@ -316,8 +298,6 @@ body[data-mode=ready] #status{top:var(--ts,4vh);bottom:auto;max-width:36vw;font-
   body #sheet[open][data-card] #heading{font-size:21px;margin:4px 0 0}
   body #sheet[open][data-card] #result{margin-top:4px;padding:5px 7px}
   body #sheet[open][data-card] .secondary button{min-height:34px}
-  #infoPages{margin-top:4px}
-  #infoPages button{min-height:34px;padding:4px 7px}
   body[data-mode=end] #sheet[open][data-card=end] .sheetActions{margin-top:5px}
   body[data-mode=end] #sheet[open][data-card=end] .sheetActions>button svg{display:none}
   body[data-mode=end] #sheet[open][data-card=end] #heading{font-size:19px;margin-top:3px}
@@ -386,17 +366,96 @@ body[data-mode=ready] #status{top:var(--ts,4vh);bottom:auto;max-width:36vw;font-
 
 /* One active layer, with a single way back from help. */
 body:has(dialog[open]) main>:is(nav,.launch,.brand,.controls,.ridePanel,.face,#gps,#bearing,#warning,#status,#skip){visibility:hidden}
-body #sheet[open][data-card=help]{display:flex;flex-direction:column;justify-content:flex-start}
-body #sheet[open][data-card=help] .sheetInfo{width:100%;display:flex;flex:1 0 auto;flex-direction:column}
-body #sheet[data-card=help] #infoPages{margin-top:auto;padding-top:5px}
-body #sheet[data-card=help] #guide p{margin:6px 0}
-body #sheet[data-card=help] #summary{margin-bottom:5px}
 body #sheet[open]:has(#close[hidden]) .eyebrow{margin-right:0}
-body #sheet[data-card=help] .eyebrow{flex-shrink:0}
-@media(orientation:landscape) and (max-height:590px){
-  body #sheet[open][data-card=help]{width: min(770px,96vw);padding:9px 14px}
+body #sheet[open][data-card=help]{
+  width:min(800px,96vw);padding:clamp(16px,3.2dvh,30px);
+  background:linear-gradient(145deg,#0b4056fa,#042239fc 75%);
+}
+body #sheet[open][data-card=help] #summary{margin:7px 0;color:#d5edf8}
+body #sheet[open][data-card=help] #thumbHelp{color:#9ef7ed;margin:5px 0}
+#guide .guideRows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0}
+#guide .guideRows>div:not(.row){display:grid;grid-template-columns:subgrid;grid-column:1/-1;gap:inherit}
+body #sheet[open][data-card=help] .guideRows .row{
+  margin:0;gap:10px;padding:9px 10px;line-height:1.28;font-size:15px;
+  background:#0e516474;border:1px solid #8bedff29;border-radius:12px;
+}
+#guide .row kbd{
+  flex:none;min-width:42px;color:#9bfff0;border:1px solid #62e5d074;background:#021f36b8;
+  white-space:nowrap;height:33px;padding:0 9px;font-size:15px;font-weight:800;
+}
+body #sheet[open][data-card=help] .guideNotes{display:grid;grid-template-columns:1fr 1fr;gap:7px 20px}
+body #sheet[open][data-card=help] .guideNotes p{margin:0;font-size:14px;line-height:1.32;color:#c1ddeb}
+body #sheet[open][data-card=help] #guide .keys{margin:14px 0 0;color:#ffcb61;font-size:13px;text-align:center}
+@media(max-height:680px),(max-width:700px){
+  body #sheet[open][data-card=help] :is(.guideNotes,.guideRows){gap:6px}
+  body #sheet[open][data-card=help] .guideRows .row{padding:6px 8px;font-size:14px;gap:7px}
+  body #sheet[open][data-card=help] .guideNotes p{font-size:13px}
+}
+@media(max-height:560px){
+  body #sheet[open][data-card=help]{padding:12px 16px}
+  body #sheet[open][data-card=help] .eyebrow{min-height:34px;margin-right:39px}
+  body #sheet[open][data-card=help] #heading{display:inline;font-size:22px}
+  body #sheet[open][data-card=help] #summary{display:inline;margin-left:10px;font-size:14px}
+  body #sheet[open][data-card=help] .guideRows{margin:9px 0 0}
+  body #sheet[open][data-card=help] .guideNotes{margin:9px 0 0}
+  body #sheet[open][data-card=help] .guideNotes p:not(#stanceInfo):not(#foilHelp):not(#openHint):not(#splitHint){display:none}
+}
+@media(max-height:440px){
+  body #sheet[open][data-card=help] .guideNotes{display:none}
+  body #sheet[open][data-card=help] #guide .keys{margin:5px 0 0;font-size:12px}
+  body #sheet[open][data-card=help] .guideRows .row{font-size:14px;padding:5px 7px}
+  #guide .row kbd{min-width:33px;font-size:13px;padding:0 6px;height:29px}
+}
+@media(max-height:345px){
+  body #sheet[open][data-card=help]{padding:7px 10px 10px}
+  body #sheet[open][data-card=help] .guideRows{gap:4px;margin-top:5px}
+  body #sheet[open][data-card=help] .guideRows .row{font-size:13px;padding:4px 6px;line-height:1.2}
+  body #sheet[open][data-card=help] #guide #thumbHelp{margin:2px 0;font-size:13px}
+  body #sheet[open][data-card=help] #summary{font-size:13px}
+}
+@media(max-height:300px){
+  body #sheet[open][data-card=help] #summary{display:none}
+  body #sheet[open][data-card=help] .eyebrow{min-height:30px}
+  body #sheet[open][data-card=help] #heading{font-size:18px}
+  body #sheet[open][data-card=help] #guide #thumbHelp{position:absolute;left:127px;top:36px}
+}
+@media(max-width:540px) and (max-height:345px){
+  body #sheet[open][data-card=help] .guideRows .row{padding:3px 5px;gap:5px}
+  body #sheet[open][data-card=help] #summary{display:none}
+  body #sheet[open][data-card=help] #guide #thumbHelp{position:absolute;left:126px;top:37px}
+  body #sheet[open][data-card=help] #heading{font-size:18px}
+}
+@media(max-width:480px) and (min-height:481px){
+  body #sheet[open][data-card=help] .guideRows{grid-template-columns:1fr}
+  body #sheet[open][data-card=help] .guideNotes{display:none}
 }
 
+#guide .guideRows:has(#wingHelp:not([hidden])) #towHelp{order:1}
+#guide .guideRows:has(#wingHelp:not([hidden])) .row:has(#guideStance){order:2}
+@media(max-height:380px),(max-width:710px) and (orientation:landscape){
+ body[data-mode=end] #sheet[open][data-card=end]:has(#guide[hidden]){width:min(450px,calc(max(50vw,278px) - var(--ls,8px)));padding:6px 9px}
+ body[data-mode=end] #sheet[open][data-card=end] :is(#summary,#reading,#aftermath,#record){margin:3px 0 0;line-height:1.17;font-size:12px}
+ body[data-mode=end] #sheet[open][data-card=end] .eyebrow{font-size:11px;min-height:20px}
+ body[data-mode=end] #sheet[open][data-card=end] #heading{font-size:19px;margin-top:2px}
+ body[data-mode=end] #sheet[open][data-card=end] #result{padding:4px 7px;margin-top:4px}
+ body[data-mode=end] #sheet[open][data-card=end] #result b{font-size:15px}
+ body[data-mode=end] #sheet[open][data-card=end] .sheetActions{gap:3px;margin-top:5px}
+ body[data-mode=end] #sheet[open][data-card=end] .sheetActions>button{min-height:35px;font-size:13px}
+ body[data-mode=end] #sheet[open][data-card=end] .secondary button{min-height:30px;font-size:12px;padding:3px}
+}
+@media(max-height:300px){
+ body #sheet[open][data-card=pause]{padding:5px 10px;grid-template-rows:auto auto}
+ body #sheet[open][data-card=pause] .cta{margin-top:0;padding:4px 6px;min-height:38px}
+ body[data-mode=end] #sheet[open][data-card=end]:has(#guide[hidden]){display:grid;grid-template-columns:minmax(0,1fr) 116px;grid-template-rows:auto 1fr;column-gap:8px;width:min(500px,calc(clamp(50vw,410px,65vw) - var(--ls,8px)))}
+ body[data-mode=end] #sheet[open][data-card=end] .sheetActions{display:flex;flex-direction:column;grid-column:2;grid-row:1/3;align-self:center}
+ body[data-mode=end] #sheet[open][data-card=end] .secondary{display:grid;grid-template-columns:1fr}
+ body[data-mode=end] #sheet[open][data-card=end] .eyebrow{grid-column:1}
+}
+/* Drop secondary text only when the actual content would push a
+   control out of view. The cause, reading and actions always remain. */
+#sheet[data-card=end][data-compact] #spotPlace,
+#sheet[data-card=end]:is([data-compact=record],[data-compact=tip]) #record,
+#sheet[data-card=end][data-compact=tip] #summary{display:none}
 /* Instruments share the trim row and don't intercept camera gestures. */
 #powerGauge{pointer-events:auto;touch-action:manipulation;padding:0 0 0 8px;border:0;border-left:1px solid #ffffff40;border-radius:0;background:none;display:block;box-shadow:none}
 #powerGauge canvas{display:block;position:static;inset:auto;width:154px;height:auto}
@@ -415,3 +474,31 @@ body:not([data-mode=play]) #gripForce,body:has(dialog[open]) #gripForce,#gripFor
   #powerGauge canvas{width:117px}
   #flag{padding-inline:6px}
 }
+
+/* Keep the physical scene behind the rotation cue. A native modal sits
+   above setup and pause even if rotation happened inside another dialog. */
+#turnDevice{
+  width:min(88vw,360px);padding:clamp(14px,3.5dvh,30px) 18px;
+  max-height:calc(100dvh - 16px);text-align:center;overflow:hidden;
+  background:linear-gradient(155deg,#104a5df5,#052339fa 65%);
+  border:1px solid #a1f3f77a;box-shadow:0 18px 48px #00101d66;
+}
+#turnDevice::backdrop{background:#001d3857;backdrop-filter:blur(3px)}
+#turnDevice img{display:block;margin:0 auto;width:min(39vw,150px,22dvh)}
+#turnDevice .turnIcon{width:min(28vw,100px,14dvh);height:auto;margin:clamp(8px,3dvh,25px) auto 0;
+  stroke-width:3.5;color:#97efe5}
+#turnDevice .turnIcon>path{stroke:#ffbd41}
+#turnDevice h2{font-size:clamp(21px,6.8vw,28px);margin:10px auto}
+#turnHelp{color:#d4edf7;font-size:clamp(13px,4vw,16px);max-width:29ch;margin:0 auto;text-wrap:balance}
+#turnDevice .cta{min-height:44px;margin:18px auto 5px;padding:10px 20px;font-size:17px}
+@media(prefers-reduced-motion:no-preference){
+  #turnDevice[open] .turnIcon g{transform-origin:52px 52px;animation:turn-device 2.7s ease-in-out infinite}
+  @keyframes turn-device{0%,12%{transform:rotate(-90deg)}47%,85%{transform:rotate(0deg)}100%{transform:rotate(-90deg)}}
+}
+@media(max-height:440px){
+  #turnDevice .turnIcon{margin-top:0}
+  #turnDevice img{display:none}
+  #turnDevice h2{margin:3px auto}
+  #turnDevice .cta{margin-top:8px}
+}
+@media(max-height:290px){#turnDevice .turnIcon{display:none}}

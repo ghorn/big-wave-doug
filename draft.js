@@ -5,6 +5,7 @@ import {wasm} from './native.js';
 // One scratch view shared by the force and midpoint calls. Each result is
 // consumed before sampling another point, including in steering forecasts.
 export const physics=new Float64Array(wasm.memory.buffer,wasm.physics_ptr(),80);
+export const boardMass=s=>s.float?3:s.bodyboard?1.5:6.8;
 export const riderMode=s=>s.body?1:s.bodyboard?2:s.float?3:0;
 const {max,abs,sqrt}=Math;
 export const mass=88,density=1025,g=9.81,balanceHeight=.76,rollInertia=.58;

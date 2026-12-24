@@ -152,7 +152,7 @@ function updateGear(site){
 
 export function makeBreakPicker({current,audition,onChange,temporaryRider=false}){
   const dialog=$('breaks'),confirm=$('confirmBreak'),close=$('cancelBreak');
-  const preset=$('weatherPreset');
+  const conditions=$('weatherPresets');
   const gears=[...dialog.querySelectorAll('[data-gear]')],launches=[...dialog.querySelectorAll('[data-launch]')];
   // Hold a draft for each spot during browsing. Cancel and Escape never
   // change the active ride, settings or persistent records.
@@ -162,7 +162,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
   const feedbackModes=[...dialog.querySelectorAll('[data-feedback]')];
   let initialFeedback,feedback;
   for(const b of feedbackModes)b.onclick=()=>{feedback=b.dataset.feedback;refresh()};
-  const lineup=makeLineup($('lineup'),i=>{audition(i);showRider();refresh()});
+  const lineup=makeLineup($('lineup'),i=>{audition(i);refresh()});
   // Special riders bring their own gear. Keep the underlying rig in
   // the draft so switching back to another rider restores it immediately.
   function fixedRig(index){
@@ -233,32 +233,11 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       feedback:feedback[0].toUpperCase()+feedback.slice(1)};
     for(const [id,button] of Object.entries(menus))button.querySelector('strong').textContent=values[id];
   }
-  const cast=[...dialog.querySelectorAll('.rider')];
   const surf=cards.filter((_,i)=>!breaks[i].open);
   const ocean=cards.filter((_,i)=>breaks[i].open);
-  const compact=matchMedia('(max-width:699px), (max-height:579px)');
-  const size=()=>compact.matches?4:8;
-  function paginate(name,items){
-    let page=0;
-    const prev=$(name+'Prev'),next=$(name+'Next'),readout=$(name+'Page');
-    function show(n,enabled=true){
-      const count=Math.ceil(items.length/size());
-      page=(n+count)%count;
-      items.forEach((card,i)=>{card.hidden=Math.floor(i/size())!==page});
-      prev.hidden=next.hidden=readout.hidden=!enabled||count===1;
-      readout.textContent=(page+1)+' / '+count;
-    }
-    prev.onclick=()=>show(page-1);
-    next.onclick=()=>show(page+1);
-    return (item,enabled)=>show(Math.floor(Math.max(0,items.indexOf(item))/size()),enabled);
-  }
-  const showCast=paginate('cast',cast),showSurf=paginate('surf',surf);
-  function showRider(){showCast(lineup.card)}
-  function showSpots(open=!!breaks[selected].open){
-    $('spots').querySelector('.pageTools').hidden=open||surf.length<=size();
+  function showSpots(open){
     $('destinations').hidden=open;
     $('openWater').hidden=!open;
-    showSurf(cards[selected],!open);
   }
   function spotFocus(){
     const group=page==='open'?ocean:surf;
@@ -279,11 +258,11 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     const singleChoice=['gear','launch','time','feedback'];
     $('gearPanel').hidden=!singleChoice.includes(name);
     for(const part of singleChoice)$(part+'Block').hidden=part!==name;
-    if(name==='surfer')showRider();
     if(!$('spots').hidden)showSpots(name==='open');
     refresh();
     const focus=root?(previous&&!previous.hidden?previous:menus.surfer):
-      name==='surfer'?lineup.card:!$('spots').hidden?spotFocus():name==='weather'?preset:
+      name==='surfer'?lineup.card:!$('spots').hidden?spotFocus():name==='weather'?
+        (conditions.querySelector('[aria-pressed=true]')||conditions.firstElementChild):
       $(name+'Set').querySelector('[aria-pressed=true]');
     if(!dialog.open)dialog.showModal();
     (focus||back).focus({preventScroll:true});
@@ -296,12 +275,6 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     if(page==='setup'||dialog.dataset.focus===page)return;
     e.preventDefault();back.click();
   };
-  compact.addEventListener('change',()=>{
-    if(!dialog.open)return;
-    const focused=document.activeElement;
-    showRider();showSpots(!$('openWater').hidden);
-    if(focused.hidden)(!$('spots').hidden?spotFocus():lineup.card).focus();
-  });
 
   function refresh(){
     const site=breaks[selected],rider=locals[lineup.index];
@@ -353,7 +326,9 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     $('setupGuide').textContent=gear==='foil'?'Build speed for lift. Ease into turns to keep flying.':
       site.shoreward?'Your split is measured toward shore.':'';
     if(site.open){
-      preset.value=String(weatherList.findIndex(p=>sameWeather(p.weather,weather)));
+      const match=weatherList.findIndex(p=>sameWeather(p.weather,weather));
+      for(const button of conditions.children)button.setAttribute('aria-pressed',String(+button.dataset.preset===match));
+      if(page==='weather')$('breakTitle').textContent=match<0?'Custom weather':'Weather';
       for(const [key,,,,,format] of sliders){
         const input=$('weather-'+key),value=format(weather[key]);
         input.value=weather[key];
@@ -369,8 +344,15 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     draft=drafts.get(selected);
     if(site.open){
       weatherList=presets(site);
-      const custom=new Option('Custom','-1');custom.disabled=true;
-      preset.replaceChildren(...weatherList.map((p,i)=>new Option(p.name,String(i))),custom);
+      conditions.replaceChildren(...weatherList.map(({name,weather},i)=>{
+        const button=document.createElement('button'),detail=document.createElement('small');
+        button.dataset.preset=i;
+        button.textContent=name;
+        detail.textContent=weather.wind+' kt · '+weather.waves+' m';
+        button.append(detail);
+        button.onclick=()=>{draft.weather={...weather};refresh()};
+        return button;
+      }));
     }
     cards.forEach((button,n)=>{
       button.setAttribute('aria-pressed',String(n===selected));
@@ -378,7 +360,6 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       button.querySelector('.courseMeters').textContent=spot.open?'Free ride':courseLength(spot)+' m';
       if(spot.open)button.querySelector('.vista b').textContent=drafts.get(n).weather.wind+' kt';
     });
-    showSpots();
     refresh();
   }
   for(const [key,label,min,max,step] of sliders){
@@ -388,7 +369,6 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     row.querySelector('input').oninput=e=>{draft.weather[key]=e.target.valueAsNumber;refresh()};
     $('weatherControls').append(row);
   }
-  preset.onchange=()=>{draft.weather={...weatherList[+preset.value].weather};refresh()};
   for(const b of gears)b.onclick=()=>{
     if(fixedRig(lineup.index)||draft.gear===b.dataset.gear)return;
     draft.gear=b.dataset.gear;
@@ -462,20 +442,19 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
   }
   close.onclick=()=>dialog.close();
   confirm.onclick=()=>apply();
-  // Keyboard selection is local to the focused group. Native ranges, the
-  // conditions menu and dialog cancellation retain their keys.
+  // Keyboard selection stays in the current group. Sliders retain their keys.
   dialog.onkeydown=e=>{
     e.stopPropagation();
     if(e.altKey||e.ctrlKey||e.metaKey)return;
     const key=e.code,enter=e.key==='Enter'||key==='NumpadEnter';
     const target=e.target;
-    if(target.matches('select')||(!enter&&target.matches('input[type=range]')))return;
+    if(!enter&&target.matches('input[type=range]'))return;
     if(key==='KeyB'||key==='KeyS'){
       e.preventDefault();
       panel(key==='KeyB'?(breaks[selected].open?'open':'break'):'surfer');
       return;
     }
-    if(target===close||target===confirm||target===back||target.matches('.pageArrow'))return;
+    if(target===close||target===confirm||target===back)return;
     if(target.matches('[data-menu]')){
       const dir=({ArrowLeft:-1,KeyA:-1,ArrowRight:1,KeyD:1,ArrowUp:-1,ArrowDown:1})[key];
       if(dir||key==='Home'||key==='End'){
@@ -486,7 +465,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       }
       return;
     }
-    const rider=target.closest('.rider'),group=target.closest('.segment');
+    const rider=target.closest('.rider'),group=target.closest('.segment,#weatherPresets');
     const dir=({ArrowLeft:-1,KeyA:-1,ArrowRight:1,KeyD:1,ArrowUp:-1,ArrowDown:1})[key];
     if(rider&&key==='ArrowUp'){
       e.preventDefault();

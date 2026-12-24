@@ -9,6 +9,7 @@ import {nearby,ARC} from './eddies.js';
 import {loadLimit,overload,rideGap} from './cause.js';
 import {rearPoint,rearChop,rearScale} from './rear.js';
 import {seaHeight} from './conditions.js';
+import {deckContact} from './contact.js';
 import {sampleImpact} from './impact.js';
 import {wasm,begin,end} from './native.js';
 import {waterline,loungeHull,loungeHalfLength} from './hull.js';
@@ -232,6 +233,7 @@ function integrate(s,start,dt){
   // Only the part of the rider still supported through the legs
   // demands a standing stance. The actual water force stays unchanged.
   sampleImpact(s,w,dt);
+  deckContact(s,w,across,dt);
   const legLoad=s.load*s.stand;
   if(legLoad>loadLimit*g&&!s.end){
     s.cause=overload(false,q.t+(s.lead||0),legLoad);

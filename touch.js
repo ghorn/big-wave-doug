@@ -50,10 +50,26 @@ export function makeStick(pad, {press,release,enabled}){
   return {clear,get steer(){return steer}};
 }
 
-// Fullscreen requires a user gesture. Never block a ride on an unavailable
-// browser API. Standalone launches use the web app manifest's orientation.
+// Fullscreen and orientation lock are requests. Only a wide viewport
+// confirms that either the OS or the player actually rotated the game.
 export function screenMode(touch,button,menuButton,announce,onExit){
   const root=document.documentElement;
+  const turn=document.getElementById('turnDevice'),turnFull=document.getElementById('turnFull');
+  const portrait=matchMedia('(orientation: portrait)');
+  // Some phones with a paired mouse report a fine primary pointer.
+  const handheld=()=>touch.matches||navigator.userAgentData?.mobile||
+    /iPhone|iPad|iPod|Android/.test(navigator.userAgent)||
+    (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  function checkOrientation(){
+    if(portrait.matches&&handheld()){
+      if(!turn.open){
+        onExit(); // pause first, then put the rotation cue above the current menu
+        turn.showModal();
+      }
+    }else if(turn.open)turn.close();
+  }
+  turn.oncancel=e=>e.preventDefault();
+  turnFull.onclick=()=>request(false);
   const fullscreen=()=>document.fullscreenElement||document.webkitFullscreenElement;
   const installed=()=>navigator.standalone||matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches&&!fullscreen();
   const enter=root.requestFullscreen||root.webkitRequestFullscreen;
@@ -65,7 +81,7 @@ export function screenMode(touch,button,menuButton,announce,onExit){
     locked=false;
   }
   async function landscape(id){
-    if(!touch.matches||!screen.orientation?.lock||id!==session||locked)return;
+    if(!handheld()||!screen.orientation?.lock||id!==session||locked)return;
     try{
       await screen.orientation.lock('landscape');
       locked=true;
@@ -80,10 +96,11 @@ export function screenMode(touch,button,menuButton,announce,onExit){
     button.setAttribute('aria-label',label);
     button.dataset.tip=menuButton.textContent=label;
     menuButton.hidden=button.hidden||!touch.matches;
+    turnFull.hidden=button.hidden||full;
     if(!full&&wasFull){
       session++;
       unlock();
-      if(playing&&touch.matches)onExit();
+      if(playing&&handheld())onExit();
     }
     wasFull=full;
   }
@@ -91,7 +108,10 @@ export function screenMode(touch,button,menuButton,announce,onExit){
     const id=++session;
     if(supported&&!fullscreen()&&!installed()){
       try{await enter.call(root,{navigationUI:'hide'})}
-      catch{if(!auto)announce('Full screen unavailable')}
+      catch{
+        if(turn.open)turnFull.hidden=true;
+        else if(!auto)announce('Full screen unavailable');
+      }
     }
     if(id===session)await landscape(id);
   }
@@ -107,18 +127,23 @@ export function screenMode(touch,button,menuButton,announce,onExit){
   for(const event of ['fullscreenchange','webkitfullscreenchange'])document.addEventListener(event,update);
   button.onclick=menuButton.onclick=()=>fullscreen()?leave():request(false);
   touch.addEventListener('change',update);
+  touch.addEventListener('change',checkOrientation);
+  portrait.addEventListener('change',checkOrientation);
   update();
+  checkOrientation();
+  if(installed()&&turn.open)landscape(session);
   return {
+    get blocked(){return turn.open},
     setup(){
-      if(!playing&&touch.matches&&!fullscreen())request(true);
+      if(!playing&&handheld()&&!fullscreen())request(true);
     },
     play(){
-      if(!playing&&touch.matches)request(true);
+      if(!playing&&handheld())request(true);
       playing=true;
     },
     quit(){
       playing=false;
-      if(touch.matches)leave();
+      if(handheld())leave();
     }
   };
 }
