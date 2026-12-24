@@ -9,6 +9,7 @@ import {activeBreak} from './breaks.js';
 import {seaHeight,seaSample,seaGrid,knot} from './conditions.js';
 import {wasm,begin,end} from './native.js';
 import {oceanNoise} from './sea.js';
+import {surfaceTile,surfaceLight} from './surface-light.js';
 import {paintBay} from './bay-coast.js';
 
 const {cos,sin,max,min,hypot,abs,PI,exp}=Math;
@@ -52,7 +53,7 @@ void main(){
   gl_FragColor=vec4(col+.01*noiseScreen(),1.);
 }`;
 
-const ocean=common+/* glsl */`
+const ocean=common+surfaceLight+/* glsl */`
 varying vec3 slope;
 uniform sampler2D trail;
 uniform vec2 board,direction;
@@ -82,10 +83,16 @@ void main(){
   vec3 wake=texture2D(trail,wakeUV).rgb;
   wake*=1.-smoothstep(.43,.5,max(abs(wakeUV.x-.5),abs(wakeUV.y-.5)));
   vec3 n=normalize(vec3(slope.x,1.,slope.y));
-  n.xz+=along*small.x+across*small.y*.8+((wake.r+wake.g)*.23)*(fleck.rg-.5);
-  n=normalize(n);
+  // The short waves have uniform drift here. A single continuously
+  // translated projection suffices on this non-overturning chart.
+  vec2 capillary=uv-along*(1.14*wind*clockT);
+  vec3 weights=planeWeights(n);
+  Skin skin=tangentSkin(projectedSkin(vec3(capillary.x,wp.y,capillary.y),weights),
+                        n,inversesqrt(dot(weights,weights)));
+  n.xz+=.82*(along*small.x+across*small.y*.8)+((wake.r+wake.g)*.23)*(fleck.rg-.5);
+  n=normalize(n-skin.gradient*(.02+.32*wind)*mix(.36,1.,near));
   vec3 r=reflect(-v,n);
-  float fres=pow(1.-sat(dot(n,v)),3.7);
+  float fres=waterFresnel(dot(n,v));
   float glint=max(0.,dot(r,sun));
   float shine=(pow(glint,42.)*.22+pow(glint,330.)*.64+pow(glint,1300.)*1.95)*(.73+.27*wind);
   vec3 deep=mix(vec3(.015,.169,.247),vec3(.006,.239,.411),maui);
@@ -115,7 +122,7 @@ void main(){
     float reflectance=max(road,tower)*step(0.,range)*smoothstep(-1.,5.,level)*(1.-smoothstep(160.,2300.,range));
     reflection=mix(reflection,lightTint()*vec3(.46,.145,.093),.8*reflectance);
   }
-  color=mix(seaLight(color),reflection,.072+.76*fres);
+  color=mix(seaLight(color),reflection,.069+.82*fres);
   color+=shine*lightTint()+lightTint()*.105*pow(glint,19.);
   color+=.17*(small.x+small.y);
   // The same local breaking fraction drives the water velocity and
@@ -127,7 +134,7 @@ void main(){
   float cap=fringe*(.6+.55*lace)+.34*spill+.15*wind*smoothstep(.55,.76,patches)*sat(height);
   color+=vec3(.08,.19,.21)*spill;
   float foam=cap+.82*wake.r+.64*wake.g;
-  float bubbles=.31*rip.x+.49*fleck.g+.20*b.x;
+  float bubbles=.21*rip.x+.35*fleck.g+.19*b.x+.25*skin.air.y;
   foam=smoothstep(.04,.94,foam*(.14+1.93*bubbles));
   color=mix(color,mistLight(vec3(.896,.985,1.))*(.60+.56*fleck.x+.16*bubbles),.98*foam);
   // Contact darkening drops away as the board flies. A broader shadow
@@ -361,8 +368,9 @@ export function offshore(scene){
   const panorama=new T.CanvasTexture(canvas);
   panorama.wrapS=T.RepeatWrapping;
   let site=null,gate=null;
+  const noise=oceanNoise();
   const uniforms={
-    panorama:{value:panorama},grain:{value:oceanNoise()},
+    panorama:{value:panorama},grain:{value:noise},skinTile:{value:surfaceTile(noise)},
     along:{value:new T.Vector2()},origin:{value:new T.Vector2()},
     board:{value:new T.Vector2()},direction:{value:new T.Vector2()},
     hour:{value:1},sun:{value:new T.Vector3()},clearance:{value:0},wing:{value:0},

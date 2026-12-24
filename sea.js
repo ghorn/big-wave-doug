@@ -1,3 +1,4 @@
+import {surfaceTile,surfaceLight,movingSkin,waveTransport} from './surface-light.js';
 import {transmission} from './transmission.js';
 import {wasm,begin,end} from './native.js';
 import {sprayState} from './spray-state.js';
@@ -143,8 +144,8 @@ void main() {
 }
 `;
 
-const oceanFrag = common + transmission + /*glsl*/`
-varying float vRearZ; varying vec2 vJet; varying vec3 vn;
+const oceanFrag = common + transmission + surfaceLight + movingSkin + /*glsl*/`
+varying vec4 vFlow; varying float vRearZ; varying vec2 vJet; varying vec3 vn;
 varying vec4 vField; varying vec2 vCap; varying vec3 vHit;
 uniform vec3 board;
 uniform float wash;
@@ -211,29 +212,36 @@ void main(){
     float front=smoothstep(-.15,.32,a);
     s=mix(surf.w-z,22.*a+3.*sin(a),front)-advance*time;
   }
-  // The shell is folded back on itself. Jet angle is not a metric
-  // coordinate on the offshore slope. Follow wind ripples on the actual
-  // world-space slope. Blend their radiance, not unrelated UVs.
-  float shoulder=smoothstep(.0,2.9,-vJet.x);
-  vec2 offshoreUV=vec2(x,z+shoreSpeed*(time-1.));
+  // Reserve the sheet chart for advected rafts. A folded surface has no
+  // single-valued height or arc coordinate across the nose and underside.
   vec2 uv=vec2(x,s)-drift*.83;
-  if(vJet.x<0.)uv=offshoreUV;
-  vec3 broad=texture2D(uNoise,uv*.019+vec2(.004,-.002)*time).rgb;
+  float shoulder=smoothstep(.0,2.9,-vJet.x);
+  vec3 geomN=dot(vn,vn)>.000001?normalize(vn):vec3(0.,-1.,0.);
+  vec3 uphill=vec3(0.,-geomN.z,geomN.y)/max(.001,length(geomN.yz));
+  vec3 world=vec3(x,vPos.y,vFlow.x+shoreSpeed*(time-1.));
+  vec3 dyeOffset=(drift.x*cross(geomN,uphill)+drift.y*uphill)*(1.-smoothstep(2.,2.95,a));
+  vec3 materialPoint=world-dyeOffset;
+  vec3 weights=planeWeights(geomN);
+  Skin skin=traceSkin(materialPoint,geomN,weights,vec3(0.,vFlow.yz),vFlow.w,time-1.);
+  // Deep colour varies on a much longer scale than capillary relief.
+  vec2 bulk=vec2(materialPoint.x+.19*materialPoint.y,.73*materialPoint.y-materialPoint.z);
+  vec3 broad=texture2D(uNoise,bulk*.019+vec2(.004,-.002)*time).rgb;
   vec2 bend=broad.xy-.5;
-  vec2 warped=uv+.61*bend;
-  vec3 chop=texture2D(uNoise,warped*vec2(.062,.044)+vec2(.012,.004)*time).rgb;
-  vec2 folded=warped+.17*(chop.rg-.5);
-  vec3 ripple=texture2D(uNoise,folded*vec2(.159,.14)-vec2(.055,.022)*time).rgb;
-  vec3 silk=texture2D(uNoise,folded*vec2(.118,.018)+.015*ripple.xy).rgb;
-  vec3 fleck=texture2D(uNoise,uv*vec2(.28,.19)+.008*chop.gr).rgb;
-  vec3 grain=texture2D(uNoise,vec2(.44*uv.x+.063*uv.y,.37*uv.y)+vec2(.011,-.023)*time).rgb;
+  vec3 chop=suspendedAir(uNoise,materialPoint+vec3(.28,-.43,.11)*time+
+                         vec3(bend,.0)*.44,weights);
+  vec2 folded=uv+.61*bend+.17*(chop.rg-.5);
+  vec3 grain=texture2D(uNoise,vec2(.39*bulk.x+.075*world.z,.23*world.y+.32*world.z)
+                      +.009*chop.gr+vec2(.011,-.023)*time).rgb;
+  vec3 ripple=vec3(skin.air,grain.b);
+  vec3 silk=vec3(.56*skin.air.x+.44*chop.r,chop.g,broad.b);
+  vec3 fleck=vec3(grain.r,skin.air.y,grain.g);
   float wind=dot(chop-vec3(.5),vec3(.62,.51,.37))+.25*(ripple.y-.5);
   float streak=dot(silk-vec3(.5),vec3(.6,.47,.28));
   float surface=mix(wind,streak,.26*wall);
   float detail=1.-smoothstep(13.,48.,dist);
   float perturb=(.65+offshore*1.07+.68*eddy+.49*surf.x)*(.46+.54*detail);
   perturb*=1.-.38*coastMix.x-.22*coastMix.w;
-  vec3 N=normalize(vn);
+  vec3 N=geomN;
   if(vJet.x<0.){
     // Long back rows cannot resolve the gradients of the short waves.
     // Differentiate rearChop (rear.js / sea.rs) in metres here instead
@@ -250,14 +258,8 @@ void main(){
     N=normalize(N-N.y*fade*vec3(dot(grad,kx),0.,dot(grad,kz)));
     perturb+=shoulder*(.68+.34*detail)*(.53+.47*broad.g);
   }
-  vec3 T=normalize(cross(N,vec3(1.,0.,0.)));
+  vec3 T=vec3(0.,N.z,-N.y)/max(.001,length(N.yz));
   vec3 B=cross(T,N);
-  // Shorter wind ripples cross the larger waves resolved on the mesh.
-  vec2 waves=vec2(.86,.37)*cos(dot(uv,vec2(5.32,2.20))-7.51*time)
-            +vec2(-.38,.74)*cos(dot(uv,vec2(-3.86,7.51))-9.10*time)
-            +vec2(.53,-.65)*cos(dot(uv,vec2(9.81,-12.2))-12.39*time);
-  vec2 slope=vec2(.176*surface+.085*(ripple.x-.5),.19*(chop.g-.5)+.16*(ripple.r-.5))
-    +.134*(fleck.rg-.5)+.035*waves+.15*(grain.gb-.5);
   // The rolled-back skin uses a different parameter from the face.
   // On the shoulder use the same offshore metre coordinate as rearA.
   float wakeY=mix(a-boardA,(board.z-vPos.z)/10.,backWake);
@@ -269,11 +271,13 @@ void main(){
   track*=sideMask;
   float wakeEnergy=max(track.r,track.g);
   N=normalize(N-.27*(B*crestSlope.x+T*crestSlope.y));
-  N=normalize(N+perturb*(B*slope.x+T*slope.y));
+  // Native winding points inward, hence a positive height derivative.
+  // Keep the wakes resolved even in sheltered, nearly glassy water.
+  N=normalize(N+perturb*(.40*skin.gradient+.076*(B*(chop.r-.5)+T*(chop.g-.5))));
   if (!gl_FrontFacing) N=-N;
   vec3 R=reflect(-V,N);
   float facing=sat(dot(N,V));
-  float fresnel=pow(1.-facing,3.1);
+  float fresnel=waterFresnel(facing);
   float spark=max(0.,dot(R,uSun));
   float facingSun=max(0.,dot(-V,uSun));
 
@@ -283,7 +287,7 @@ void main(){
   float over=depth*formation;
   float barrel=over*wall;
   float silver=smoothstep(.62,1.05,height+.09*wind);
-  float shafts=texture2D(uNoise,vec2(.061*uv.x+.009*uv.y,.011*uv.y)+bend*.009).r;
+  float shafts=.35*broad.g+.38*chop.r+.27*skin.air.x;
   float blue=.08+wall*.15+.14*lit+.33*height+.09*surface+.13*bend.x;
   float jade=smoothstep(.21,1.,height+.06*wind+.075*bend.x);
   vec3 water=mix(vec3(.007,.07,.182),vec3(.002,.45,.56),sat(blue));
@@ -317,22 +321,24 @@ void main(){
   float skyVisible=smoothstep(-.38,.34,R.z+.32*lit-.37*cover-.30*over);
   vec3 opposite=mix(vec3(.008,.105,.185),vec3(.10,.58,.60),smoothstep(-.38,.96,R.y+wind*.08));
   reflection=mix(opposite,reflection,.15+.85*skyVisible);
-  water=mix(water,reflection,(.06+.78*fresnel)*(.68+.32*skyVisible));
+  water=mix(water,reflection,(.047+.89*fresnel)*(.68+.32*skyVisible));
   water+=lightTint()*(.18*pow(spark,24.)+.61*pow(spark,142.)+2.6*pow(spark,1200.))*skyVisible*(1.-.70*wall);
   float sheen=max(0.,dot(R,normalize(vec3(.27,.65,.5))));
   water+=vec3(.73,1.,1.)*(.11*pow(sheen,32.)+.34*pow(sheen,410.))*(1.-.58*over);
   // Stretch bubble filaments with the resolved currents. Persistent
   // tracer density determines where the fine white foam collects.
-  vec3 lace=texture2D(uNoise,folded*vec2(.082,.067)+.023*ripple.gr).rgb;
+  vec3 lace=mix(texture2D(uNoise,folded*vec2(.082,.067)+.023*ripple.gr).rgb,
+                vec3(chop.b,skin.air.y,grain.b),.74*smoothstep(.08,1.76,a));
   float veins=1.-smoothstep(.006,.105,abs(lace.x-.5)+.015*fleck.g);
   float threads=smoothstep(.18,.47,streak+.11*wind);
   float broken=smoothstep(.39,.77,broad.r*.58+chop.r*.42+.38*eddy);
   float filament=veins*(.36*ripple.x+.8*fleck.r)*smoothstep(.23,.61,silk.g);
+  filament*=1.-.48*wall*(1.-eddy);
   water+=vec3(.43,.86,.76)*wall*((.28*threads+.21*filament)*(.3+broken)+.16*eddy);
   // Mottled silver air pockets in the moving green water.
   float glints=smoothstep(.58,.84,grain.g*.40+fleck.g*.32+ripple.g*.28);
   float froth=smoothstep(.32,.79,broad.r+.20*wind+.66*eddy);
-  float threadLight=smoothstep(.45,.74,silk.g*.56+ripple.y*.44);
+  float threadLight=smoothstep(.49,.77,silk.g*.56+ripple.y*.44);
   water+=vec3(.34,.63,.62)*(.14*threadLight+glints*(.28+.41*froth)+.10*(grain.g-.5))*face;
   // Differing suspended load and transmission. Contrast is strongest
   // where the lip shields the pocket, weakest in flat reflected light.
@@ -456,10 +462,10 @@ void main(){
   ${crestShading}
   if(shoulder>0.){
     // The back sees an open sky, with foam blown off the crest.
-    float windward=sat(N.y*.50+.43*max(0.,dot(N,uSun))+.3*surface);
+    float windward=sat(N.y*.50+.43*max(0.,dot(N,uSun))+.21*surface);
     vec3 lee=seaLight(mix(vec3(.008,.061,.126),vec3(.018,.29,.35),windward));
     vec3 mirror=mix(seaLight(vec3(.022,.132,.182)),skyR,smoothstep(-.26,.24,R.y));
-    lee=mix(lee,mirror,.12+.78*fresnel);
+    lee=mix(lee,mirror,.10+.87*fresnel);
     lee+=lightTint()*(.21*pow(spark,29.)+1.7*pow(spark,330.))+.064*(grain.b-.5);
     float sprayBack=smoothstep(.44,.75,.32*chop.g+.25*silk.b+.23*ripple.g+.2*grain.x);
     float spindrift=sat((1.-smoothstep(.1,11.,-vJet.x))*depth*(.34+1.23*sprayBack));
@@ -547,6 +553,7 @@ export function makeSea(scene,land){
   const trail=new T.DataTexture(path.data,SIZE,SIZE,T.RGBAFormat);
   trail.magFilter=T.LinearFilter;trail.minFilter=T.LinearFilter;
   let site=activeBreak().id;
+  const noise=oceanNoise();
   const uniforms={
     glassEye:{value:new T.Vector3()},glassImage:{value:null},glassStrength:{value:0},glassMatrix:{value:new T.Matrix4()},
     coastMix:{value:new T.Vector4()},advance:{value:0},
@@ -557,7 +564,7 @@ export function makeSea(scene,land){
     time:{value:0},travel:{value:0},shoreSpeed:{value:0},sprayFocus:{value:new T.Vector3()},lead:{value:0},board:{value:new T.Vector3()},
     trail:{value:trail},boardA:{value:0},backWake:{value:0},throughJet:{value:0},frameHeight:{value:720},kickOut:{value:0},boardAxis:{value:new T.Vector2()},wash:{value:0},formation:{value:1},reefSlab:{value:0},
     railWash:{value:new T.Vector3()},
-    uNoise:{value:oceanNoise()}, uSun:{value:new T.Vector3(-1,.17,.06).normalize()},
+    uNoise:{value:noise},skinTile:{value:surfaceTile(noise)}, uSun:{value:new T.Vector3(-1,.17,.06).normalize()},
     coast:{value:map},shoreHand:{value:activeBreak().hand}
   };
   const sky=new T.Mesh(new T.SphereGeometry(720,32,20),new T.ShaderMaterial({
@@ -570,6 +577,10 @@ export function makeSea(scene,land){
 
   const NX=wasm.sea_width()-1,NY=122;
   const geom=new T.PlaneGeometry(1,1,NX,NY+extraRows);
+  // One fetch per vertex, 5 KiB uploaded per frame for all 59k vertices.
+  const columns=new T.DataTexture(new Float32Array(wasm.memory.buffer,wasm.sea_skin(),4*(NX+1)),
+    NX+1,1,T.RGBAFormat,T.FloatType);
+  uniforms.columns={value:columns};
   // One breaking sea, one fixed Wasm allocation. Three reads the same
   // arrays after the batch, without an intermediate copy or per-point calls.
   const vertices=geom.attributes.position.count;
@@ -585,12 +596,14 @@ export function makeSea(scene,land){
   const material=new T.ShaderMaterial({uniforms,side:T.DoubleSide,
     vertexShader:`
       attribute vec2 jet; attribute vec4 field; attribute vec2 cap; attribute vec3 hit;
+      ${waveTransport}
       varying float vRearZ; varying vec2 vJet; varying vec3 vn; varying vec4 vField; varying vec2 vCap; varying vec3 vHit; varying vec3 vPos;
       void main(){
         vn=normal;
         // Non-plunging back rows carry a signed distance and wave-frame Z.
         vJet=vec2(jet.x,jet.x<0.?1.:jet.y);
-        vRearZ=jet.y;
+        transport(position,normal,field.x,jet.x);
+        vRearZ=jet.x<0.?jet.y:vFlow.x;
         vPos=position;
         vField=field;vCap=cap;vHit=hit;
         gl_Position=projectionMatrix*viewMatrix*vec4(vPos,1.);
@@ -665,6 +678,7 @@ export function makeSea(scene,land){
     const layers=waterState?.mesh;
     const count=wasm.sea_build(time,s.developed,spillFraction,region.meshPtr,region.offset,
       layers?.a||0,layers?.b||0,layers?.leftA||0,layers?.leftB||0,layers?.nx||0,layers?.f||0);
+    columns.needsUpdate=true;
     for(const attribute of buffers)attribute.needsUpdate=true;
     end('water.mesh',start);
     spill(s);

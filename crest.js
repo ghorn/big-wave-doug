@@ -19,22 +19,20 @@ if(vCap.x>0. && depth>.002) {
   vec2 winding=fall+vec2(1.01,1.16)*(pool.gr-.5)+.32*drift;
   winding.x+=.41*fallTime*(pool.b-.5);
   vec3 ribbons=texture2D(uNoise,winding*vec2(.037,.044)).rgb;
-  vec2 curlUV=winding+.30*(ribbons.rg-.5);
-  vec3 silkJet=texture2D(uNoise,mat2(.13,-.064,.055,.087)*curlUV).rgb;
-  vec3 spray=texture2D(uNoise,curlUV*vec2(.226,.149)+.011*silkJet.gb).rgb;
-  vec3 beads=texture2D(uNoise,curlUV*vec2(.482,.36)+.035*spray.gr).rgb;
+  // Retain the time-of-emission streaks in the body of the jet.
+  // Surface air, small ripples and reflections roll continuously across it.
+  vec3 tuft=vec3(skin.air,grain.b);
+  vec3 spray=texture2D(uNoise,(winding+.30*(ribbons.rg-.5))*vec2(.226,.149)+.011*tuft.gr).rgb;
   float tear=1.-smoothstep(.06,1.8,edge);
   float down=smoothstep(.26,1.4,fallTime);
-  float brine=.31*pool.r+.25*ribbons.g+.20*silkJet.g+.15*spray.r+.09*beads.b;
+  float brine=.22*pool.r+.18*ribbons.g+.31*tuft.r+.16*tuft.g+.13*spray.r;
   // Keep the connected water surface closed. The native parcel
   // emitter handles the droplets shed around this turbulent boundary.
-  float fingers=.33*silkJet.g+.31*ribbons.b+.21*spray.x+.15*beads.g;
-  vec2 bump=.13*(ribbons.gr-.5)+vec2(.166,.128)*(silkJet.gb-.5)+.074*(beads.rb-.5);
-  vec3 normal=normalize(vn+B*bump.x+T*bump.y);
-  if(!gl_FrontFacing)normal=-normal;
-  vec3 shine=reflect(-V,normal);
-  float spec=max(0.,dot(shine,uSun));
-  float rim=pow(1.-sat(dot(normal,V)),3.);
+  float fingers=.32*tuft.g+.31*ribbons.b+.21*spray.x+.16*grain.g;
+  vec3 normal=N;
+  vec3 shine=R;
+  float spec=spark;
+  float rim=fresnel;
   float key=sat(dot(normal,uSun));
   float glass=exp(-(.39+1.4*(1.-brine))*thick/max(.47,abs(dot(normal,V))));
   float cold=coastMix.y;
@@ -42,38 +40,21 @@ if(vCap.x>0. && depth>.002) {
   vec3 clear=mix(vec3(.08,.716,.721),vec3(.105,.46,.365),cold);
   vec3 body=mix(deep,clear,sat(.05+.89*glass+.35*(pool.g-.5)+.13*key));
   body+=vec3(.12,.28,.23)*(.42*key+glass)*(.25+.65*ribbons.r);
-  body*=.66+.23*normal.y+.28*key+.24*brine+.12*silkJet.g;
-  body=mix(body,mix(deep,sky(shine),smoothstep(-.32,.18,shine.y)),.061+.55*rim);
+  body*=.66+.23*normal.y+.28*key+.24*brine+.12*tuft.g;
+  body=mix(body,mix(deep,skyR,smoothstep(-.32,.18,shine.y)),.061+.55*rim);
   body=seaLight(body)+lightTint()*(.14*pow(spec,19.)+.88*pow(spec,256.));
   float outer=vJet.y;
   float frothing=brine+.13*(fingers-.48)+.14*tear+.055*plunging+.025*outer+.15*down+.08*down*(spray.g-.5)
                   +.035*eddy+.06*depth+.08*surf.y-.06*(1.-outer);
   float veil=smoothstep(.40,.84,frothing);
   float foamJet=smoothstep(.62,.85,frothing);
-  float laceJet=1.-smoothstep(.008,.08,abs(spray.r-.5)+.025*beads.r);
-  // All vertices on a rolled tip share a release time. Use a
-  // metric, three-axis foam field there so that a single streak
-  // cannot wrap all the way around the rounded cross-section.
-  vec3 adv=vec3(x-.51*time,vPos.y+2.31*time,z-1.68*time);
-  // Rotate all three projections together. Axis-aligned samples used
-  // to meet in a grid across the lower edge of the curling sheet.
-  mat3 eddyFrame=mat3(.36,.48,-.80, .80,-.60,0., .48,.64,.60);
-  adv=eddyFrame*adv;
-  vec3 direction=eddyFrame*vn;
-  vec3 wgt=direction*direction;
-  wgt=wgt*wgt;
-  wgt/=max(.001,wgt.x+wgt.y+wgt.z);
-  vec3 tuft=texture2D(uNoise,.087*adv.xy).rgb*wgt.z
-           +texture2D(uNoise,.087*adv.yz).rgb*wgt.x
-           +texture2D(uNoise,.087*adv.zx).rgb*wgt.y;
-  vec2 frothUV=vec2(x-.32*z,.69*vPos.y+.83*z)+vec2(-.16,.47)*time;
-  vec3 clots=texture2D(uNoise,.132*frothUV+.008*tuft.gr).rgb;
-  vec3 fizz=texture2D(uNoise,.27*vec2(x+.43*z,vPos.y-.31*z)+
-                       vec2(-.09,.41)*time+.012*tuft.rb).rgb;
+  float laceJet=1.-smoothstep(.008,.08,abs(spray.r-.5)+.025*grain.r);
+  vec3 clots=vec3(.63*tuft.r+.37*pool.g,ribbons.g,grain.r);
+  vec3 fizz=vec3(spray.g,.66*grain.g+.34*tuft.g,grain.b);
   float rollNoise=.29*tuft.g+.26*clots.g+.19*fizz.r+.13*tuft.b+.13*clots.b;
   float lather=.36*tuft.r+.27*clots.r+.18*fizz.g+.19*rollNoise;
   float bubble=smoothstep(.32,.68,lather+.41*(rollNoise-.50));
-  float air=sat(.16*veil+.24*foamJet+(.13*laceJet+.1*beads.g)*veil
+  float air=sat(.16*veil+.24*foamJet+(.13*laceJet+.1*grain.g)*veil
                 +.12*tear+.17*down+.25*outer+.61*(bubble-.5));
   float rough=sat(.24+.74*tear+.22*down+.22*outer);
   air=mix(air,sat(.13+.56*bubble+.32*(clots.b-.5)+.22*down+.11*tear),rough);
@@ -110,7 +91,11 @@ if(vCap.x>0. && depth>.002) {
     // fibres on the thin, scalloped nose where the sheet stretches.
     float under=sat(.64-.60*normal.y-.28*outer);
     hollow*=1.-.44*under;
-    hollow=mix(hollow,body,.055+.12*rim+.10*tear);
+    hollow=mix(hollow,body,.098+.16*rim+.11*tear);
+    // The inner face reflects the dark opposing wall. On the rim the
+    // reflected view opens to sky, giving a moving band at grazing angles.
+    vec3 reflected=mix(seaLight(deep)*.54,skyR,smoothstep(-.20,.30,shine.y)*sunlit);
+    hollow=mix(hollow,reflected,rim*(.24+.49*sunlit));
     float wisps=tear*smoothstep(.47,.74,lather+.33*(tuft.g-.5)+.2*(ribbons.g-.5));
     hollow+=seaLight(vec3(.06,.18,.145))*wisps;
     float scum=windFoam*(bubbly+.30*smoothstep(.58,.77,lather+.34*(rollNoise-.51)));

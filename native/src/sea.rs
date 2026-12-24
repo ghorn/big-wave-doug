@@ -111,7 +111,7 @@ impl Sampling {
 const LEN: usize = WIDTH * (LAST + 1 + EXTRA);
 
 // Static, single-renderer memory. Three.js keeps direct typed views of
-// these five planes. Never grow memory or alias these as writable inputs.
+// these planes. Never grow memory or alias these as writable inputs.
 struct Mesh {
     pos: [[f32; 3]; LEN],
     normal: [[f32; 3]; LEN],
@@ -119,9 +119,12 @@ struct Mesh {
     cap: [[f32; 2]; LEN],
     hit: [[f32; 3]; LEN],
     jet: [[f32; 2]; LEN],
-    // Source heights for the low-frequency shoulder normal only.
+    // Per-column offsets, jet speed relative to the crest and face height.
+    // The material can reconstruct shore coordinates without resampling shape.
+    skin: [[f32; 4]; WIDTH],
+    // Source coordinates for the low-frequency shoulder normal only.
     // Retain every original short ripple in the positions and contact data.
-    shoulder_y: [f32; BACK * WIDTH],
+    shoulder_yz: [[f32; 2]; BACK * WIDTH],
     contacts: [[f64; 5]; WIDTH],
 }
 static mut OUT: Mesh = Mesh {
@@ -131,7 +134,8 @@ static mut OUT: Mesh = Mesh {
     cap: [[0.; 2]; LEN],
     hit: [[0.; 3]; LEN],
     jet: [[0.; 2]; LEN],
-    shoulder_y: [0.; BACK * WIDTH],
+    skin: [[0.; 4]; WIDTH],
+    shoulder_yz: [[0.; 2]; BACK * WIDTH],
     contacts: [[0.; 5]; WIDTH],
 };
 
@@ -149,6 +153,7 @@ address!(sea_field, field);
 address!(sea_cap, cap);
 address!(sea_hit, hit);
 address!(sea_jet, jet);
+address!(sea_skin, skin);
 address!(sea_contacts, contacts);
 
 #[inline(always)]
@@ -580,6 +585,8 @@ impl Mesh {
         x: f64,
     ) {
         let (mut r, age) = crate::spray::section(x, false);
+        let launch = if spill { 0. } else { r.jet_slope() / sqrt(1.16 * r.h.max(0.1) / 9.81) };
+        self.skin[i] = [r.rz as f32, r.shift as f32, launch as f32, (2. * r.h) as f32];
         let front = if spill {
             crate::spray::spill_edge(&r, time, age).0
         } else {
@@ -808,7 +815,13 @@ impl Mesh {
             let (surface, _, carrier) = rear.shoulder_detail(z, age);
             let blend = smooth(l / (3.4 + 1.6 * r.shelf));
             let y = mix(last_y, surface, blend);
-            self.shoulder_y[(j - 1) * WIDTH + i] = mix(last_y, carrier, blend) as f32;
+            // Differentiate the carrier at the Z where it was sampled.
+            // Using last_z - l here extrudes the irregular, wind-blown
+            // rim across the whole back as long stripes in the reflection.
+            self.shoulder_yz[(j - 1) * WIDTH + i] = [
+                mix(last_y, carrier, blend) as f32,
+                mix(last_z - l, r.rz + r.shift + z, blend) as f32,
+            ];
             k += WIDTH;
             self.vertex(
                 k,
@@ -833,7 +846,7 @@ impl Mesh {
         let mut p = self.pos[k];
         const START: usize = LEN - BACK * WIDTH;
         if k >= START && self.jet[k][0] < 0. {
-            p[1] = self.shoulder_y[k - START];
+            [p[1], p[2]] = self.shoulder_yz[k - START];
         }
         p
     }
