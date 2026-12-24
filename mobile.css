@@ -68,6 +68,11 @@
     text-shadow:0 1px 5px #001324;transform:none;
   }
   body[data-mode=play] .controls #stick button.active,body[data-mode=play] .controls #stick button.active kbd{color:#ffcf5f}
+  /* Keep direction labels legible when the moving grip slides under them. */
+  #stick.tracking button{z-index:2}
+  #stick.tracking button>span{
+    position:relative;z-index:2;text-shadow:0 1px 3px #001629,0 0 4px #001629,0 0 7px #001629;
+  }
   #stick kbd{display:flex;height:18px;min-width:0}
   #stick kbd svg{width:21px;height:21px;stroke-width:3}
   #stick :is(#left,#right){top:34%;height:32%;width:29%}

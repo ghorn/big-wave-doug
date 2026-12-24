@@ -129,17 +129,18 @@ function updateGear(site){
   $('openHint').hidden=!site.open;
   $('sheetKey').textContent=touch?'Sheet in':'↓';
   $('easeKey').textContent=touch?'Ease':'↑';
-  $('guideBack').textContent=touch?'Back':'↓';
+  $('guideBack').textContent=touch?'Dig':'↓';
   $('cueHint').textContent=site.open?' to carve left.':' at the cue. Release just before you reach your line.';
   $('draftHint').hidden=$('splitHint').hidden=fixed||!!site.open;
   $('towHelp').hidden=!tow;
   $('wingHelp').hidden=!wing;
   $('foilHelp').hidden=gear!=='foil'&&!wing;
   for(const id of ['guidePower','guideBack','guideDrop','guideCarve'])$(id).parentElement.hidden=wing||fixed;
-  $('guidePower').textContent=touch?(paddle?'Paddle':'Forward'):'↑';
+  $('guidePower').textContent=touch?(paddle?'Paddle':'Drive'):'↑';
   $('guideStance').textContent=touch?(paddle?'Stand':'Get down'):'Space';
-  $('powerHint').innerHTML=(paddle?'<strong>Hold to paddle</strong> for about 4–7 seconds until the wave picks you up. Once standing, hold to ':'Hold to ')+
-    '<strong>lean forward</strong>. Release to center your weight.';
+  $('powerHint').innerHTML=(paddle?'<strong>Hold to paddle</strong> for about 4–7 seconds until the wave picks you up. Once standing, hold ':'Hold ')+
+    (touch?'<strong>Drive</strong> to shift forward and carry speed.':'to <strong>lean forward</strong>.')+
+    ' Release to center your weight.';
   $('stanceHint').innerHTML='Tap to <strong>stand</strong> or <strong>get down</strong>. '+
     (paddle?'Standing early ends your strokes. ':'')+(site.open?'':'Tap in the air to grab. ')+'<strong>Hold to bail.</strong>';
   if(site.open){

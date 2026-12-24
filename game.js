@@ -357,12 +357,18 @@ function hud(){
     b.id==='left'&&stick.steer>0||b.id==='right'&&stick.steer<0);
   $('bearing').classList.toggle('easing',s.assist<.95&&!s.end);
   const sailing=s.wing&&s.wantStand;
+  const touch=touchControls.matches;
+  const boardTrim=touch&&!s.float&&!s.body&&!s.bodyboard&&!s.wing;
+  const paddling=paddle||s.stage==='prone'||s.stage==='down'||mode==='ready'&&!s.tow;
+  const upper=s.float||s.bodyboard?'Kick':s.body?(s.gliding?'Glide':'Swim'):sailing?'Ease':paddling?'Paddle':boardTrim?'Drive':'Forward';
+  const lower=s.float?'Brake':s.body?'Glide':sailing?'Sheet in':boardTrim?'Dig':'Back';
   const aft=$('hard'),fore=$('pump');
   aft.classList.toggle('playing',!sailing);
-  if(aft.lastElementChild.textContent!==(s.float?'Brake':s.body?'Glide':sailing?'Sheet in':'Back'))aft.lastElementChild.textContent=s.float?'Brake':s.body?'Glide':sailing?'Sheet in':'Back';
+  write('action',upper);
+  if(aft.lastElementChild.textContent!==lower)aft.lastElementChild.textContent=lower;
   aft.title=s.float?'Drag your feet to slow down':s.body?'Streamline and glide':sailing?'Pull in the wing · Tap repeatedly to pump':'Shift weight onto the tail';
-  aft.setAttribute('aria-label',aft.title+' · ↓');
-  fore.setAttribute('aria-label',s.float||s.bodyboard?'Kick · ↑':s.body?'Swim, then glide at speed · ↑':sailing?'Ease wing · ↑':'Paddle or trim forward · ↑');
+  aft.setAttribute('aria-label',lower+' · '+aft.title+' · ↓');
+  fore.setAttribute('aria-label',upper+(s.body?' · Swim, then glide at speed':sailing?' wing':boardTrim&&!paddling?' · Shift weight forward':'')+' · ↑');
   $('trimPanel').hidden=mode!=='play'||!s.wing||!!s.rope;
   if(s.wing){
     const air=s.apparentVector;
@@ -379,7 +385,6 @@ function hud(){
     $('sheetBar').title='Sheet '+Math.round(100*s.sheeting)+'%';
     document.querySelector('#sheetBar i').style.width=(100*s.sheeting)+'%';
   }
-  write('action',s.float||s.bodyboard?'Kick':s.body?(s.gliding?'Glide':'Swim'):sailing?'Ease':paddle||s.stage==='prone'||s.stage==='down'||mode==='ready'&&!s.tow?'Paddle':'Forward');
   const charging=s.bailHold>.2;
   $('stance').hidden=!!s.body;
   const tap=s.float?'Sip':s.bodyboard?(s.hug?'Relax':'Grip'):s.rope?'Release tow':!up?'Stand':paddle?'Cancel':s.kick?'Grab':'Get down';
@@ -441,7 +446,6 @@ function hud(){
   $('marker').style.background=low?'#ff7941':'white';
   write('base',s.a<-.13?Math.round(runout(s.a,local))+' m out':'Base');
   $('warning').hidden=mode!=='play'||(!s.message&&!charging);
-  const touch=touchControls.matches;
   const kick=s.message.includes('Hold left to kick out');
   let tip=kick?(touch?'Hold Left alone to kick out':'Hold ← alone to kick out'):s.message;
   if(touch)tip=tip.replace('Space releases','Tap Release tow').replace('Hold ↑ to kick','Push ↑ to kick')
@@ -450,6 +454,7 @@ function hud(){
     .replace('Space to grab the board','Tap Grab').replace('Space to release the line','Tap Release tow')
     .replace('Space to release','Tap Release tow').replace('G to regrip','Tap Regrip').replace('G to flag','Tap Flag')
     .replace('↓ Sheet in · ↑ Ease · Tap ↓ to pump','Pull ↓ for power · Tap ↓ to pump');
+  if(boardTrim&&!paddling&&tip==='Lean forward for speed')tip='Drive ↑ to carry speed';
   if(charging)tip='Release to '+(tap==='Cancel'?'cancel pop-up':tap.toLowerCase())+' · Hold to bail';
   write('warning',tip);
   $('phase').hidden=mode!=='play';
