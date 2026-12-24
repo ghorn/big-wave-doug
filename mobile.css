@@ -574,3 +574,45 @@ body:not([data-mode=play]) #gripForce,body:has(dialog[open]) #gripForce,#gripFor
 @media(pointer:coarse) and (orientation:landscape) and (max-height:308px) and (max-width:570px){
   body[data-mode=play]:has(#trimPanel:not([hidden])) #gps[aria-expanded=true]{right:calc(var(--rs) + 184px)}
 }
+
+/* Debug field. No permanent addition to the playing controls. */
+#flowToggle{
+ float:right;gap:5px;padding:5px 10px;min-height:37px;margin:4px 0;
+ border:1px solid #8adbd4a3;border-radius:10px;background:#093149;
+ font-weight:700;font-size:14px;color:#d5faf6}
+#flowToggle svg{width:19px;height:19px}
+#flowToggle[aria-pressed=true]{background:#95f4ea;color:#042535}
+#flowToggle[aria-pressed=true]:after{content:"✓"}
+#sheet[data-card=pause] #result{clear:both}
+#flowKey{
+ position:fixed;left:50%;transform:translateX(-50%);top:var(--ts,3vh);
+ padding:6px 11px;display:grid;gap:3px;background:#031f36e0;border:1px solid #c9f8ff50;
+ color:white;border-radius:12px;pointer-events:none;text-align:center;font-size:13px;
+ line-height:1.2;font-weight:700;white-space:nowrap}
+#flowKey>span span{color:#bcdbe3;font-weight:500}
+.flowScale{display:flex;align-items:center;gap:5px;font-size:12px}
+.flowScale i{height:5px;flex:1;min-width:30px;border-radius:1em;background:linear-gradient(90deg,#54efff,#ffdc54)}
+.flowScale i:last-of-type{background:linear-gradient(90deg,#ffdc54,#ff543c)}
+.flowScale b:first-child{color:#54efff}
+.flowScale b:nth-child(3){color:#ffdc54}
+.flowScale b:last-child{color:#ff9c86}
+body:has(dialog[open]) #flowKey,body:is([data-mode=fall],[data-mode=end]) #flowKey{display:none}
+@media(min-width:900px) and (pointer:fine){
+ body[data-mode=play] #flowKey{left:60%;top:3vh}
+}
+@media(max-width:1240px),(pointer:coarse){
+ #flowKey{font-size:11px;padding:4px 8px;gap:1px}
+ .flowScale{font-size:10px}
+ .flowScale i{height:4px;min-width:20px}
+ #flowToggle{min-height:32px;font-size:12px;margin:0;padding:3px 7px}
+ #flowToggle svg{height:15px;width:15px}
+}
+@media(max-width:899px),(pointer:coarse){
+ body[data-mode=play] #flowKey{top:auto;bottom:max(6px,env(safe-area-inset-bottom))}
+ body[data-mode=play]:has(#flowKey:not([hidden])) #warning{bottom:calc(max(6px,env(safe-area-inset-bottom)) + 42px)}
+}
+@media(max-width:740px){
+ #flowKey>span span,#flowToggle svg{display:none}
+ .flowScale{gap:3px}
+ .flowScale i{min-width:16px}
+}

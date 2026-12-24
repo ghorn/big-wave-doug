@@ -80,6 +80,14 @@ export function makeLineup(el,onPick) {
     render.dispose();render.forceContextLoss();painted=true;
   }
   return {
+    describe(open,gear){
+      cards.forEach((card,i)=>{
+        const data=locals[i],fixed=data.body||data.bodyboard||data.float;
+        const detail=open&&!fixed?gear+' · '+data.feel:data.feel;
+        card.querySelector('small').textContent=detail;
+        card.setAttribute('aria-label',[data.name,data.spot,open&&!fixed?gear:data.board,data.feel].join(', '));
+      });
+    },
     prepare(i){portraits();highlight(i)},
     select,
     move(delta){select(selected+delta)},

@@ -117,6 +117,18 @@ export function screenMode(touch,button,menuButton,announce,onExit){
     button.dataset.tip=menuButton.textContent=label;
     menuButton.hidden=button.hidden||!touch.matches;
     turnFull.hidden=button.hidden||full;
+    if(full&&!wasFull){
+      // A deferred fullscreen entry can put the canvas above an already
+      // modal picker. Restore the dialog stack, including the rotate cue,
+      // without reopening setup or rebuilding any drafts.
+      const stack=[...document.querySelectorAll('dialog[open]')];
+      if(stack.length){
+        const focused=document.activeElement;
+        for(const dialog of [...stack].reverse())dialog.close();
+        for(const dialog of stack)dialog.showModal();
+        focused?.focus({preventScroll:true});
+      }
+    }
     if(!full&&wasFull){
       session++;
       unlock();

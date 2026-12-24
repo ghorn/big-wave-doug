@@ -94,6 +94,17 @@ if(surfer!==3)view.select(surfer);
 let s=makePilotRide(locals[surfer]),mode='ready',last=performance.now(),clock=0;
 const title=titleCamera(canvas,()=>mode==='ready'&&!sheet.open&&!destinations.open);
 let fall,dialog='',returnTo='',notice=0,dirty=true;
+// A diagnostic view only. Keep it for the session, without saving it as
+// a ride preference or touching the simulation clock when paused.
+const flowToggle=$('flowToggle');
+function setFlow(enabled){
+  view.setFlowVisible(enabled);
+  flowToggle.setAttribute('aria-pressed',String(enabled));
+  $('flowKey').hidden=!enabled;
+  dirty=true;
+}
+flowToggle.onclick=()=>setFlow($('flowKey').hidden);
+setFlow(link.searchParams.has('flow')&&link.searchParams.get('flow')!=='0');
 function openSetup(group,event){
   if(mode==='ready')screenView.setup();
   if(event?.currentTarget?.closest('.rideIdentity')){
@@ -205,6 +216,7 @@ function show(type){
     kicked&&s.end!=='rest'?'You cleared the lip and landed out back. ':'';
   $('summary').textContent=info?intro:split+landing+(!end?(s.open?'Your ride is paused.':'The wave is paused.'):cause?.summary||'You’re clear of the wave.');
   $('guide').hidden=!info;
+  flowToggle.hidden=type!=='pause';
   // Help has one way back. Pause and results already have explicit
   // Resume / Quit actions, so an extra close button would duplicate one.
   $('close').hidden=!info;
@@ -314,11 +326,16 @@ window.addEventListener('keydown',e=>{
   if(screenView.blocked||e.altKey||e.metaKey||e.ctrlKey)return;
   const code=e.key==='Enter'||e.code==='NumpadEnter'?'Enter':e.code;
   if(destinations.open)return;
+  if(code==='KeyV'){
+    e.preventDefault();
+    if(!e.repeat)setFlow($('flowKey').hidden);
+    return;
+  }
   if(code==='KeyS'&&!e.repeat&&(sheet.open?!$('changeSetup').hidden:mode==='ready')){
     e.preventDefault();openSetup('surfer');return;
   }
   if(code==='KeyB'&&!e.repeat&&(sheet.open?!$('changeSetup').hidden:mode==='ready')){
-    e.preventDefault();openSetup('break');return;
+    e.preventDefault();openSetup('location');return;
   }
   if(code==='KeyR'&&!e.repeat){e.preventDefault();reset();return}
   if(sheet.open){

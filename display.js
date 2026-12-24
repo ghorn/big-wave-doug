@@ -1,5 +1,6 @@
 import {bankAngle} from './contact.js';
 import {breeze} from './breeze.js';
+import {velocityField} from './velocity-field.js';
 import {transmissionView} from './transmission.js';
 import {drinkPose} from './refreshment.js';
 import {begin,end} from './native.js';
@@ -135,6 +136,18 @@ export function display(canvas) {
   scene.add(surfGroup,bayGroup);
   let bay;
   const sea=makeSea(surfGroup,land);
+  let flow,showFlow=false;
+  function setFlowVisible(visible){
+    showFlow=!!visible;
+    if(!showFlow)flow?.hide();
+  }
+  function updateFlow(s,p){
+    if(!showFlow)return;
+    if(s.stage==='preview'){flow?.hide();return}
+    const start=begin();
+    (flow??=velocityField(scene,sea.mesh)).update(s,camera,p);
+    end('water.velocity',start);
+  }
   const lineup=traffic(surfGroup,sea.mesh);
   const spray=makeSpraySystem(surfGroup,sea.uniforms,sea.waterAt),birds=seabirds(surfGroup);
   const gear=gearArt(scene,sea.mesh),windTracers=breeze(scene);
@@ -162,7 +175,9 @@ export function display(canvas) {
       const start=begin();
       bay.update(s,p,camera);
       end('water.open',start);
-      flock.update(s);return;
+      flock.update(s);
+      if(!hull)updateFlow(s,p);
+      return;
     }
     const waves=begin();
     sea.update(s,p,flip,s.body?null:hull);
@@ -171,7 +186,7 @@ export function display(canvas) {
     spray.update(s,canvas.height);
     end('spray.update',sprayStart);
     birds(s);
-    if(!hull)lineup(s,p,camera,canvas.height);
+    if(!hull){lineup(s,p,camera,canvas.height);updateFlow(s,p)}
   }
   const transmit=transmissionView(renderer,scene,sea);
   const follow=ridingCamera(camera);
@@ -194,10 +209,11 @@ export function display(canvas) {
       if(s.end==='rest'||s.end==='late')frameResult(camera,s.handedness);
     }
     if(!s.open)lineup(s,p,camera,canvas.height);
+    updateFlow(s,p);
     transmit(camera,doug.rig,s);
     const submit=begin();
     renderer.render(scene,camera);
     end('three.submit',submit);
   }
-  return {draw,resize,transmit,scene,reef,camera,get doug(){return doug},renderer,ocean,select};
+  return {draw,resize,setFlowVisible,transmit,scene,reef,camera,get doug(){return doug},renderer,ocean,select};
 }

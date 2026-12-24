@@ -141,7 +141,7 @@ export function hitch(s){
       speed:s.open?10.4:waveSpeed()+6.1,ramp:s.open?6.8:4.8};
   }else{
     const start=s.open?[0,3.6]:s.shoreward?[3.7,9]:[3.6,5.6];
-    const finish=s.open?[0,10.4]:s.shoreward?[6.2,21.7]:[14.8,8.6];
+    const finish=s.open?[0,10.4]:s.shoreward?[8,18.5]:[14.8,8.6];
     const [vx,vz]=start;
     const length=s.open?12:16;
     const angle=s.open?0:s.shoreward?.34:1.03;

@@ -22,7 +22,7 @@ export function presets(site){
   ];
 }
 export function defaultSetup(site=activeBreak()){
-  return {time:'sunset',gear:site.open?'wing':'surf',launch:site.open?'sail':site.id==='jaws'?'tow':'paddle',
+  return {time:'sunset',gear:site.open?'wing':'surf',launch:site.open?'sail':(site.id==='jaws'||site.shoreward)?'tow':'paddle',
     weather:site.open?presets(site)[0].weather:day('',site.id==='jaws'?24:20,site.meters,0,10,-15).weather};
 }
 // Special riders bring their own kit, including at open-water spots.

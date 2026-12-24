@@ -4,8 +4,8 @@
 export const breaks=[
   {id:'blacks',name:'Black’s Beach',place:'San Diego, USA',length:105,tag:'South Peak left',color:'#3cc7cf',meters:6.2,cue:1.4,
     width:5.8,rz:5.1,bank:.09,bowl:.32,pocket:.89,focus:14,fade:4.8,entry:2.35},
-  {id:'nazare',name:'Nazaré',place:'Nazaré, Portugal',length:210,tag:'Two-way peak',color:'#5eb7a8',meters:36.6,cue:1.25,
-    shoreward:true,advance:11.7,width:27.6,rz:27,bank:.115,bowl:1.74,pocket:.33,entry:2.48},
+  {id:'nazare',name:'Nazaré',place:'Nazaré, Portugal',length:210,tag:'Two-way peak',color:'#5eb7a8',meters:26.21,cue:1.25,
+    shoreward:true,advance:11.7,width:32,rz:27,bank:.145,bowl:2.0,pocket:.25,entry:2.48},
   {id:'mavericks',hand:-1,name:'Mavericks',place:'Half Moon Bay, USA',length:160,tag:'Heavy reef right',color:'#88b4d5',meters:16.1,cue:1.5,
     width:10.8,rz:10.7,bank:.18,bowl:1.7,pocket:.83,focus:18,fade:6,entry:2.36},
   {id:'wedge',name:'The Wedge',place:'Newport Beach, USA',length:60,tag:'Rebound left',color:'#538ee2',meters:8.6,cue:1.27,

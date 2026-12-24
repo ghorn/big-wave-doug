@@ -1,0 +1,661 @@
+// Travelling-wave section model. These site-dependent envelopes prescribe
+// the incoming swell. The impact layer evolves separately in water.rs.
+use crate::sea::Column;
+use crate::{cos, exp, sin, sqrt};
+use core::f64::consts::PI;
+fn sq(x: f64) -> f64 {
+    x * x
+}
+fn smooth(x: f64) -> f64 {
+    let x = x.clamp(0., 1.);
+    x * x * (3. - 2. * x)
+}
+fn fade(x: f64) -> f64 {
+    let x = x.clamp(0., 1.);
+    x * x * x * (10. + x * (6. * x - 15.))
+}
+#[derive(Clone, Copy)]
+pub struct Wave {
+    site: i32,
+    w: f64,
+    rz: f64,
+    bank: f64,
+    bowl: f64,
+    roll: f64,
+    focus: f64,
+    fade: f64,
+    pub preview: bool,
+    pub t: f64,
+    pub travel: f64,
+    pub pocket: f64,
+    pub height: f64,
+    pub dev: f64,
+}
+// Render state only. Physics and predictive contact probes receive an
+// independent Wave by value and never overwrite the renderer's clock.
+static mut WAVE: Wave = Wave {
+    site: 0,
+    w: 0.,
+    rz: 0.,
+    bank: 0.,
+    bowl: 0.,
+    roll: 0.,
+    focus: 0.,
+    fade: 0.,
+    preview: false,
+    t: 0.,
+    travel: 0.,
+    pocket: 0.,
+    height: 0.,
+    dev: 0.,
+};
+#[no_mangle]
+pub unsafe extern "C" fn spray_state(
+    site: i32,
+    w: f64,
+    rz: f64,
+    bank: f64,
+    bowl: f64,
+    roll: f64,
+    focus: f64,
+    fade: f64,
+    preview: bool,
+    t: f64,
+    travel: f64,
+    pocket: f64,
+    height: f64,
+    dev: f64,
+) {
+    WAVE = Wave {
+        site,
+        w,
+        rz,
+        bank,
+        bowl,
+        roll,
+        focus,
+        fade,
+        preview,
+        t,
+        travel,
+        pocket,
+        height,
+        dev,
+    };
+}
+// Index in breaks.js. Dimensions and profile coefficients come from JS.
+const BLACK: i32 = 0;
+const NAZ: i32 = 1;
+const MAV: i32 = 2;
+const WEDGE: i32 = 3;
+const PIPE: i32 = 4;
+const TAH: i32 = 5;
+const SWAMI: i32 = 6;
+const JAWS: i32 = 7;
+// Single peel history for JS, geometry and flight time queries. A group
+// accelerates from rest. The later corrections represent local refraction.
+#[no_mangle]
+pub extern "C" fn swell_front(site: i32, t: f64) -> f64 {
+    let offset = match site {
+        JAWS => 2.62,
+        MAV => 2.4,
+        _ => 1.9,
+    };
+    let f = ((t - offset) / 3.2).clamp(0., 1.);
+    let a = 3.2 * f * f * f * (1. - 0.5 * f) + (t - (offset + 3.2)).max(0.);
+    match site {
+        NAZ => 10. + 3.5 * sin(0.13 * t),
+        BLACK => 9.65 * a + 0.54 * (1. - cos(1.24 * a)) + 3.7 * smooth((t - 3.) / 3.),
+        SWAMI => 8.12 * a + 0.62 * (1. - cos(0.64 * a)),
+        TAH => 11.68 * a + 6.4 * smooth((t - 2.) / 3.9) + 0.67 * (1. - cos(0.87 * a)),
+        JAWS => 13.05 * a + 10. * smooth((t - 3.) / 4.4) - 5.7 * smooth((t - 9.) / 3.),
+        MAV => {
+            12.1 * a
+                + 0.013 * sq(a)
+                + 1.5 * (1. - cos(0.86 * a))
+                + 7. * smooth((t - 2.8) / 4.6) * (1. - smooth((t - 8.) / 6.))
+        }
+        WEDGE => 11.8 * a + 0.015 * sq(a) + 0.85 * (1. - cos(1.42 * a)),
+        _ => {
+            12.46 * a
+                + 0.012 * sq(a)
+                + 0.52 * (1. - cos(a))
+                + 11.2 * smooth((t - 1.85) / 4.) * (1. - smooth((t - 7.2) / 4.2))
+        }
+    }
+}
+#[no_mangle]
+pub extern "C" fn swell_roll(site: i32, t: f64) -> f64 {
+    let (start, span) = match site {
+        NAZ => (-0.35, 8.6),
+        BLACK => (1.25, 4.2),
+        SWAMI => (1.6, 4.3),
+        JAWS => (1.43, 6.4),
+        MAV => (1.7, 4.9),
+        WEDGE => (1.45, 4.85),
+        _ => (1.1, 4.45),
+    };
+    smooth((t - start) / span)
+}
+
+// Age of the overturn at this station. Find when the crest tangent
+// turned vertical, including acceleration of the peel and growth of
+// the whole set. Bank and short corrugations are frozen during this
+// small backward solve. Once landed, older release times are immaterial.
+fn overhang_age(site: i32, t: f64, offset: f64, decay: f64, roll: f64, vertical: f64) -> f64 {
+    let slope = |dt: f64| {
+        roll * swell_roll(site, t - dt)
+            - vertical * (1. + exp((offset - swell_front(site, t - dt)) / decay))
+    };
+    let (mut a, mut b) = (0., 2.8);
+    let (mut va, mut vb) = (slope(a), slope(b));
+    if va <= 0. {
+        return 0.;
+    }
+    if vb >= 0. {
+        return b;
+    }
+    for _ in 0..7 {
+        let m = 0.5 * (a + b);
+        let v = slope(m);
+        if v > 0. {
+            a = m;
+            va = v
+        } else {
+            b = m;
+            vb = v
+        }
+    }
+    a + (b - a) * va / (va - vb)
+}
+
+impl Wave {
+    // Reconstruct a launch at its own time and X, independent of the
+    // current geometry grid. Rendering never suppresses carrier chop.
+    pub fn section(self, x: f64, filtered: bool) -> (Column, f64) {
+        let (r, age, _, _) = self.evaluate(x, filtered, false);
+        (r, age)
+    }
+    // All three consumers (moving constraint, hull pressure, rendering)
+    // use these same shoaling, pitching and closing envelopes. Filtered
+    // removes fine detail. Carrier omits only the short ripples used by
+    // the heave pressure difference.
+    fn evaluate(self, x: f64, filtered: bool, carrier: bool) -> (Column, f64, f64, f64) {
+        let Self {
+            site,
+            w,
+            rz,
+            bank,
+            bowl,
+            roll,
+            focus,
+            fade: decay,
+            preview,
+            t: clock,
+            travel,
+            pocket,
+            height,
+            dev,
+        } = self;
+        let d = x + pocket;
+        let u = x + travel;
+        let t = clock - 1.;
+        let peak = if filtered {
+            d
+        } else {
+            d + 0.45 * sin(u * 0.29 + clock * 0.7) + if carrier { 0. } else { 0.05 * sin(u * 0.85) }
+        };
+        let chop = if filtered {
+            0.5
+        } else {
+            0.5 + if carrier {
+                0.
+            } else {
+                0.002 * sin(u * 0.42 + clock * 1.1)
+            } + 0.022 * sin(u * 0.16 - clock * 0.6)
+        };
+        let mut h = height;
+        let mut width = w;
+        let mut cross = 0.;
+        let mut return_age = 0.;
+        let mut strength = 1.;
+        let mut broken = 0.;
+        let (mut shape, mut breaking, mut arc, mut bowl_out);
+        let mut age = 0.;
+        let mut flight_age: f64 = 0.;
+        // Shape controls are fitted artistic scales, not depth surveys.
+        // Both the player and the mesh sample this same, world-fixed bank.
+        let mut throw = 1.;
+        if site == NAZ {
+            // Two refracted shoulders overlap above the canyon. The short
+            // wave on top is weaker than the main swell. Keep a rounded
+            // back and a spilling front rather than a lip with a cavity.
+            let time = if preview { 5.9 } else { t };
+            let axial = if preview { x + 4. } else { d };
+            let radius = sqrt(sq(axial) + 169.) - 13.;
+            let overlap = exp(-sq((axial + 7. - 1.35 * time) / 44.));
+            let crest = 0.68 * exp(-radius / 86.) + 0.32 * overlap;
+            age = time - 3.8 - (sqrt(sq(axial) + 16.) - 4. - 0.08 * axial) / 5.4;
+            let side = (0.38 + 0.62 * crest) * (1. - fade((radius - 108.) / 164.));
+            let energy =
+                side * (1. - 0.87 * fade((age - 5.) / 17.)) * (1. - fade((time - 17.) / 15.));
+            let sweep = 0.55 * sin(0.057 * u - 0.54 * t) * sin(0.033 * u + 0.37 * t)
+                + 0.35 * (1. - cos(0.093 * u)) * sin(0.47 * t);
+            h = (1.1 + (h + sweep - 1.1) * energy) * chop;
+            width = w * (1. + 0.19 * (1. - crest));
+            shape = dev * roll * (0.56 + 0.44 * crest) * (0.85 + 0.15 * energy);
+            breaking = smooth(age / 3.4) * smooth(energy * 3.6);
+            arc = bank * width * (1. - shape);
+            bowl_out = bowl * (1. - shape);
+        } else {
+            // Long approach followed by more localized shoaling over a
+            // particular shelf. Times (s) and offshore height fractions
+            // model a large day. The previous negative-x flank skipped
+            // the rise and formed a fully grown isolated spike.
+            let (span, offshore, shoulder, lag) = match site {
+                BLACK => (7.0, 0.33, 38., 1.6),
+                MAV => (11.0, 0.41, 52., 2.8),
+                WEDGE => (4.8, 0.23, 27., 1.2),
+                PIPE => (8.0, 0.35, 37., 1.8),
+                TAH => (6.5, 0.35, 41., 1.4),
+                SWAMI => (9.0, 0.39, 57., 2.4),
+                JAWS => (12.0, 0.46, 67., 3.1),
+                _ => (7., 0.32, 40., 1.3),
+            };
+            let flank = smooth((u + 6.) / shoulder);
+            let shoal = if preview {
+                1.
+            } else {
+                fade(1. + (t - lag * flank) / span)
+            };
+            // Wider, lower offshore wave. Front slope and depth evolve
+            // together. Slow contraction, including at the back seam.
+            let rise = offshore + (1. - offshore) * shoal;
+            h *= rise;
+            width *= 1. + 0.40 * (1. - rise);
+            let ridge = |center: f64, radius: f64| exp(-sq((u - center) / radius));
+            let mut pitch_gain = 1.;
+            let mut local_bank = bank;
+            let mut delay = 0.;
+            let offset = match site {
+                BLACK => {
+                    // Two focused peaks separated by a lower saddle.
+                    let south = ridge(7., 17.);
+                    let north = ridge(77., 20.);
+                    let gap = ridge(45., 19.);
+                    let bar = south + 0.84 * north;
+                    h *= (0.97 + 0.08 * bar - 0.20 * gap) * (1. - 0.39 * smooth((d - 11.) / 41.));
+                    width *= 1.06 + 0.13 * gap - 0.08 * bar;
+                    pitch_gain = 0.89 + 0.11 * bar - 0.14 * gap;
+                    delay = 0.34 * gap - 0.21 * bar;
+                    throw = 0.83 + 0.16 * bar;
+                    2.8 * bar - 2.2 * gap + 0.55 * sin(0.134 * u - 0.38 * t)
+                }
+                SWAMI => {
+                    // Slower entry, then a steep inside ledge. The edge
+                    // of the point opens into a deeper channel.
+                    let ledge = ridge(99., 33.);
+                    let channel = smooth((u - 131.) / 56.);
+                    h *= (1. - 0.37 * smooth((d - 15.) / 50.))
+                        * (1. - 0.13 * ridge(54., 22.) + 0.13 * ledge - 0.36 * channel);
+                    width *= 1.14 - 0.19 * ledge + 0.20 * channel;
+                    pitch_gain = 0.79 + 0.27 * ledge - 0.37 * channel;
+                    throw = 0.74 + 0.17 * ledge;
+                    3.1 * ledge - 2. * ridge(54., 23.) - 5. * channel
+                }
+                TAH => {
+                    // A curved pass rim. The lower face draws out under
+                    // a dense projecting upper bench. Ease off in the pass.
+                    let pass = smooth((u - 62.) / 44.);
+                    let shelf = ridge(37., 32.);
+                    h *= (1. - 0.56 * smooth((d - 13.) / 39.)) * (1. + 0.065 * shelf - 0.19 * pass);
+                    h += 0.24 * sin(0.116 * u - 0.38 * t);
+                    width *= 1. + 0.19 * pass;
+                    pitch_gain = 0.98 - 0.24 * pass;
+                    throw = 1.06 + 0.09 * shelf - 0.25 * pass;
+                    delay = 0.18 * sin(0.2 * u) + 0.34 * pass;
+                    1.3 * sin(0.132 * u - 0.38 * t) + 3.7 * shelf - 4. * pass
+                }
+                JAWS => {
+                    // Broad takeoff into a deep bowl. A short overhang
+                    // runs into an increasingly open shoulder.
+                    let bowl = ridge(55., 39.);
+                    let channel = smooth((u - 95.) / 101.);
+                    h *= (1. - 0.38 * smooth((d - 11.) / 58.))
+                        * (0.92 + 0.13 * bowl - 0.42 * channel);
+                    width *= 1.19 - 0.14 * bowl + 0.21 * channel;
+                    pitch_gain = 0.92 + 0.10 * bowl - 0.20 * channel;
+                    throw = 0.98 + 0.16 * bowl;
+                    delay = 0.36 * channel - 0.20 * bowl;
+                    4.0 * bowl - 6. * channel + 1.25 * sin(0.085 * u - 0.22 * t)
+                }
+                MAV => {
+                    // Focus above the ridge, ease into a saddle, then
+                    // stand up again over the next reef finger.
+                    let ledge = ridge(25., 21.) + 0.78 * ridge(88., 20.);
+                    let saddle = ridge(58., 15.);
+                    h *= (1. - 0.51 * smooth((d - 9.) / 47.))
+                        * (0.94 + 0.13 * ledge - 0.09 * saddle - 0.25 * smooth((u - 117.) / 62.));
+                    width *= 1.16 - 0.13 * ledge + 0.10 * saddle;
+                    local_bank += 0.035 * ledge;
+                    pitch_gain = 0.91 + 0.09 * ledge - 0.11 * saddle;
+                    throw = 0.92 + 0.19 * ledge;
+                    delay = 0.19 * saddle - 0.22 * ledge;
+                    3.7 * ledge - 2.7 * saddle + 0.85 * sin(0.113 * u - 0.47 * t)
+                }
+                WEDGE => {
+                    // One oblique return from the jetty. The high spot,
+                    // crest advance and opposing jet use the same phase.
+                    let a = sin(0.123 * u - 0.93 * t);
+                    let seam = 132. - u - 4.5 * t;
+                    let reflected = exp(-sq(seam / 17.5));
+                    let b = cos(0.145 * seam);
+                    let stack = reflected * (0.7 + 0.3 * b) * smooth((t - 1.8) / 3.);
+                    h += rise * (0.52 * a + 0.35 * b) + 2.15 * stack;
+                    h *= 1. - 0.49 * smooth((d - 18.) / 38.);
+                    // The leading side of the reflected ridge tips over
+                    // before its peak. Keep the water falling on the
+                    // trailing side until the main front overtakes it.
+                    // Use the overlap at arrival. The main front moving
+                    // on cannot turn a past near-miss into a new impact.
+                    let arrival = (132. - u) / 4.5;
+                    let separation = u + 10. - swell_front(WEDGE, arrival);
+                    let reach = 1. - smooth((separation - 18.) / 38.);
+                    let tilted = if seam < 0. {
+                        smooth((t - 1.8) / 3.) * (1. - smooth(-seam / 17.5))
+                    } else {
+                        stack
+                    };
+                    cross = 0.92 * tilted * reach;
+                    return_age = (9.4 - seam) / 4.5;
+                    width *= 1. + 0.06 * a - 0.14 * stack;
+                    throw = 0.93 + 0.12 * stack;
+                    1.44 * b + 3.2 * stack
+                }
+                _ => {
+                    h *= 1. - 0.48 * smooth((d - 20.) / 54.);
+                    // Pipeline. A second-reef ridge feeds a short,
+                    // round first-reef pit, fading into the shoulder.
+                    let pit = ridge(29., 22.);
+                    let end = smooth((u - 73.) / 49.);
+                    width *= 1.07 - 0.08 * pit + 0.12 * end;
+                    h *= 0.97 + 0.066 * pit - 0.22 * end;
+                    pitch_gain = 0.938 + 0.052 * pit - 0.16 * end;
+                    throw = 0.93 + 0.10 * pit;
+                    1.7 * pit + 1.54 * sin(0.173 * u - 0.62 * t) + 0.68 * sin(0.085 * u + 0.24 * t)
+                }
+            };
+            // Both sides of the group taper, even before breaking.
+            let outside = smooth((-u - 4.) / (1.12 * shoulder));
+            h *= (1. - 0.66 * outside) * chop;
+            let w = width;
+            let bank = local_bank;
+            let roll = roll * pitch_gain;
+            // Advance up to the lip continuously. Start rolling over the
+            // local focus, easing the compression farther up the shoulder.
+            let peak = peak - offset;
+            // On the outer ledge a high crest needs more lateral room
+            // to fall. Start its bend upstream by the extra travel
+            // during its longer free fall relative to a head-high slab.
+            let focus = if site == JAWS { focus + 6. } else { focus };
+            let front = (focus - peak) / decay;
+            shape = dev * roll / (1. + exp(-front));
+            breaking = smooth((dev - 0.46) / 0.54) * smooth((focus - peak) / focus);
+            // Arrival of the overturning front. Two limits: the time
+            // since the group steepened, and time since the peeling
+            // front swept over this column. Distances/speeds are fitted,
+            // in metres and seconds. Smooth the intersection of the two.
+            let (onset, peel) = match site {
+                BLACK => (3.90, 9.7),
+                SWAMI => (4.40, 8.1),
+                PIPE => (3.55, 12.8),
+                TAH => (3.78, 11.7),
+                MAV => (4.75, 12.1),
+                JAWS => (5.32, 13.0),
+                _ => (4.47, 11.8),
+            };
+            // At the vertical tangent: roll * rz = (1-roll) * base.
+            let base = w * (1. + bank);
+            let vertical = base / (base + rz);
+            let shoulder = if preview {
+                (focus - peak) / peel
+            } else if shape <= vertical {
+                0.
+            } else {
+                overhang_age(
+                    site,
+                    t,
+                    peak - focus + swell_front(site, t),
+                    decay,
+                    roll,
+                    vertical,
+                )
+            };
+            let group = if preview {
+                8.
+            } else {
+                t - onset - delay - 0.035 * (sqrt(u * u + 16.) - 10.)
+            };
+            let blend = (0.38 - (group - shoulder).abs()).max(0.);
+            flight_age = group.min(shoulder) - blend * blend / 1.52;
+            // The Wedge has a second, opposing breaking front.
+            if site == WEDGE {
+                flight_age = flight_age.max(return_age.min(2.2) * smooth(cross / 0.66));
+            }
+            // The outer reef finger feathers before the main ledge.
+            if site == MAV {
+                let front = (focus - peak) / focus;
+                breaking *= 1. - 0.19 * smooth((1.20 - front) / 0.73);
+            }
+            shape += (roll - shape) * cross;
+            breaking += (1. - breaking) * cross;
+            arc = bank * w * (1. - shape);
+            bowl_out = bowl * (1. - shape);
+            // A finite distance of hollow wave after the jet arrives.
+            // As the barrel closes, keep the setback of the crest, drop
+            // the height and spread the remaining wave into a bore.
+            let hollow = match site {
+                TAH => 13.,
+                PIPE => 11.,
+                MAV => 8.,
+                JAWS => 2.8,
+                SWAMI => 3.,
+                WEDGE => 6.,
+                _ => 5.,
+            };
+            let lobe = 1.6 * sin(u * 0.16 + 0.38 * t) + 1.1 * sin(0.31 * u - 0.39 * t);
+            broken = dev
+                * fade(
+                    (-d + 0.6 * offset - hollow + lobe)
+                        / if site == MAV {
+                            25.
+                        } else if site == JAWS {
+                            29.
+                        } else {
+                            19.
+                        },
+                );
+            let setback = w * (1. - shape);
+            h *= 1. - 0.54 * broken;
+            shape *= 1. - 0.98 * broken;
+            width = (setback + (0.85 + 0.46 * setback) * broken + 0.002 * w) / (1. - shape + 0.002);
+            arc *= 1. - 0.8 * broken;
+            bowl_out *= 1. - 0.5 * broken;
+            cross *= 1. - broken;
+            breaking *= 1. - 0.97 * fade((broken - 0.45) / 0.55);
+            // Timed attenuation across the shelf is a tuned envelope,
+            // independent of the rider's position.
+            if !preview {
+                let end = match site {
+                    JAWS => 22.,
+                    SWAMI => 27.,
+                    MAV => 18.,
+                    BLACK => 16.,
+                    _ => 14.,
+                };
+                strength = 1. - fade((t - end) / 14.);
+                if strength < 1. {
+                    h = 0.55 + (h - 0.55) * strength;
+                    shape *= strength;
+                    breaking *= strength;
+                    arc *= strength;
+                    bowl_out *= strength;
+                    cross *= strength
+                }
+            }
+        }
+        // A finite group loses coherence laterally. Broaden and dissipate
+        // the return bore behind the moving front. Otherwise an extruded
+        // wall of spent foam extends all the way to the clipping plane.
+        // These envelopes are prescribed, in metres along the wave.
+        if site != NAZ {
+            let spent = fade((-d - 35.) / 73.);
+            let outside = fade((d - 74.) / 110.);
+            let rest = spent + outside;
+            let shelf_level = if site == TAH { 3. * strength } else { 0. };
+            h = h + (0.28 + 0.5 * shelf_level - h) * rest;
+            broken *= 1. - spent;
+            shape *= 1. - rest;
+            breaking *= 1. - rest;
+            width += spent * (w - width + 1.5);
+        }
+        let ragged = if filtered {
+            0.
+        } else {
+            // Local arrival variations are measured in seconds. The old
+            // angle jitter amplified a small ripple into a metre-long
+            // spike on the faster falling sheets.
+            (0.037 * sin(1.22 * u + 2.51 * clock)
+                + 0.020 * sin(2.71 * u - 3.4 * clock)
+                + 0.009 * sin(5.31 * u + 4.1 * clock))
+                / sqrt(0.55 + h * 0.21)
+        };
+        // The root has to overhang before it can shed water. Its
+        // opening varies continuously through the vertical tangent.
+        let pitch = smooth((shape * rz - ((1. - shape) * width + arc)) / (0.085 * rz));
+        // Teahupoʻo has a second shelf above a lower trough. Mavericks
+        // and Jaws use lumpy slabs over a single ledge.
+        let ledge = site == MAV || site == JAWS;
+        let datum = if site == TAH { 3. * strength } else { 0. };
+        let shelf = if site == TAH {
+            dev * strength * (1. - broken)
+        } else {
+            0.
+        };
+        // The narrowing jet lands progressively closer to the face as
+        // the deep end of Peahi fills in. No test of rider location.
+        let jet = throw * (0.79 + 0.31 * shelf)
+            + (0.056 * sin(0.54 * u - 0.75 * t) + 0.026 * sin(1.14 * u + 0.58 * t)) * breaking
+            - if site == JAWS {
+                0.125 * smooth(broken / 0.38)
+            } else {
+                0.
+            };
+        let slab = if site == TAH {
+            4.55 + 0.64 * sin(0.247 * u - 0.72 * clock)
+        } else if ledge {
+            1.48 - 0.29 * sin(0.31 * u - 0.87 * clock) - 0.14 * sin(0.79 * u + 0.47 * clock)
+        } else {
+            0.
+        };
+        // Free fall in the local crest frame. Flight time controls
+        // BOTH projection and descent. Cap the supply a little beyond
+        // landing and let the geometry solver stop it at the moving bed.
+        let time_scale = sqrt(1.16 * h.max(0.1) / 9.81);
+        let scallop = 0.058 * sin(0.81 * u - 0.92 * t) + 0.025 * sin(1.64 * u + 0.62 * t);
+        let flight =
+            (flight_age + smooth(flight_age / 0.38) * (scallop + ragged)).max(0.) / time_scale;
+        let end = 2.04 + 0.18 * cross;
+        let active = smooth(breaking * 7.) * strength * (1. - smooth((broken - 0.46) / 0.42));
+        let edge = PI + pitch * active * flight.min(end);
+        let shift = 0.22 * sin(u * 0.2 + clock * 0.74)
+            + if carrier {
+                0.
+            } else {
+                0.025 * sin(0.55 * u - clock * 0.42)
+            }
+            - 0.12 * ((if site == NAZ { d.abs() } else { d }) - 14.).max(0.);
+        (
+            Column {
+                x,
+                u,
+                d,
+                h,
+                rz,
+                shape,
+                width,
+                arc,
+                bowl: bowl_out,
+                shelf,
+                shift,
+                datum,
+                jet,
+                edge,
+                broken: strength * broken,
+                breaking,
+                slab,
+                cross,
+                spill: site == NAZ,
+            },
+            age,
+            strength,
+            cross,
+        )
+    }
+}
+pub fn render_frame() -> Wave {
+    unsafe { WAVE }
+}
+pub fn section(x: f64, filtered: bool) -> (Column, f64) {
+    render_frame().section(x, filtered)
+}
+
+// A fixed, caller-read result row for synchronous JS probes. Its layout
+// follows section() in shape.js. No borrow survives the exported call.
+static mut PROBE: [f64; 20] = [0.; 20];
+#[no_mangle]
+pub extern "C" fn shape_probe() -> *const f64 {
+    core::ptr::addr_of!(PROBE).cast()
+}
+#[no_mangle]
+pub unsafe extern "C" fn shape_section(
+    site: i32,
+    w: f64,
+    rz: f64,
+    bank: f64,
+    bowl: f64,
+    roll: f64,
+    focus: f64,
+    fade: f64,
+    preview: bool,
+    t: f64,
+    travel: f64,
+    pocket: f64,
+    height: f64,
+    dev: f64,
+    x: f64,
+    filtered: bool,
+    carrier: bool,
+) {
+    let wave = Wave {
+        site,
+        w,
+        rz,
+        bank,
+        bowl,
+        roll,
+        focus,
+        fade,
+        preview,
+        t,
+        travel,
+        pocket,
+        height,
+        dev,
+    };
+    let (r, age, strength, cross) = wave.evaluate(x, filtered, carrier);
+    PROBE = [
+        r.u, x, r.d, strength, r.shape, r.breaking, r.datum, r.shelf, r.jet, r.broken, age, r.h,
+        rz, r.edge, r.slab, cross, r.shift, r.width, r.bowl, r.arc,
+    ];
+}

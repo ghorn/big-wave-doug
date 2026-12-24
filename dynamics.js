@@ -158,9 +158,11 @@ function readLift(){
 }
 
 // Test tanks may prescribe a uniform stream, bypassing the eddy field.
-export function forces(s,q,f,uniform,compact=false){
+// Shared by the hull and the surface-flow inspector. A water probe
+// must not evaluate rider loads or write the WASM force buffer.
+export function sampleWater(s,q,f,uniform){
   let stream=uniform??(s.backside?-f.T.dot(f.up):flow(q,f));
-  const {v,T,line,up,load}=f;
+  const {T,line,up}=f;
   const wave=s.open?null:swell(q.t,q.x);
   const eddy=uniform!=null||s.backside||s.open?{u:0,v:0}:disturbance(q.t,wave.pocket,q.a,s.board.length||2.3,wave.developed);
   // A plunging roller entrains water shoreward and sheds lateral
@@ -178,8 +180,7 @@ export function forces(s,q,f,uniform,compact=false){
     eddy.u+=bore.u;
     eddy.v-=bore.w;
   }
-  const prone=s.stage==='paddle'||s.stage==='prone', board=s.board;
-  const length=board.length||2.3;
+  const board=s.board,length=board.length||2.3;
   const edge=s.open||s.backside?Infinity:q.a>3.65?contactEdge(r,wave):r.edge;
   let contact=1;
   if(!s.open&&!s.shoreward){
@@ -213,6 +214,14 @@ export function forces(s,q,f,uniform,compact=false){
     }
   }
   const water=f.water??sum(T,up,stream+eddy.v).addScaledVector(line,eddy.u);
+  return {water,eddy,stream,edge,contact};
+}
+
+export function forces(s,q,f,uniform,compact=false){
+  const {water,eddy,stream,edge,contact}=sampleWater(s,q,f,uniform);
+  const {v,line,up,load}=f;
+  const prone=s.stage==='paddle'||s.stage==='prone', board=s.board;
+  const length=board.length||2.3;
   const relative=v.clone().sub(water);
   const heading=q.turn??s.turn,omega=q.angular??s.angular;
   const start=begin();
