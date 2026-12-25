@@ -4,7 +4,10 @@
 use crate::{cos, hypot, pow, sin};
 use core::ptr::{addr_of, addr_of_mut};
 
-const TERMS: usize = 6;
+// Crissy uses six free trains followed by three bound sum interactions.
+// Other locations use only their original five directional free trains.
+const FREE: usize = 6;
+const TERMS: usize = FREE + 3;
 const HALF: usize = 57;
 const N: usize = 2 * HALF + 1;
 const LEN: usize = N * N;
@@ -12,12 +15,16 @@ type Spectrum = [[f64; 8]; TERMS];
 static mut SPECTRUM: Spectrum = [[0.; 8]; TERMS];
 static mut RESULT: [f64; 12] = [0.; 12];
 static mut GATE: bool = false;
+static mut CURRENT: f64 = 0.;
 static mut ONSET: f64 = 0.23;
 #[no_mangle]
-pub extern "C" fn open_weather(onset: f64, gate: bool) {
+pub extern "C" fn open_weather(onset: f64, gate: bool, start: f64, step: f64, current: f64) {
     unsafe {
         ONSET = onset;
         GATE = gate;
+        START = start;
+        STEP = step;
+        CURRENT = current;
     }
 }
 // Dimensionless downward crest acceleration, relative to gravity.
@@ -27,13 +34,126 @@ fn spill(acc: f64) -> f64 {
     let u = ((acc - unsafe { ONSET }) / 0.16).clamp(0., 1.);
     u * u * (3. - 2. * u)
 }
-// Deep-water second harmonic 1/2 ka² cos(2p) per train. Its phase
-// derivative and acceleration have multipliers of two and four.
+// The four B-spline controls surrounding a sample are shared across all
+// spectral components and the depth profile. C² fields keep the acceleration
+// seen by heave continuous as a moving rider crosses a station boundary.
+const STATIONS: usize = 257;
+type Row = [f64; 4]; // normal phase integral, amplitudes A and B, depth
+type Ray = [Row; STATIONS];
+static mut RAYS: [Ray; TERMS] = [[[0.; 4]; STATIONS]; TERMS];
+static mut START: f64 = 0.;
+static mut STEP: f64 = 1.;
+#[no_mangle]
+pub extern "C" fn open_rays() -> usize {
+    addr_of_mut!(RAYS) as usize
+}
+#[derive(Clone, Copy)]
+struct Weights {
+    j: usize,
+    w: Row,
+    d: Row,
+    dd: Row,
+    beyond: f64,
+}
 #[inline(always)]
-fn component(c: &[f64; 8], h: f64) -> (f64, f64, f64) {
-    let k = c[5] * c[5] / 9.81;
-    let bound = k * (h * h - 0.5 * c[0] * c[0]);
-    (h + bound, 1. + 2. * k * h, h + 4. * bound)
+fn weights(x: f64, z: f64) -> Weights {
+    let (u, step) = unsafe { (if GATE { x } else { z } - START, STEP) };
+    let j = (u / step).clamp(1., (STATIONS - 2) as f64);
+    let n = (j as usize).min(STATIONS - 3);
+    let s = j - n as f64;
+    let q = 1. - s;
+    let d = 1. / step;
+    let dd = d * d;
+    Weights {
+        j: n - 1,
+        w: [
+            q * q * q / 6.,
+            (4. - 6. * s * s + 3. * s * s * s) / 6.,
+            (4. - 6. * q * q + 3. * q * q * q) / 6.,
+            s * s * s / 6.,
+        ],
+        d: [
+            -0.5 * q * q * d,
+            (1.5 * s * s - 2. * s) * d,
+            (2. * q - 1.5 * q * q) * d,
+            0.5 * s * s * d,
+        ],
+        dd: [q * dd, (3. * s - 2.) * dd, (3. * q - 2.) * dd, s * dd],
+        beyond: u - j * step,
+    }
+}
+impl Weights {
+    #[inline(always)]
+    fn dot(&self, ray: &Ray, w: Row, col: usize) -> f64 {
+        let i = self.j;
+        w[0] * ray[i][col]
+            + w[1] * ray[i + 1][col]
+            + w[2] * ray[i + 2][col]
+            + w[3] * ray[i + 3][col]
+    }
+    #[inline(always)]
+    fn level(&self, ray: &Ray, col: usize) -> f64 {
+        self.dot(ray, self.w, col)
+    }
+    #[inline(always)]
+    fn phase(&self, ray: &Ray, c: &[f64; 8], tangent: f64, t: f64) -> f64 {
+        let tail = if self.beyond.abs() > 1e-9 {
+            self.beyond * self.dot(ray, self.d, 0)
+        } else {
+            0.
+        };
+        self.level(ray, 0) + tail + tangent * if unsafe { GATE } { c[2] } else { c[1] } - c[6] * t
+            + c[7]
+    }
+}
+#[inline(always)]
+fn ray(i: usize) -> &'static Ray {
+    unsafe { &(*addr_of!(RAYS))[i] }
+}
+
+// A one-dimensional eikonal approximation sets the phase along the
+// channel. Honour transverse changes in water column for orbital decay and
+// no-penetration without inventing an independently drifting second phase.
+static mut BED: [[f64; 5]; 4] = [[0.; 5]; 4];
+#[no_mangle]
+pub extern "C" fn open_bed() -> usize {
+    addr_of_mut!(BED) as usize
+}
+fn column(x: f64, z: f64, f: Weights) -> (f64, f64, f64) {
+    if !unsafe { GATE } {
+        return (f.level(ray(0), 3), 0., f.dot(ray(0), f.d, 3));
+    }
+    let (mut h, mut hx, mut hz) = (13., 0., 0.);
+    for &[cx, cz, rx, rz, dh] in unsafe { &*addr_of!(BED) } {
+        let sx = (x - cx) / rx;
+        let sz = (z - cz) / rz;
+        let delta = dh * crate::exp(-sx * sx - sz * sz);
+        h += delta;
+        hx -= 2. * sx * delta / rx;
+        hz -= 2. * sz * delta / rz;
+    }
+    (h, hx, hz)
+}
+
+#[no_mangle]
+pub extern "C" fn open_primary(x: f64, z: f64) {
+    let f = weights(x, z);
+    let r = ray(0);
+    let c = unsafe { &(*addr_of!(SPECTRUM))[0] };
+    let gate = unsafe { GATE };
+    let kn = f.dot(r, f.d, 0);
+    let p = f.phase(r, c, if gate { z } else { x }, 0.);
+    let (wind, _) = envelopes(x, z, 0., 0.);
+    unsafe {
+        RESULT[..6].copy_from_slice(&[
+            f.level(r, 1) * wind.a,
+            if gate { kn } else { c[1] },
+            if gate { c[2] } else { kn },
+            p,
+            f.level(r, 3),
+            column(x, z, f).0,
+        ]);
+    }
 }
 static mut GRID: Grid = Grid {
     coord: [0.; N],
@@ -64,11 +184,6 @@ pub extern "C" fn open_slopes() -> usize {
     unsafe { addr_of_mut!(GRID.slope) as usize }
 }
 
-#[inline(always)]
-fn phase(c: &[f64; 8], x: f64, z: f64, t: f64) -> f64 {
-    let [_, kx, kz, _, _, _, w, offset] = *c;
-    kx * x + kz * z - w * t + offset
-}
 // Stationary shoaling envelopes, local coordinates from East Beach.
 // Carry the gradients and second derivative along the moving board so
 // heave cannot acquire a spurious impulse at a change in wave exposure.
@@ -127,17 +242,27 @@ fn envelopes(x: f64, z: f64, vx: f64, vz: f64) -> (Gain, Gain) {
 }
 #[inline(always)]
 fn trains(terms: &Spectrum) -> &[[f64; 8]] {
-    &terms[..if unsafe { GATE } { 6 } else { 5 }]
+    &terms[..if unsafe { GATE } { TERMS } else { 5 }]
 }
 #[inline(always)]
 fn elevation(terms: &Spectrum, x: f64, z: f64, t: f64) -> (f64, f64) {
     let (mut y, mut acc) = (0., 0.);
     let (wind, swell) = envelopes(x, z, 0., 0.);
+    let f = weights(x, z);
+    let tangent = if unsafe { GATE } { z } else { x };
     for (i, c) in trains(terms).iter().enumerate() {
-        let (level, _, curvature) = component(c, c[0] * cos(phase(c, x, z, t)));
+        let r = ray(i);
         let a = if i == 5 { swell.a } else { wind.a };
-        y += a * level;
-        acc += a * curvature * (c[5] * c[5] / 9.81);
+        let co = cos(f.phase(r, c, tangent, t));
+        let u = f.level(r, 1) * co;
+        let v = f.level(r, 2) * (2. * co * co - 1.);
+        y += a * (u + v);
+        let sigma = if unsafe { GATE } {
+            c[6] - unsafe { CURRENT } * f.dot(r, f.d, 0)
+        } else {
+            c[5]
+        };
+        acc += a * (u + 4. * v) * (sigma * sigma / 9.81);
     }
     (y, acc)
 }
@@ -147,59 +272,145 @@ pub extern "C" fn open_height(x: f64, z: f64, t: f64) -> f64 {
 }
 #[no_mangle]
 pub extern "C" fn open_sample(x: f64, z: f64, t: f64, vx: f64, vz: f64, current: f64) {
-    let q = sample(x, z, t, vx, vz, current, 0.);
+    let q = sample(x, z, t, vx, vz, current, 0., false);
     unsafe { RESULT[..8].copy_from_slice(&q) }
 }
 #[inline(always)]
-fn sample(x: f64, z: f64, t: f64, vx: f64, vz: f64, current: f64, depth: f64) -> [f64; 8] {
+fn sample(
+    x: f64,
+    z: f64,
+    t: f64,
+    vx: f64,
+    vz: f64,
+    current: f64,
+    depth: f64,
+    submerged: bool,
+) -> [f64; 8] {
     let terms = unsafe { &*addr_of!(SPECTRUM) };
     let (wind, swell) = envelopes(x, z, vx, vz);
     let mut acc = 0.;
     let (mut y, mut dx, mut dz, mut dt, mut u, mut v, mut bias, mut orbital) =
         (0., 0., 0., 0., current, 0., 0., 0.);
+    let f = weights(x, z);
+    let gate = unsafe { GATE };
+    let (tangent, speed) = if gate { (z, vx) } else { (x, vz) };
+    let h = f.level(ray(0), 3);
+    // Stretch surface-relative depths over the instantaneous wet column.
+    let eta = if submerged {
+        elevation(terms, x, z, t).0
+    } else {
+        0.
+    };
+    let (height, hx, hz) = if submerged {
+        column(x, z, f)
+    } else {
+        (h, 0., 0.)
+    };
+    let wet = (1. - depth / (height + eta).max(0.01)).clamp(0., 1.);
+    // Map transverse relief onto the propagation transect. Match physical
+    // depth near the surface and the full reference depth at the bed.
+    // An approximation away from the axis, without lateral refraction.
+    let local = (1. - wet) * height;
+    let d = h * local / (local + h * wet);
+    let mut surface_u = current;
+    let mut surface_v = 0.;
+    let mut surface_w = 0.;
+    let (mut windrow_x, mut windrow_z, mut primary_k) = (0., 0., 0.);
     for (i, c) in trains(terms).iter().enumerate() {
-        let [a, kx, kz, nx, nz, omega, w, _] = *c;
+        let r = ray(i);
         let g = if i == 5 { swell } else { wind };
-        let p = phase(c, x, z, t);
-        let h = a * cos(p);
-        let (level, factor, curvature) = component(c, h);
-        let b = a * sin(p);
-        let s = b * factor;
-        let k = omega * omega / 9.81;
-        let scale = omega
-            * g.a
-            * if depth > 0. {
-                crate::exp(-k * depth)
-            } else {
-                1.
-            };
+        let p = f.phase(r, c, tangent, t);
+        let (co, si) = (cos(p), sin(p));
+        let (co2, si2) = (2. * co * co - 1., 2. * si * co);
+        let kn = f.dot(r, f.d, 0);
+        let (kx, kz) = if gate { (kn, c[2]) } else { (c[1], kn) };
+        let w = c[6];
+        let a = f.level(r, 1);
+        let b = f.level(r, 2);
+        let (da, db) = (f.dot(r, f.d, 1), f.dot(r, f.d, 2));
+        let normal = da * co + db * co2;
+        let level = a * co + b * co2;
+        let slope = a * si + 2. * b * si2;
+        let curvature = a * co + 4. * b * co2;
         y += g.a * level;
-        acc += g.a * curvature * k;
-        dx += g.x * level - g.a * s * kx;
-        dz += g.z * level - g.a * s * kz;
-        dt += g.a * s * w;
-        u += h * scale * nx;
-        v += h * scale * nz;
-        orbital += b * scale;
+        let sigma = w - current * kx;
+        acc += g.a * curvature * (sigma * sigma / 9.81);
+        dx += g.x * level + g.a * ((if gate { normal } else { 0. }) - slope * kx);
+        dz += g.z * level + g.a * ((if gate { 0. } else { normal }) - slope * kz);
+        dt += g.a * slope * w;
         let relative = kx * vx + kz * vz - w;
-        bias += g.d2 * level
-            - 2. * (g.x * vx + g.z * vz) * s * relative
-            - g.a * curvature * relative * relative;
+        let along = normal * speed - slope * relative;
+        let curvature_along = (f.dot(r, f.dd, 1) * co + f.dot(r, f.dd, 2) * co2
+            - slope * f.dot(r, f.dd, 0))
+            * speed
+            * speed
+            - 2. * (da * si + 2. * db * si2) * speed * relative
+            - curvature * relative * relative;
+        bias += g.d2 * level + 2. * (g.x * vx + g.z * vz) * along + g.a * curvature_along;
+
+        // In the parallel deep-water limit the bound sum potential vanishes.
+        // Their contribution to the surface kinematics is enforced below.
+        if i >= FREE {
+            continue;
+        }
+        // Airy horizontal and vertical orbit factors, evaluated as decaying
+        // exponentials for both deep and shallow limits. The second-order
+        // surface harmonic does not by itself describe the flow at depth.
+        let k = crate::sqrt(kx * kx + kz * kz);
+
+        let (nx, nz) = (kx / k, kz / k);
+        if i == 0 {
+            // The whitecap slip remains a tuned fraction of the local
+            // phase velocity. It follows the refracted primary direction.
+            primary_k = k;
+            windrow_x = 0.14 * sigma * nx / k;
+            windrow_z = 0.14 * sigma * nz / k;
+        }
+        let e = crate::exp(-2. * k * h);
+        let fwd = if submerged { crate::exp(-k * d) } else { 1. };
+        let rev = e / fwd;
+        let inv = 1. / (1. - e);
+        let scale = g.a * sigma;
+        let first = a * scale;
+        // Stokes II potential, reduced by the same proportion as the
+        // bound harmonic when approaching the truncation limit.
+        let tkh = (1. - e) / (1. + e);
+        let second =
+            scale * b * 3. * e * (1. + tkh) * (1. + tkh) * (1. + tkh) * inv / (3. - tkh * tkh);
+        let fluid = first * co * (fwd + rev) * inv + second * co2 * (fwd * fwd + rev * rev);
+        u += fluid * nx;
+        v += fluid * nz;
+        if submerged {
+            let surf = first * co * (1. + e) * inv + second * co2 * (1. + e * e);
+            surface_u += surf * nx;
+            surface_v += surf * nz;
+            surface_w += first * si + second * si2 * (1. - e * e);
+            orbital += first * si * (fwd - rev) * inv + second * si2 * (fwd * fwd - rev * rev);
+        }
     }
-    let white = spill(acc)
-        * if depth > 0. {
-            crate::exp(-depth / 0.25)
+    let cap = spill(acc);
+    let white = cap
+        * if submerged {
+            crate::exp(-depth / 0.25) * wet
         } else {
             1.
         };
-    let drift = 0.14 * white * 9.81 / terms[0][5];
-    u += drift * terms[0][3];
-    v += drift * terms[0][4];
+    u += windrow_x * white;
+    v += windrow_z * white;
+    if submerged {
+        // Reconcile the superposed field with the actual moving surface
+        // and the gently sloping propagation bed, including mean current.
+        surface_u += windrow_x * cap;
+        surface_v += windrow_z * cap;
+        let residual = dt + surface_u * dx + surface_v * dz - surface_w;
+        let bed = -hx * u - hz * v;
+        orbital += residual * wet * crate::exp(-d * primary_k) + (1. - wet) * bed;
+    }
     [
         y,
         dx,
         dz,
-        if depth > 0. { orbital } else { dt },
+        if submerged { orbital } else { dt },
         u,
         v,
         bias,
@@ -208,10 +419,9 @@ fn sample(x: f64, z: f64, t: f64, vx: f64, vz: f64, current: f64, depth: f64) ->
 }
 #[no_mangle]
 pub extern "C" fn open_flow(x: f64, z: f64, t: f64, depth: f64, current: f64) {
-    let q = sample(x, z, t, 0., 0., current, depth.max(1e-10));
+    let q = sample(x, z, t, 0., 0., current, depth.max(0.), true);
     unsafe { RESULT[8..].copy_from_slice(&[q[4], q[3], q[5], q[7]]) }
 }
-
 // The horizontal chart and the far-field taper do not depend on weather.
 // Their f32 sample locations are also the positions submitted to WebGL.
 #[no_mangle]
@@ -316,7 +526,7 @@ pub extern "C" fn open_spindrift(x: f64, z: f64, t: f64, current: f64, wind: f64
             if white < 0.04 {
                 continue;
             }
-            let q = sample(a, b, t - age, 0., 0., current, 0.);
+            let q = sample(a, b, t - age, 0., 0., current, 0., false);
             let fade = ((756. - dist2) / 230.).min(1.) * (age * 15.).min(1.) * (1. - age / 0.75);
             for _ in 0..4 {
                 let size = rnd();
@@ -327,7 +537,8 @@ pub extern "C" fn open_spindrift(x: f64, z: f64, t: f64, current: f64, wind: f64
                     (q[4] + 1.65 * (rnd() - 0.5)) * flight + terms[0][3] * wind * (age - flight);
                 let dz =
                     (q[5] + 1.65 * (rnd() - 0.5)) * flight + terms[0][4] * wind * (age - flight);
-                let h = y + 0.06 + (lift + q[3]) * flight - 9.81 * (age - flight) / drag;
+                let h = y + 0.06 + (lift + q[3] + q[1] * q[4] + q[2] * q[5]) * flight
+                    - 9.81 * (age - flight) / drag;
                 let altitude = h - elevation(terms, a + dx, b + dz, t).0;
                 if altitude <= 0. {
                     continue;

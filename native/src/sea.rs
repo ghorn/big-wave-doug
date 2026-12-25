@@ -13,7 +13,9 @@ use core::{
 // Trough-relative coordinates. A fitted length, not surveyed bathymetry.
 pub const REEF_RUN: f64 = 42.;
 #[no_mangle]
-pub extern "C" fn reef_run() -> f64 { REEF_RUN }
+pub extern "C" fn reef_run() -> f64 {
+    REEF_RUN
+}
 
 // Split the seaward shoulder into a short crown and a much broader
 // incoming swell. The old single Gaussian made the crest an isolated
@@ -39,8 +41,8 @@ fn bench(d: f64, u: f64, h: f64, cap: f64, datum: f64) -> (f64, f64) {
     let l = 1. / (lip_width * lip_width);
     let bend = (2. * h - datum - broad) * exp(-d * d * b);
     let lip = cap * exp(-d * d * l);
-    let slope = height * (2. * q / width) * (1. - flat + 2. * flat * q * q)
-        + 2. * d * (bend * b + lip * l);
+    let slope =
+        height * (2. * q / width) * (1. - flat + 2. * flat * q * q) + 2. * d * (bend * b + lip * l);
     (datum + height + bend + lip, slope)
 }
 #[no_mangle]
@@ -120,6 +122,9 @@ struct Mesh {
     cap: [[f32; 2]; LEN],
     hit: [[f32; 3]; LEN],
     jet: [[f32; 2]; LEN],
+    // Launch speed and fractional thinning. Only free-flight vertices
+    // have a release label. The rest use the carrier velocity.
+    liquid: [[f32; 2]; LEN],
     // Per-column offsets, jet speed relative to the crest and face height.
     // The material can reconstruct shore coordinates without resampling shape.
     skin: [[f32; 4]; WIDTH],
@@ -135,6 +140,7 @@ static mut OUT: Mesh = Mesh {
     cap: [[0.; 2]; LEN],
     hit: [[0.; 3]; LEN],
     jet: [[0.; 2]; LEN],
+    liquid: [[0.; 2]; LEN],
     skin: [[0.; 4]; WIDTH],
     shoulder_yz: [[0.; 2]; BACK * WIDTH],
     contacts: [[0.; 5]; WIDTH],
@@ -154,6 +160,7 @@ address!(sea_field, field);
 address!(sea_cap, cap);
 address!(sea_hit, hit);
 address!(sea_jet, jet);
+address!(sea_liquid, liquid);
 address!(sea_skin, skin);
 address!(sea_contacts, contacts);
 
@@ -289,11 +296,13 @@ pub struct Column {
     pub shift: f64,
     pub datum: f64,
     pub jet: f64,
+    pub supply: f64,
+    pub release_clock: f64,
+    pub wedge: bool,
     pub edge: f64,
     pub broken: f64,
     pub breaking: f64,
     pub slab: f64,
-    pub cross: f64,
     pub spill: bool,
 }
 #[derive(Clone, Copy)]
@@ -309,22 +318,128 @@ pub(crate) fn jet_time(height: f64) -> f64 {
     sqrt(1.16 * height / 9.81)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Parcel {
+    pub speed: f64,   // shoreward velocity relative to the translating crown
+    pub stretch: f64, // dz/d(age) along the sheet
+    pub vy: f64,
+    pub flux: f64, // m³/(s m) at the emitter before coherent-area weighting
+}
+
+impl Parcel {
+    // At fixed emitted flux the ratio of thickness now to thickness
+    // at release is launch speed / current material spacing speed.
+    // Use stretching for optical breakup only. Never delete fluid here.
+    pub fn thinning(&self) -> f64 {
+        sat(1. - self.speed / length(self.stretch, self.vy).max(1e-6))
+    }
+}
+
+// Retard the existing throw fluctuations, cross wave and slab modulation
+// to emission time. All are still fitted envelopes, not observed loads.
+// The material discharge uses a stationary head at each bank, so collapse
+// cannot instantaneously accelerate water already in free flight.
+fn packet(u: f64, t: f64, h: f64, rz: f64, jet: f64, wedge: bool, slab: f64, age: f64) -> Parcel {
+    let launch = t - age;
+    let a = 0.54 * u - 0.75 * launch;
+    let b = 1.14 * u + 0.58 * launch;
+    let mut ratio = jet + 0.056 * sin(a) + 0.026 * sin(b);
+    let mut grad = 0.056 * 0.75 * cos(a) - 0.026 * 0.58 * cos(b);
+    let mut cross = 0.;
+    if wedge {
+        let seam = 132. - u - 4.5 * launch;
+        let g = exp(-seam * seam / (17.5 * 17.5));
+        let part = 0.7 + 0.3 * cos(0.145 * seam);
+        let r = ((launch - 1.8) / 3.).clamp(0., 1.);
+        cross = g * part * smooth(r);
+        let dc =
+            4.5 * g * smooth(r) * (-2. * seam * part / (17.5 * 17.5) - 0.0435 * sin(0.145 * seam))
+                - g * part * 2. * r * (1. - r);
+        ratio += 0.79 * 0.12 * cross;
+        grad += 0.79 * 0.12 * dc;
+    }
+    let scale = 0.60 * rz / jet_time(h);
+    // The fitted strength ranges are disjoint (0, 1.05–1.91, ≥2.49).
+    let lip = crate::shape::slab_at(u, launch + 1., slab > 2., slab > 0.);
+    let flux = (0.165 + 0.055 * lip + 0.085 * cross) * sqrt(h / 5.) * sqrt(4. * 9.81 * h);
+    Parcel {
+        speed: scale * ratio,
+        stretch: scale * (ratio + grad * age),
+        vy: -9.81 * age,
+        flux,
+    }
+}
+
+// Make scalar probes and the mesh call exactly the same emitter.
+static mut PACKET: [f64; 4] = [0.; 4];
+#[no_mangle]
+pub unsafe extern "C" fn jet_packet(
+    u: f64,
+    t: f64,
+    h: f64,
+    rz: f64,
+    jet: f64,
+    wedge: bool,
+    slab: f64,
+    age: f64,
+) -> *const f64 {
+    let p = packet(u, t, h, rz, jet, wedge, slab, age);
+    PACKET = [p.speed, p.stretch, p.vy, p.flux];
+    addr_of!(PACKET).cast()
+}
+
 impl Column {
+    // A continuous strip of water, parametrised by seconds since release.
+    // The crest travels in a fitted accelerating chart. Relative to that
+    // carrier, a packet keeps its horizontal momentum. Its spacing from
+    // the next packet depends on the launch gradient as well as its speed.
+    pub(crate) fn parcel(&self, curl: f64) -> Parcel {
+        packet(
+            self.u,
+            self.release_clock,
+            self.supply,
+            self.rz,
+            self.jet,
+            self.wedge,
+            self.slab,
+            curl * jet_time(self.h),
+        )
+    }
     #[inline]
-    pub(crate) fn jet_velocity(&self, curl: f64) -> (f64, f64) {
-        let time = jet_time(self.h);
-        (-9.81 * time * curl, self.jet_slope() / time)
+    pub(crate) fn jet_slope(&self) -> f64 {
+        jet_time(self.h) * self.parcel(0.).speed
+    }
+    #[inline]
+    pub(crate) fn jet_run(&self, c: f64) -> f64 {
+        c * jet_time(self.h) * self.parcel(c).speed
+    }
+    pub(crate) fn jet_inverse(&self, run: f64) -> f64 {
+        let mut c = run / self.jet_slope();
+        let tau = jet_time(self.h);
+        // Probes beyond the longest supplied sheet (2.04 + 0.18)
+        // must not follow oscillatory release data arbitrarily far back.
+        if c > 1.8 {
+            let end = self.parcel(2.22);
+            if run > 2.22 * tau * end.speed {
+                return 2.22 + (run / tau - 2.22 * end.speed) / end.stretch.max(0.5);
+            }
+            c = c.min(2.22);
+        }
+        for _ in 0..4 {
+            let p = self.parcel(c);
+            c -= (c * p.speed - run / tau) / p.stretch.max(0.5);
+        }
+        c
+    }
+    pub(crate) fn wet_depth(&self, p: Parcel) -> f64 {
+        self.breaking * p.flux / length(p.vy, p.stretch).max(1.)
     }
     #[inline]
     pub(crate) fn crown(&self, t: f64) -> f64 {
-        let mass = smooth((self.shape-0.45)/0.34).max(smooth((self.edge-PI)/0.4));
-        let scale = sqrt(self.h/6.).clamp(0.82,1.86);
-        let swell = 0.71*sin(0.66*self.u-1.82*t) + 0.29*sin(1.22*self.u+1.39*t);
-        mass * scale * (0.32+(0.62+0.54*self.slab)*self.breaking) * (1.+0.096*swell)
-    }
-    #[inline]
-    pub(crate) fn liquid_flux(&self) -> f64 {
-        (0.165+0.055*self.slab+0.085*self.cross)*sqrt(self.h/5.)*self.breaking*sqrt(4.*9.81*self.h)
+        let mass = smooth((self.shape - 0.45) / 0.34).max(smooth((self.edge - PI) / 0.4));
+        let scale = sqrt(self.h / 6.).clamp(0.82, 1.86);
+        let swell = 0.71 * sin(0.66 * self.u - 1.82 * t) + 0.29 * sin(1.22 * self.u + 1.39 * t);
+        mass * scale * (0.32 + (0.62 + 0.54 * self.slab) * self.breaking) * (1. + 0.096 * swell)
     }
     // The rearHeight/rearChop profile shared by the back mesh and
     // board spray. Return the height and the long-wave slope dy/dz.
@@ -338,7 +453,8 @@ impl Column {
         let u = self.u;
         let crest = -self.run(PI, sin(PI), -1.);
         let scale = sqrt((self.h + 2.) / 8.);
-        let cap = smooth((self.shape - 0.41) / 0.31) * scale
+        let cap = smooth((self.shape - 0.41) / 0.31)
+            * scale
             * (0.41 + (0.64 + 0.64 * self.slab) * self.breaking);
         let width = 19. * scale;
         let q = positive(crest - z) / width;
@@ -349,17 +465,22 @@ impl Column {
         if z > crest {
             // The exposed jet beyond the crown descends into the face.
             // As in rearHeight, its aerated shell thins with flight time.
-            let c = (z - crest) / self.jet_slope();
+            let c = self.jet_inverse(z - crest);
             let root = 1. + 1.6 * c * c;
             let y = self.h * (2. - 0.58 * c * c) + cap / root;
-            let slope = -c * (1.16 * self.h + 3.2 * cap / (root * root)) / self.jet_slope();
+            let slope = -c * (1.16 * self.h + 3.2 * cap / (root * root))
+                / (self.parcel(c).stretch * jet_time(self.h));
             return (y + chop, slope, y);
         }
         if self.datum > 0. {
             let (y, slope) = bench(crest - z, u, self.h, cap, self.datum);
             return (y + chop, slope, y);
         }
-        (self.datum + rise + chop, 2. * q * rise / width, self.datum + rise)
+        (
+            self.datum + rise + chop,
+            2. * q * rise / width,
+            self.datum + rise,
+        )
     }
 
     #[inline]
@@ -372,11 +493,6 @@ impl Column {
             } else {
                 0.
             }
-    }
-    #[inline]
-    pub(crate) fn jet_slope(&self) -> f64 {
-        // Horizontal velocity times sqrt(1.16*h/g), see shape.js.
-        0.60 * self.rz * self.jet
     }
     #[inline]
     pub(crate) fn flat_base(&self) -> f64 {
@@ -437,7 +553,7 @@ impl Column {
                 f = sin(PI);
                 c = -1.;
             } else {
-                z = self.rz + run + self.jet_slope() * curl + self.shift;
+                z = self.rz + run + self.jet_run(curl) + self.shift;
                 y = self.h * (2. - 0.58 * curl * curl);
                 f = sin(a);
                 c = cos(a);
@@ -546,10 +662,11 @@ impl Mesh {
         } else {
             positive(a - PI)
         };
-        self.jet[k] = [
-            (c * jet_time(r.h)) as f32,
-            if outer { 1. } else { 0. },
-        ];
+        self.jet[k] = [(c * jet_time(r.h)) as f32, if outer { 1. } else { 0. }];
+        self.liquid[k] = if c > 0. && !r.spill && k / WIDTH <= LAST + ROUND + SHELL {
+            let p = r.parcel(c);
+            [p.speed as f32, p.thinning() as f32]
+        } else { [0.; 2] };
     }
 
     fn column(
@@ -564,14 +681,26 @@ impl Mesh {
         x: f64,
     ) {
         let (mut r, age) = crate::shape::section(x, false);
-        let launch = if spill { 0. } else { r.jet_slope() / jet_time(r.h.max(0.1)) };
-        self.skin[i] = [r.rz as f32, r.shift as f32, launch as f32, (2. * r.h) as f32];
+        let launch = if spill {
+            0.
+        } else {
+            r.jet_slope() / jet_time(r.h.max(0.1))
+        };
+        self.skin[i] = [
+            r.rz as f32,
+            r.shift as f32,
+            launch as f32,
+            (2. * r.h) as f32,
+        ];
         let front = if spill {
             crate::spray::spill_edge(&r, time, age).0
         } else {
             0.
         };
         let rim = r.rim(time);
+        let depth = if spill { front } else { r.crown(time) };
+        let mut flight = positive(r.edge - PI);
+        let mut reach = r.jet_run(flight);
         let mut clear = 1.;
         let mut tip = Point {
             y: 0.,
@@ -603,6 +732,10 @@ impl Mesh {
                 } else {
                     free
                 };
+                if edge != free {
+                    flight = positive(edge - PI);
+                    reach = r.jet_run(flight);
+                }
                 r.edge = edge;
                 let p = r.point(edge, time, developed, rim, water);
                 clear = if edge == free {
@@ -632,20 +765,14 @@ impl Mesh {
             tip = r.point(a, time, developed, rim, water);
             let k = i + j * WIDTH;
             let age = positive(a - PI);
-            let flight = positive(r.edge - PI);
             let margin = if r.spill {
                 (r.edge - a) * 6.
             } else {
                 positive(PI - a) * 6.
                     + length(
                         0.58 * r.h * (flight * flight - age * age),
-                        r.jet_slope() * (flight - age),
+                        reach - if age > 0. { r.jet_run(age) } else { 0. },
                     )
-            };
-            let depth = if r.spill {
-                front
-            } else {
-                0.22 + 0.57 * smooth(margin / 3.)
             };
             self.vertex(
                 k,
@@ -723,14 +850,10 @@ impl Mesh {
             // The smooth root is still attached to the thick parent swell.
             // Distinguish liquid thickness from the visible aerated skin.
             let flow = jet_time(r.h);
-            let flux = r.liquid_flux();
             barrel = r.crown(t);
-            let jet = r.jet_slope();
+            let jet = r.parcel(b).stretch * flow;
             let finger = 0.5 + 0.29 * sin(2.02 * u + 2.24 * t) + 0.21 * sin(4.5 * u - 3.16 * t);
-            let wet_depth = |c: f64| {
-                let speed = length(1.16 * r.h * c, jet) / flow;
-                flux / speed.max(1.)
-            };
+            let wet_depth = |c: f64| r.wet_depth(r.parcel(c));
             let nose = mass * (0.064 * scale + (0.75 + 0.55 * finger) * wet_depth(b));
             let free = smooth(clear / (nose + 0.05));
             let up = -1.16 * r.h * b;
@@ -749,6 +872,9 @@ impl Mesh {
                 }
                 k += WIDTH;
                 self.vertex(k, r, y, z, r.edge, 0., r.breaking, 1., 2. * nose);
+                // Continue the material coordinate around the half circle.
+                // All rows coincide in emission time at this rim.
+                self.jet[k][1] = v as f32;
             }
             last_y = self.pos[k][1] as f64;
             last_z = self.pos[k][2] as f64;
@@ -756,7 +882,7 @@ impl Mesh {
                 let v = j as f64 / SHELL as f64;
                 let c = b * (1. - v);
                 let p = r.point(PI + c, t, dev, rim, water);
-                let ny = jet;
+                let ny = r.parcel(c).stretch * flow;
                 let nz = 1.16 * r.h * c;
                 // A sheet thins with its local material speed (Q = d v).
                 // Travel time determines the phase of the incoming ribs.
@@ -780,6 +906,27 @@ impl Mesh {
                 k += WIDTH;
                 self.vertex(k, r, y, z, r.edge + b * v, distance, r.breaking, 1., depth);
                 self.hit[k] = [0., 0., 0.];
+            }
+        }
+        // The inside sees the same geometric thickness at a given material
+        // label as the aerated outer skin. Interpolate its actual offset
+        // after closing the rounded nose. No copy or second wave query.
+        if b > 0. && mass > 0. {
+            let shell = i + (LAST + ROUND) * WIDTH;
+            for j in (BASE + 1..=LAST).rev() {
+                let key = i + j * WIDTH;
+                let c = (self.field[key][0] as f64 - PI).max(0.);
+                if c == 0. {
+                    break;
+                }
+                let s = (1. - c / b).clamp(0., 1.) * SHELL as f64;
+                let n = (s as usize).min(SHELL - 1);
+                let base = shell + n * WIDTH;
+                self.cap[key][1] = mix(
+                    self.cap[base][1] as f64,
+                    self.cap[base + WIDTH][1] as f64,
+                    s - n as f64,
+                ) as f32;
             }
         }
         // rearHeight uses the *filtered* swell. Anchor its first metres at

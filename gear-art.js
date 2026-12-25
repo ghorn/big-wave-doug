@@ -9,6 +9,7 @@ import {airVelocity,seaHeight} from './conditions.js';
 import {windMarks} from './wind-art.js';
 import {waveSpeed} from './breaks.js';
 import {section} from './shape.js';
+import {frontTravel,rearTravel} from './wing-grip.js';
 import {towCourse} from './equipment.js';
 import {rider,spray,surfaceProbe} from './traffic.js';
 
@@ -266,8 +267,8 @@ function grip(rig,center,axis,pull,spacing,swap,yaw,only=0,free=0,exchange=false
 // The remaining distance error goes to the back hand, not arm stretch.
 function rearPull(rig,twist,side,stroke){
   const shoulders=V(.418*side,0,0).applyAxisAngle(Y,twist).applyQuaternion(rig.chest.quaternion);
-  const front=V(.165-.035*stroke,.224-.017*stroke,side*(.377-.018*stroke));
-  const rear=V(.130-.055*stroke,.093-.18*stroke,side*(.442-.225*stroke));
+  const front=V(.165-frontTravel.x*stroke,.224-frontTravel.up*stroke,side*(.377-frontTravel.side*stroke));
+  const rear=V(.130-rearTravel.x*stroke,.093-rearTravel.up*stroke,side*(.442-rearTravel.side*stroke));
   const axis=front.clone().sub(rear).add(shoulders).normalize();
   return {anchor:front.addScaledVector(shoulders,.5),axis};
 }
@@ -353,8 +354,8 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane){
   if(upright<1)wing.quaternion.slerp(new T.Quaternion(),1-upright);
   if(wing.parent!==group)group.add(wing);
   wing.visible=true;
-  focus.copy(rig.chest.position).multiplyScalar(rig.body.scale.x).add(rig.body.position).addScaledVector(Y,.22);
-  group.localToWorld(focus);
+  // Follow the tilted torso, including rider scale and the lean on a jibe.
+  rig.chest.localToWorld(focus.set(0,.36,0));
   cloth.marks.draw(s,wing,group.position,s.apparentVector,upright);
 }
 

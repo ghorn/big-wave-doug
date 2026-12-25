@@ -12,7 +12,7 @@ export function sheetAxis(y){
   const pressure=smooth(travel);
   return Math.sign(y)*Math.round(64*pressure)/64;
 }
-export function makeStick(pad, {press,release,enabled,pump,flag}){
+export function makeStick(pad, {press,release,enabled,pump,kick}){
   const knob=pad.querySelector('.stickGrip');
   let owner=null, box, steer=0, fore=0, sheet=0, pumped=false, pushed=false;
   function vertical(next){
@@ -35,10 +35,9 @@ export function makeStick(pad, {press,release,enabled,pump,flag}){
     // circle must not unintentionally ease a held wing. A deliberate
     // full stroke survives a tap between frames. Re-arm near center.
     sheet=sheetAxis(dy);
-    // Full Ease starts at .73 of the radius. Reserve the very top for
-    // flagging. A diagonal passing outside the pad should keep its trim.
+    // Use the full upward stroke for a leg pump only when already flagged.
     if(y>-.23)pushed=false;
-    if(y<=-.90&&!pushed){pushed=true;flag()}
+    if(y<=-.90&&!pushed){pushed=true;kick()}
     if(dy<.23)pumped=false;
     if(sheet===1&&!pumped){pumped=true;pump()}
     // Digital paddling and fore/aft weight transfer keep their hysteresis.
@@ -183,7 +182,7 @@ export function screenMode(touch,button,menuButton,announce,onExit){
 }
 
 // Only the primary touch normally gets a compatibility click. Allow a
-// second thumb to operate e.g. Flag without releasing the steering thumb.
+// second thumb to operate e.g. Prone without releasing the steering thumb.
 export function multiTouchButtons(buttons){
   for(const b of buttons){
     let finger=null;

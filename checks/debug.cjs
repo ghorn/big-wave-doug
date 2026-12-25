@@ -22,9 +22,10 @@ runBrowser(async browser=>{
  assert(fits<2,'pause overflow on '+width+' by '+fits);
  await press('flowToggle');assert.equal(await state(),'true');
  assert(await page.isVisible('#flowOptions'));
- await page.selectOption('#flowFrame','surface');
- await page.selectOption('#flowStyle','lines');
- assert.equal(await page.textContent('#flowLabel'),'Tangent · Streamlines');
+ assert.equal(await page.isVisible('#currentToggle'),spot==='crissy');
+ await page.selectOption('#flowMode','surface');
+ await page.selectOption('#flowMode','lines');
+ assert.equal(await page.textContent('#flowLabel'),'Water · Tangent · Lines');
  await shot('options');
  const overflow=await page.evaluate(()=>document.querySelector('#sheet').scrollHeight-document.querySelector('#sheet').clientHeight);
  assert(overflow<2,'options overrun by '+overflow);

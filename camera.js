@@ -1,7 +1,7 @@
 import * as T from './vendor/three.module.min.js';
 import {clamp,mix} from './math.js';
 import {activeBreak} from './breaks.js';
-import {seaHeight} from './conditions.js';
+import {seaHeight,primarySwell} from './conditions.js';
 import {smooth,section,slopeAt,reflectionX,runAt} from './shape.js';
 
 // A spring for each boom coordinate. Solve a critically damped step
@@ -85,8 +85,45 @@ function wingCamera(camera,waterAt){
   };
 }
 
+// A fixed photographer's side of the peak, just as in the surf wide
+// view. Track the refracted dominant wave, independent of board yaw,
+// short chop, wing side, and current-induced ground track.
+function swellCamera(camera){
+  const bearing=followAxis(4,.9),height=followAxis(5),clear=followAxis(8);
+  let prior,angle;
+  return (s,dt,p,enter)=>{
+    const cut=enter||s!==prior;
+    prior=s;
+    const wave=primarySwell(s.weather,s.position.x,s.position.z);
+    const theta=Math.atan2(wave.z,wave.x);
+    if(cut)angle=theta;
+    else angle+=Math.atan2(Math.sin(theta-angle),Math.cos(theta-angle));
+    // Look back towards the incoming swell from a little way down
+    // the crest. A stable side angle keeps the next ridge visible.
+    const az=bearing(angle,dt,cut)-.53;
+    const portrait=clamp((1.14-camera.aspect)/.64);
+    const range=((s.wing?10:8.6)+s.weather.waves*.94)*(1+.34*portrait);
+    const x=range*Math.cos(az),z=range*Math.sin(az);
+    const y=height(p.y,dt,cut),target=y+(s.wing?1.08:.72);
+    const base=y+range*.19+.46*s.weather.waves;
+    // Keep a sightline down to the deck when a second crest passes
+    // between lens and rider. Release the boom gradually as it passes.
+    let floor=base;
+    for(let i=2;i<=12;i++){
+      const u=i/12;
+      const h=seaHeight(s.position.x+x*u,s.position.z+z*u,s.elapsed,s.weather);
+      floor=Math.max(floor,p.y+(h-p.y)/u+.34);
+    }
+    camera.position.set(x,Math.max(floor,clear(floor,dt,cut)),p.z+z);
+    camera.fov=49+10*portrait;
+    camera.lookAt(0,target,p.z);
+    camera.updateProjectionMatrix();
+  };
+}
+
 export function ridingCamera(camera,waterAt){
-  const sail=wingCamera(camera,waterAt);
+  const sail=wingCamera(camera,waterAt),swell=swellCamera(camera);
+  let watchingSwell=false;
   // Translate with the board. Swing around the tracking point without
   // copying short steering, lip and turbulence transients to the lens.
   const yaw=followAxis(4.3,1.2),pitch=followAxis(4.5,.94),shoulder=followAxis(6,1.5);
@@ -97,6 +134,9 @@ export function ridingCamera(camera,waterAt){
   const inside=new T.Vector3();
   let previous=null,tube=0,wall=0;
   return function follow(s,mode,dt,p,windSide=s.wingSide){
+    const wasSwell=watchingSwell;
+    watchingSwell=s.open&&s.stage!=='preview'&&mode===(s.wing?4:3);
+    if(watchingSwell)return swell(s,dt,p,!wasSwell);
     if(s.wing&&s.stage!=='preview')return sail(s,mode,dt,p,windSide);
     if(s.open){
       const cut=previous!==s;

@@ -42,14 +42,14 @@ function controls(touch){
   $('wingNote').hidden=$('wingHelp').hidden=!wing;
   $('foilHelp').hidden=!foil&&!wing;
   $('sheetKey').textContent=touch?'Sheet in':'↓';
-  $('easeKey').textContent=touch?'Ease':'E';
-  $('flagKey').textContent=touch?'Full ↑':'↑';
-  $('flagHint').textContent=touch?'Flag. Full ↑ again pumps legs. ↓ grabs.':'Flag. Tap ↑ or W again to pump legs. ↓ grabs.';
+  $('easeKey').textContent=touch?'Ease':'↑';
+  $('flagKey').textContent=touch?'Flag':'Space';
+  $('flagHint').textContent='Flag or grab. While flagged, ↑ pumps legs.';
   $('draftHint').hidden=$('splitHint').hidden=fixed||!!site.open;
   $('stanceInfo').parentElement.hidden=$('railHint').hidden=$('guideStance').parentElement.hidden=fixed;
   $('stanceInfo').textContent=stance(site,wing);
-  $('guideStance').textContent=touch?(paddle?'Stand':'Get down'):'Space';
-  $('stanceHint').textContent='Tap to stand'+(site.open?' or lie down':', lie down or grab midair')+'. Hold to bail.';
+  $('guideStance').textContent=wing?(touch?'Prone':'X'):touch?(paddle?'Stand':'Get down'):'Space';
+  $('stanceHint').textContent=wing?(touch?'Lie down. Hold the action button to bail.':'Lie down. Hold Space to bail.'):'Tap to stand'+(site.open?' or lie down':', lie down or grab midair')+'. Hold to bail.';
   for(const id of ['guidePower','guideBack','guideDrop','guideCarve'])$(id).parentElement.hidden=wing||fixed;
   $('guidePower').textContent=touch?(paddle?'Paddle':foil?'Pump':'Drive'):'↑';
   $('powerHint').textContent=foil?(paddle?'Paddle into the wave. ':'')+'Once up, tap ↑ to pump forward.':

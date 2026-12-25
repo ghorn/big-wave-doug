@@ -16,10 +16,10 @@
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/svg+xml" href="./logo.svg?v=a97c887236dd">
-  <link rel="stylesheet" href="./style.css?v=ab8d4a1e0ad1">
+  <link rel="stylesheet" href="./style.css?v=9119aa4f4616">
   <link rel="stylesheet" href="./setup.css?v=a16ea6b4a672">
   <link rel="stylesheet" href="./gps.css?v=aa7efa9920ca">
-  <link rel="stylesheet" href="./mobile.css?v=ca0c11d354ad">
+  <link rel="stylesheet" href="./mobile.css?v=828b2c2a5980">
   <link rel="manifest" href="./app.webmanifest?v=fd0fffaf6670">
   <link rel="apple-touch-icon" href="./icon-180.png?v=d853a5ee5b9b">
   <meta name="mobile-web-app-capable" content="yes">
@@ -125,7 +125,7 @@
         <div id="sheetBar"><i></i></div>
         <span id="sheetValue" aria-label="Wing trim"></span>
       </div>
-      <button id="flag" type="button" aria-keyshortcuts="ArrowUp"><kbd>↑</kbd> <span>Flag</span></button>
+      <button id="lieDown" type="button" aria-keyshortcuts="X" title="Lie down on the board"><kbd>X</kbd> <span>Prone</span></button>
     </div>
   </div>
   <div id="bearing" class="playing" aria-label="Board angle relative to the wave">
@@ -168,12 +168,12 @@
     <button id="left" data-ride="left" aria-label="Turn left, left arrow or A" aria-keyshortcuts="ArrowLeft A"><kbd><svg><use href="#i-left"/></svg></kbd><span><span class="turnWord">Turn </span>left</span></button>
     <button id="right" data-ride="right" aria-label="Turn right, right arrow or D" aria-keyshortcuts="ArrowRight D"><kbd><svg class="right"><use href="#i-left"/></svg></kbd><span><span class="turnWord">Turn </span>right</span></button>
     <button id="hard" class="playing" data-ride="back" aria-label="Hold Down Arrow to lean back" aria-keyshortcuts="ArrowDown" title="Shift weight onto the tail"><kbd><svg class="down"><use href="#i-left"/></svg></kbd><span>Back</span></button>
-    <button id="pump" data-ride="forward" aria-label="Hold Up Arrow to paddle or lean forward" aria-keyshortcuts="ArrowUp"><kbd id="forwardKey"><svg class="up"><use href="#i-left"/></svg></kbd><kbd id="trimEaseKey" hidden>E</kbd><span id="action">Paddle</span><div class="charge playing" id="catchBar"><i id="catchFill"></i></div></button>
+    <button id="pump" data-ride="forward" aria-label="Hold Up Arrow to paddle or lean forward" aria-keyshortcuts="ArrowUp"><kbd id="forwardKey"><svg class="up"><use href="#i-left"/></svg></kbd><span id="action">Paddle</span><div class="charge playing" id="catchBar"><i id="catchFill"></i></div></button>
     </div>
     <button id="stance" data-ride="stance" class="playing" aria-keyshortcuts="Space" title="Tap Space to change stance or grab · Hold to bail"><kbd>Space</kbd><span class="stanceText"><span id="stanceAction">Stand</span><small>Hold to bail</small></span><span class="charge" id="bailMeter" hidden><i id="bailFill"></i></span></button>
   </div>
   <canvas id="forcePolars" role="img" aria-label="Lift and drag in lbf" hidden></canvas>
-  <div id="flowKey" hidden aria-label="Surface water velocity relative to shore in metres per second">
+  <div id="flowKey" hidden aria-label="Water, current and wind speeds relative to shore in metres per second">
     <span id="flowLabel">Absolute · Arrows</span>
     <span class="flowScale"><b>0</b><i></i><b>4</b><i></i><b>12+ m/s</b></span>
   </div>
@@ -183,21 +183,28 @@
     <div class="sheetInfo">
     <button id="polarToggle" aria-pressed="false" aria-keyshortcuts="L" hidden
       title="Observed lift vs drag in pounds-force · L">Lift / drag</button>
-    <button id="flowToggle" aria-pressed="false" aria-keyshortcuts="V" hidden
-      title="Debug surface water velocity relative to shore · V">
-      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12l8-8M5 4h6v6m2 10 8-8m-6 0h6v6"/></svg>Surface flow
-    </button>
     <h2 tabindex="-1" id="heading">How to play</h2>
     <p id="reading" hidden></p>
     <p id="summary"></p>
-    <div id="flowOptions" hidden>
-      <select id="flowFrame" aria-label="Water velocity relative to shore">
-        <option value="absolute">Absolute</option>
-        <option value="surface">Tangent</option>
+    <div id="flowOptions" role="group" aria-label="Velocity fields" hidden>
+      <button id="flowToggle" type="button" aria-keyshortcuts="V" aria-pressed="false" title="Total water velocity at the surface · V">Water<kbd>V</kbd></button>
+      <select id="flowMode" aria-label="Water display">
+        <option value="arrows">Absolute arrows</option>
+        <option value="surface">Tangent arrows</option>
+        <option value="lines">Surface streamlines</option>
       </select>
-      <select id="flowStyle" aria-label="Flow display">
-        <option value="arrows">Arrows</option>
-        <option value="lines">Streamlines</option>
+      <button id="windToggle" type="button" aria-keyshortcuts="N" aria-pressed="false" title="True wind 1.3 m above the water · N">Wind<kbd>N</kbd></button>
+      <select id="windMode" aria-label="Wind display">
+        <option value="arrows">Absolute arrows</option>
+        <option value="surface">Tangent arrows</option>
+        <option value="lines">Surface streamlines</option>
+        <option value="air">Level streamlines</option>
+      </select>
+      <button id="currentToggle" type="button" aria-keyshortcuts="U" aria-pressed="false" title="Background current without wave motion · U">Current<kbd>U</kbd></button>
+      <select id="currentMode" aria-label="Current display">
+        <option value="arrows">Absolute arrows</option>
+        <option value="surface">Tangent arrows</option>
+        <option value="lines">Surface streamlines</option>
       </select>
     </div>
     <p id="aftermath" hidden></p>
@@ -222,8 +229,8 @@
         <div id="towHelp" class="row" hidden><kbd id="towKey">Space</kbd><span>Tap, then lift to reset.</span></div>
         <div id="wingHelp" hidden>
           <div class="row"><kbd id="sheetKey">↓</kbd><span>Hold for power. Tap to pump or regrip.</span></div>
-          <div class="row"><kbd id="easeKey">E</kbd><span>Ease to slow. Release to cruise.</span></div>
-          <div class="row"><kbd id="flagKey">↑</kbd><span id="flagHint">Flag. Tap ↑ again to leg pump. ↓ grabs.</span></div>
+          <div class="row"><kbd id="easeKey">↑</kbd><span>Ease to slow. Release to cruise.</span></div>
+          <div class="row"><kbd id="flagKey">Space</kbd><span id="flagHint">Flag or grab. While flagged, ↑ pumps legs.</span></div>
           <div class="row"><kbd>← →</kbd><span>Carve across the wind to build speed.</span></div>
         </div>
         <div class="row"><kbd id="guidePower">↑</kbd><span id="powerHint"></span></div>
@@ -237,12 +244,12 @@
         <p><strong id="stanceInfo"></strong> Red shows your weight and blue shows your course.</p>
         <p id="railHint">The gold bar shows rail pressure. Easing turn means you’re unloading the rail to avoid overload.</p>
         <p id="draftHint">Turn downhill for speed as the board sinks. Hard landings can throw you off even when prone.</p>
-        <p id="openHint" hidden>The map arrow points downwind. <span id="wingNote">The yarn shows apparent wind. Tap the wing gauge to switch views.</span></p>
+        <p id="openHint" hidden>GPS arrows show wind and current. Cycle cameras for Swell view. <span id="wingNote">The yarn shows apparent wind. Tap the wing gauge to switch views.</span></p>
         <p>Aqua shows speed through water. The diamond estimates planing speed. GPS colors show ground speed.</p>
         <p id="splitHint">To finish safely, lie down clear of the wave for three seconds.</p>
         <p id="orbitHelp">Drag the title view to orbit. Pinch or scroll to zoom. Pan with two fingers or Shift-drag. Double-tap to reset.</p>
       </div>
-      <p class="keys">A / D steer · C camera · P pause · R restart · M sound · H help · B location · S surfers · V surface flow</p>
+      <p class="keys">A / D steer · C camera · P pause · R restart · M sound · H help · B location · S surfers · V water · N wind · U current · L forces</p>
     </div>
     <div id="result" hidden>
       <div><span>Distance</span><b id="endDist"></b></div>
@@ -385,7 +392,7 @@
   <div id="loading"><svg><use href="#i-wave"/></svg><div>Setting up the wave…</div></div>
 </main>
 <script src="./sound.js?v=2ed56626a2a9"></script>
-<script type="importmap">{"imports":{"./bail.js":"./bail.js?v=6cf87083d089","./balance.js":"./balance.js?v=bc402ba50789","./bathymetry.js":"./bathymetry.js?v=24a7c0f63347","./bay-coast.js":"./bay-coast.js?v=e470c45a65de","./break-picker.js":"./break-picker.js?v=a5c2fcc993fc","./breaks.js":"./breaks.js?v=5ce0be72ee64","./breeze.js":"./breeze.js?v=362daf5397cc","./camera.js":"./camera.js?v=eece35d18ebe","./cause.js":"./cause.js?v=4f31dd3d4173","./coast.js":"./coast.js?v=83dae60b343f","./conditions.js":"./conditions.js?v=2c1aeed3edda","./contact.js":"./contact.js?v=49049f0e3d5b","./crest.js":"./crest.js?v=bff3975d603b","./daylight.js":"./daylight.js?v=1dcf2a317f47","./display.js":"./display.js?v=1502b0630285","./draft.js":"./draft.js?v=c0ce1b008c5e","./dynamics.js":"./dynamics.js?v=c821cb6796cb","./eddies.js":"./eddies.js?v=3852ae548456","./equipment.js":"./equipment.js?v=7cdda99d7ff4","./fall.js":"./fall.js?v=1c71fbfeab25","./flock.js":"./flock.js?v=34624656caa0","./foam.js":"./foam.js?v=a2f2447ca73d","./foil.js":"./foil.js?v=8532b4e26f84","./gear-art.js":"./gear-art.js?v=9d46ec26e908","./golden-gate.js":"./golden-gate.js?v=ec774f0f5727","./gps.js":"./gps.js?v=63514fbf6e53","./heave.js":"./heave.js?v=c3bb7c65e693","./hull.js":"./hull.js?v=5d3b1a146712","./ice-art.js":"./ice-art.js?v=5840cc7a6156","./impact.js":"./impact.js?v=44a4ba0eafe6","./jets.js":"./jets.js?v=28b5e619d17a","./lineup.js":"./lineup.js?v=8c1bbc2f2532","./loose-board.js":"./loose-board.js?v=368f64aa4a71","./native.js":"./native.js?v=b86b2cc49ee5","./offshore.js":"./offshore.js?v=d8dae9c15619","./pilot.js":"./pilot.js?v=f881687af9a1","./plunge.js":"./plunge.js?v=a80253fde98d","./poolside.js":"./poolside.js?v=7973ab119a88","./power.js":"./power.js?v=94f3aabc0e39","./ragdoll.js":"./ragdoll.js?v=db9e0139548a","./rear.js":"./rear.js?v=10e5e52d4d1a","./reef.js":"./reef.js?v=e71071845a7d","./refreshment.js":"./refreshment.js?v=ed9f6e34b7fa","./ride.js":"./ride.js?v=efdb0a9ce90c","./rider-art.js":"./rider-art.js?v=e09a11c8ada0","./sea.js":"./sea.js?v=48282b6bfe1e","./shape.js":"./shape.js?v=09eb7bd2fe4c","./sheet-pages.js":"./sheet-pages.js?v=e4f8316ca3d4","./spill.js":"./spill.js?v=2a813be186d2","./splash.js":"./splash.js?v=1648e4b1528d","./spray-state.js":"./spray-state.js?v=a23ae64fd746","./spray.js":"./spray.js?v=1c05a0ced0ed","./steering.js":"./steering.js?v=199ef62f92e7","./strait.js":"./strait.js?v=d030ae7cfc54","./surfer.js":"./surfer.js?v=2922a941ca2a","./swell.js":"./swell.js?v=d94410df1058","./swimmer.js":"./swimmer.js?v=51cfc191e9c4","./title-camera.js":"./title-camera.js?v=d7a1eac8cfc3","./touch.js":"./touch.js?v=9086d8b39261","./trace.js":"./trace.js?v=b2d4dd51c697","./traffic.js":"./traffic.js?v=a9edef74a74f","./transmission.js":"./transmission.js?v=2a3adef14de3","./velocity-field.js":"./velocity-field.js?v=735209d8406a","./vendor/three.core.min.js":"./vendor/three.core.min.js?v=6486aa0d719c","./vendor/three.module.min.js":"./vendor/three.module.min.js?v=36a60b012033","./wake.js":"./wake.js?v=118ee76b7f40","./wash.js":"./wash.js?v=999d704a6915","./whitewater.js":"./whitewater.js?v=c1237787591c","./wind-art.js":"./wind-art.js?v=0872e10c3c91","./wind-fleet.js":"./wind-fleet.js?v=b56242b19743","./foil-livery.js":"./foil-livery.js?v=5251a81ffbeb","./bail-brace.js":"./bail-brace.js?v=3fe6bb2e7896","./air-turn.js":"./air-turn.js?v=2f9e67d73015","./body-water.js":"./body-water.js?v=4c2a85b98fa0","./entry-splash.js":"./entry-splash.js?v=d618ecbcc947","./force-sample.js":"./force-sample.js?v=d446e7002d15","./polar-panel.js":"./polar-panel.js?v=6980579d4bde","./leg-drive.js":"./leg-drive.js?v=9cc2740a7a69","./surface-light.js":"./surface-light.js?v=1c3cd8659c09","./math.js":"./math.js?v=9e626656fc7d","./random.js":"./random.js?v=be3a36f51f6f","./storage.js":"./storage.js?v=0c88f6645c0f","./clock.js":"./clock.js?v=baf1cf135f9f","./dom.js":"./dom.js?v=c4696c9f9ad8"}}</script>
-<script type="module" src="./game.js?v=5594f20a7246"></script>
+<script type="importmap">{"imports":{"./bail.js":"./bail.js?v=6cf87083d089","./balance.js":"./balance.js?v=bc402ba50789","./bathymetry.js":"./bathymetry.js?v=e8ae6f4958ca","./bay-coast.js":"./bay-coast.js?v=e470c45a65de","./break-picker.js":"./break-picker.js?v=b46b10bd7304","./breaks.js":"./breaks.js?v=f8265f0cf78e","./breeze.js":"./breeze.js?v=362daf5397cc","./camera.js":"./camera.js?v=9dcc914cefe1","./cause.js":"./cause.js?v=4f31dd3d4173","./coast.js":"./coast.js?v=83dae60b343f","./conditions.js":"./conditions.js?v=0fa125490d8e","./contact.js":"./contact.js?v=97701bdf1657","./crest.js":"./crest.js?v=1481eaf1274b","./daylight.js":"./daylight.js?v=1dcf2a317f47","./display.js":"./display.js?v=ed4d285930a9","./draft.js":"./draft.js?v=c0ce1b008c5e","./dynamics.js":"./dynamics.js?v=dd2b2b99512a","./eddies.js":"./eddies.js?v=3852ae548456","./equipment.js":"./equipment.js?v=2880d5f8a3b4","./fall.js":"./fall.js?v=1c71fbfeab25","./flock.js":"./flock.js?v=cad27fa2f040","./foam.js":"./foam.js?v=d569ad1dea0a","./foil.js":"./foil.js?v=ef46f9396baa","./gear-art.js":"./gear-art.js?v=d23e5358d9d5","./golden-gate.js":"./golden-gate.js?v=ec774f0f5727","./gps.js":"./gps.js?v=11a21489fea3","./heave.js":"./heave.js?v=00f8525de961","./hull.js":"./hull.js?v=6841d3c6f965","./ice-art.js":"./ice-art.js?v=5840cc7a6156","./impact.js":"./impact.js?v=44a4ba0eafe6","./jets.js":"./jets.js?v=28b5e619d17a","./lineup.js":"./lineup.js?v=8c1bbc2f2532","./loose-board.js":"./loose-board.js?v=368f64aa4a71","./native.js":"./native.js?v=9059625f357f","./offshore.js":"./offshore.js?v=4078c2c7f0a2","./pilot.js":"./pilot.js?v=f881687af9a1","./plunge.js":"./plunge.js?v=e8455e384cfc","./poolside.js":"./poolside.js?v=7973ab119a88","./power.js":"./power.js?v=94f3aabc0e39","./ragdoll.js":"./ragdoll.js?v=db9e0139548a","./rear.js":"./rear.js?v=b6012d2fe834","./reef.js":"./reef.js?v=e71071845a7d","./refreshment.js":"./refreshment.js?v=ed9f6e34b7fa","./ride.js":"./ride.js?v=2b8540f3c6f1","./rider-art.js":"./rider-art.js?v=e09a11c8ada0","./sea.js":"./sea.js?v=a390bf5373de","./shape.js":"./shape.js?v=f33d09d33106","./sheet-pages.js":"./sheet-pages.js?v=a811555a56cb","./spill.js":"./spill.js?v=2a813be186d2","./splash.js":"./splash.js?v=b154d05ebcb4","./spray-state.js":"./spray-state.js?v=a23ae64fd746","./spray.js":"./spray.js?v=7c5bbc0956fb","./steering.js":"./steering.js?v=199ef62f92e7","./strait.js":"./strait.js?v=d030ae7cfc54","./surfer.js":"./surfer.js?v=2922a941ca2a","./swell.js":"./swell.js?v=d94410df1058","./swimmer.js":"./swimmer.js?v=51cfc191e9c4","./title-camera.js":"./title-camera.js?v=d7a1eac8cfc3","./touch.js":"./touch.js?v=4feb989013ce","./trace.js":"./trace.js?v=28248d3ae12e","./traffic.js":"./traffic.js?v=a9edef74a74f","./transmission.js":"./transmission.js?v=2a3adef14de3","./velocity-field.js":"./velocity-field.js?v=986c907d47a1","./vendor/three.core.min.js":"./vendor/three.core.min.js?v=6486aa0d719c","./vendor/three.module.min.js":"./vendor/three.module.min.js?v=36a60b012033","./wake.js":"./wake.js?v=118ee76b7f40","./wash.js":"./wash.js?v=f3a263a26201","./whitewater.js":"./whitewater.js?v=e4002a0f70d1","./wind-art.js":"./wind-art.js?v=0872e10c3c91","./wind-fleet.js":"./wind-fleet.js?v=b56242b19743","./foil-livery.js":"./foil-livery.js?v=5251a81ffbeb","./bail-brace.js":"./bail-brace.js?v=3fe6bb2e7896","./air-turn.js":"./air-turn.js?v=2f9e67d73015","./body-water.js":"./body-water.js?v=4c2a85b98fa0","./entry-splash.js":"./entry-splash.js?v=d618ecbcc947","./force-sample.js":"./force-sample.js?v=d446e7002d15","./polar-panel.js":"./polar-panel.js?v=dc68fb17ba3e","./leg-drive.js":"./leg-drive.js?v=8538446aa092","./surface-light.js":"./surface-light.js?v=51624d4eabd9","./math.js":"./math.js?v=9e626656fc7d","./random.js":"./random.js?v=be3a36f51f6f","./storage.js":"./storage.js?v=0c88f6645c0f","./clock.js":"./clock.js?v=baf1cf135f9f","./dom.js":"./dom.js?v=fc729fddb4b8","./open-depth.js":"./open-depth.js?v=ac3ce80c2040","./shoaling.js":"./shoaling.js?v=5a93e54c37a5","./wing-grip.js":"./wing-grip.js?v=e7f16a99821c","./approach.js":"./approach.js?v=0f7e36113445","./cap-history.js":"./cap-history.js?v=05089468e969"}}</script>
+<script type="module" src="./game.js?v=417046771347"></script>
 </body>
 </html>

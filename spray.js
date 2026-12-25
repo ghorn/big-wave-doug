@@ -32,7 +32,7 @@ function makeSpray(scene,uniforms,count,order,billows=false) {
     vertexShader:`
       uniform float frameHeight; uniform vec3 sprayFocus;
       attribute vec4 fx; varying vec4 vfx;varying float distanceM;
-      ${billows?'attribute vec3 bank; uniform vec4 coastMix; varying vec3 tangent; varying vec4 focus;':''}
+      ${billows?'attribute vec3 bank; uniform vec4 surf; uniform float lead; varying float shadow; varying vec3 tangent; varying vec4 focus;':''}
       void main(){
         vec4 p=modelViewMatrix*vec4(position,1.);
         gl_Position=projectionMatrix*p;distanceM=length(p.xyz);
@@ -44,7 +44,16 @@ function makeSpray(scene,uniforms,count,order,billows=false) {
         float corridor=length(view-f*ray);
         vfx.y*=mix(.09,1.,smoothstep(.34,.97+.31*fx.x,corridor));
         vfx.y*=smoothstep(.18,.67+.25*fx.x,-p.z);
+        // Zero-weight particles still cost one fragment per covered
+        // pixel on tiled GPUs. Cull them before rasterization.
+        if(vfx.y<=0.)gl_Position=vec4(2.,2.,2.,1.);
         ${billows?`
+        // Approximate sky occlusion in the lee of the collapsing
+        // crest. surf.w is its cross-shore length scale. Brightness
+        // recovers on the forward splash as it clears the overhang.
+        float back=1.-smoothstep(.79,1.97,position.z/max(.5,surf.w));
+        float below=1.-smoothstep(.46,.98,position.y/max(.5,12.*surf.z));
+        shadow=(1.-surf.y)*back*below*smoothstep(.0,4.,-lead-position.x);
         vec3 face=mat3(viewMatrix)*vec3(0.,bank.xy);
         tangent=vec3(face.xy*vec2(1.,-1.)*fx.x,bank.z);
         // Project the front bank of mist to the plane through Doug.
@@ -62,41 +71,48 @@ function makeSpray(scene,uniforms,count,order,billows=false) {
       uniform float time;
       uniform float flipped;
       varying vec4 vfx;varying float distanceM;
-      ${billows?'varying vec3 tangent; varying vec4 focus;':''}
+      ${billows?'varying float shadow; varying vec3 tangent; varying vec4 focus;':''}
       void main(){
         vec2 p=gl_PointCoord-.5;
         float r2=dot(p,p)*4.;
-        vec3 n=texture2D(uNoise,gl_PointCoord*.185+vfx.x).rgb;
         float alpha=1.-smoothstep(.03,.99,r2);
         vec3 color=mix(vec3(.557,.783,.87),${white},vfx.z);
-        if(vfx.w>.069){
-          float density=dot(n,vec3(.46,.33,.21));
-          alpha*=smoothstep(.15,.72,density+.08-.25*r2);
-          color+=.19*(density-.47);
-        }
         ${billows?`
-        // Shape and light the front of the tumbling cloud. The extra
-        // fine mist thins at the fringes of the large rolling eddies.
-        vec2 uv=gl_PointCoord*.073+vec2(vfx.x,vfx.x*.3+time*.016);
-        vec3 roll=texture2D(uNoise,uv+.011*n.rg).rgb;
-        vec3 grains=texture2D(uNoise,uv*4.1-.022*roll.gr).rgb;
-        float vapor=.33*roll.r+.24*roll.g+.22*n.g+.21*grains.r;
-        float contour=r2+1.45*(.5-vapor);
-        float cloud=1.-smoothstep(.065,.89,contour);
-        float rim=smoothstep(.18,.68,contour);
-        float key=clamp(.155+.59*vfx.z-.39*p.y-.14*p.x*flipped+.78*(roll.r-.5)+.23*rim,0.,1.);
-        color=mix(vec3(.116,.395,.57),vec3(1.,.994,.98),key);
-        color+=.43*(vapor-.5)+.22*(grains.g-.5);
-        float gap=dot(tangent.xy,p)+tangent.z+.34*(grains.x-.5);
-        alpha=cloud*(1.-smoothstep(.56,.99,r2))*(.51+.49*vapor)*smoothstep(-.15,.68,gap);
         if(vfx.w<.15){
           // Pinpricks of specular light on the heavier falling drops.
           alpha=(1.-smoothstep(.12,1.,r2))*smoothstep(-.02,.10,tangent.z);
           color=mix(vec3(.81,.93,.99),vec3(1.,1.,.95),vfx.z);
+        }else{
+          vec3 n=texture2D(uNoise,gl_PointCoord*.185+vfx.x).rgb;
+          // Shape and light the front of the tumbling cloud. The extra
+          // fine mist thins at the fringes of the large rolling eddies.
+          vec2 uv=gl_PointCoord*.073+vec2(vfx.x,vfx.x*.3+time*.016);
+          vec3 roll=texture2D(uNoise,uv+.011*n.rg).rgb;
+          vec3 grains=texture2D(uNoise,uv*4.1-.022*roll.gr).rgb;
+          float vapor=.33*roll.r+.24*roll.g+.22*n.g+.21*grains.r;
+          float contour=r2+2.22*(.5-vapor);
+          float cloud=1.-smoothstep(.065,.89,contour);
+          float rim=smoothstep(.18,.68,contour);
+          float key=clamp(.155+.59*vfx.z-.53*p.y-.14*p.x*flipped+.78*(roll.r-.5)+.14*rim,0.,1.);
+          color=mix(vec3(.116,.395,.57),vec3(1.,.994,.98),key);
+          color+=.43*(vapor-.5)+.22*(grains.g-.5);
+          color*=1.-shadow*vec3(.43,.34,.27);
+          float gap=dot(tangent.xy,p)+tangent.z+.34*(grains.x-.5);
+          alpha=cloud*(1.-smoothstep(.43,.99,r2))*(.29+.7*vapor)*smoothstep(-.15,.68,gap);
         }
         float distanceToRider=length(focus.xy+focus.z*vec2(p.x,-p.y));
         alpha*=mix(1.,.045+.955*smoothstep(.74,2.22,distanceToRider),focus.w);
-        `:''}
+        `:`
+        if(vfx.w>.069){
+          vec3 n=texture2D(uNoise,gl_PointCoord*.185+vfx.x).rgb;
+          float density=dot(n,vec3(.46,.33,.21));
+          // Larger mist puffs disperse into a veil. Reduce repeated
+          // bright circles where old crest plumes overlap.
+          float diffuse=smoothstep(.85,2.9,vfx.w);
+          alpha*=mix(1.,.41,diffuse)*smoothstep(.15,.72,density+.08-.25*r2);
+          color+=.19*(density-.47)-.07*diffuse;
+        }
+        `}
         float visibility=1.-.58*smoothstep(44.,168.,distanceM);
         gl_FragColor=vec4(sprayLight(color,distanceM),vfx.y*alpha*visibility);
       }`

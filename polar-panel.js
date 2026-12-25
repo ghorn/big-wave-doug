@@ -1,29 +1,106 @@
-// A short history of measured operating points. Each point is sampled
-// from a real midpoint force evaluation. No angle sweep or replay.
 const colors={hull:'#65f3e5',foil:'#ffc762',wing:'#e1bcff'};
 function end(x){
   const p=10**Math.floor(Math.log10(x));
-  return p*([1,2,4,6,8].find(y=>y*p>=x)||10);
+  return p*([1,1.5,2,2.5,3,4,6,8].find(y=>y*p>=x)||10);
 }
 const value=x=>Math.abs(x)<10?x.toFixed(1):String(Math.round(x));
 const font=' "Avenir Next",system-ui,sans-serif';
+
+// Every committed force sample contributes one fixed simulation tick to
+// a bin in lbf. The small canvas is a density texture, independent of HUD
+// size and DPR. Only an outlying force can coarsen the physical bins.
+// Merge exact pairs on that axis so the count survives every expansion.
+const nx=128,ny=96;
+function history(key){
+  const wing=key==='wing',counts=new Float64Array(nx*ny);
+  let xSpan=wing?10:20,ySpan=wing?25:100,xMin=0,yMin=0;
+  let peak=0,dirty=false,layer,ink,image;
+  const bounds={left:0,right:xSpan,low:0,high:ySpan};
+
+  function grow(drag,lift){
+    const west=drag<xMin,south=lift<yMin;
+    const dx=west||drag>=xMin+xSpan,dy=south||lift>=yMin+ySpan;
+    const old=counts.slice();
+    counts.fill(0);
+    for(let i=0;i<old.length;i++){
+      if(!old[i])continue;
+      let x=i%nx,y=Math.floor(i/nx);
+      if(dx)x=Math.floor(x/2)+(west?nx/2:0);
+      if(dy)y=Math.floor(y/2)+(south?ny/2:0);
+      const n=counts[x+y*nx]+=old[i];
+      peak=Math.max(peak,n);
+    }
+    if(west)xMin-=xSpan;
+    if(south)yMin-=ySpan;
+    if(dx)xSpan*=2;
+    if(dy)ySpan*=2;
+  }
+  function add({drag,lift}){
+    if(!Number.isFinite(drag)||!Number.isFinite(lift))return;
+    bounds.left=Math.min(bounds.left,drag);
+    bounds.right=Math.max(bounds.right,drag);
+    bounds.low=Math.min(bounds.low,lift);
+    bounds.high=Math.max(bounds.high,lift);
+    while(drag<xMin||drag>=xMin+xSpan||lift<yMin||lift>=yMin+ySpan)grow(drag,lift);
+    const i=Math.min(nx-1,Math.floor(nx*(drag-xMin)/xSpan));
+    const j=Math.min(ny-1,Math.floor(ny*(lift-yMin)/ySpan));
+    peak=Math.max(peak,++counts[j*nx+i]);
+    dirty=true;
+  }
+  function paint(ctx,x,y){
+    if(!peak)return;
+    if(!layer){
+      layer=document.createElement('canvas');
+      layer.width=nx;layer.height=ny;ink=layer.getContext('2d');
+      ink.fillStyle=colors[key];ink.fillRect(0,0,nx,ny);
+      image=ink.getImageData(0,0,nx,ny);
+    }
+    if(dirty){
+      // A logarithmic response keeps brief visits visible beside a long
+      // cruise. Resolve physical bins only when the plot is on screen.
+      const scale=136/Math.log1p(Math.max(120,peak));
+      for(let i=0;i<counts.length;i++){
+        image.data[4*i+3]=counts[i]?52+scale*Math.log1p(counts[i]):0;
+      }
+      ink.putImageData(image,0,0);
+      dirty=false;
+    }
+    // The first row is the lowest lift. Flip the image to match the plot.
+    ctx.save();ctx.scale(1,-1);
+    ctx.drawImage(layer,x(xMin),-y(yMin),x(xMin+xSpan)-x(xMin),y(yMin)-y(yMin+ySpan));
+    ctx.restore();
+  }
+  return {bounds,add,paint};
+}
 
 export function polarPanel(canvas,button,params){
   const ctx=canvas.getContext('2d');
   let active=params.has('polar')&&params.get('polar')!=='0',run,last=-1;
   const trail=[];
+  let heat;
+  function visibility(){
+    button.setAttribute('aria-pressed',String(active));
+    canvas.hidden=!active||!run;
+  }
   function reset(s){
     run=s;trail.length=0;last=-1;
-    if(s){s.inspectForces=active;s.forceSample=null}
-    button.setAttribute('aria-pressed',String(active));
-    canvas.hidden=!active||!s;
+    heat={};
+    // A first look midway through a ride includes the launch. Hiding
+    // the panel suspends drawing only. A new ride clears all samples.
+    if(s){s.inspectForces=true;s.forceSample=null}
+    visibility();
     canvas.dataset.plots=s?.wing?'2':'1';
   }
-  function toggle(){active=!active;reset(run)}
+  function toggle(){active=!active;visibility()}
   button.onclick=toggle;
   reset(null);
   function record(s){
-    if(s.forceSample&&s.elapsed-last>.049){
+    if(!s.forceSample)return;
+    for(const k in s.forceSample){
+      const p=s.forceSample[k];
+      if(p)(heat[k]??=history(k)).add(p);
+    }
+    if(s.elapsed-last>.049){
       trail.push(s.forceSample);
       if(trail.length>100)trail.shift();
       last=s.elapsed;
@@ -38,13 +115,13 @@ export function polarPanel(canvas,button,params){
     const size=tiny?9:width<188?10:12,lh=size+4,pad=tiny?6:11;
     const now=s.forceSample||{};
     let left=0,right=keys[0]==='wing'?10:20,high=keys[0]==='wing'?25:100,low=0;
-    for(const frame of [...trail,now])for(const k of keys){
-      const p=frame[k];if(!p)continue;
-      right=Math.max(right,p.drag);left=Math.min(left,p.drag);
-      high=Math.max(high,p.lift);low=Math.min(low,p.lift);
+    for(const k of keys){
+      const p=heat[k]?.bounds;if(!p)continue;
+      right=Math.max(right,p.right);left=Math.min(left,p.left);
+      high=Math.max(high,p.high);low=Math.min(low,p.low);
     }
-    high=end(high);low=low<-.5?-end(-low):0;
-    right=end(right);left=left<-.5?-end(-left):0;
+    high=end(high);low=low<0?-end(Math.max(1,-low)):0;
+    right=end(right);left=left<0?-end(Math.max(1,-left)):0;
     // A very short phone has room for a sparkline beside the values.
     const mini=height<94;
     const x0=mini?pad+2:pad+size*2.25,x1=mini?width*.30:width-pad,y0=pad+3;
@@ -54,6 +131,11 @@ export function polarPanel(canvas,button,params){
     function line(a,b,c,d,color){
       ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.strokeStyle=color;ctx.stroke();
     }
+    ctx.save();
+    ctx.beginPath();ctx.rect(x0,y0,x1-x0,y1-y0);ctx.clip();
+    ctx.globalCompositeOperation='lighter';
+    for(const k of keys)heat[k]?.paint(ctx,x,y);
+    ctx.restore();
     const grid='#bce6ff31',axis='#c6ebfa85',pale='#afcfde';
     for(let i=0;i<=4;i++){
       const a=x0+(x1-x0)*i/4,b=y0+(y1-y0)*i/4;
@@ -94,6 +176,7 @@ export function polarPanel(canvas,button,params){
     });
   }
   function draw(s){
+    if(!active)return;
     const w=canvas.clientWidth,h=canvas.clientHeight;
     if(!w||!h)return;
     if(canvas.width!==2*w||canvas.height!==2*h){canvas.width=2*w;canvas.height=2*h}
@@ -106,7 +189,7 @@ export function polarPanel(canvas,button,params){
     }
     const values=Object.entries(s.forceSample||{}).filter(([,p])=>p)
       .map(([k,p])=>k+' lift '+value(p.lift)+' drag '+value(p.drag));
-    canvas.setAttribute('aria-label','Forces in lbf · '+values.join(' · '));
+    canvas.setAttribute('aria-label','Forces in lbf · '+values.join(' · ')+' · Brighter areas show more time at that load this ride. White rings mark current forces.');
   }
   return {draw,record,toggle,reset};
 }

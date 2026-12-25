@@ -9,7 +9,7 @@ import {waveSpeed} from './breaks.js';
 import {aeration} from './spill.js';
 import {swell} from './swell.js';
 import {plunge,contactEdge,layerWeight} from './plunge.js';
-import {smooth,section,boreFraction,runAt,flatWater,flatAngle,backScale,backHeight,jetRun} from './shape.js';
+import {smooth,section,boreFraction,runAt,flatWater,flatAngle,backScale,backHeight,jetRun,jetPacket} from './shape.js';
 import {disturbance,current,ARC} from './eddies.js';
 const {min,max,sin,cos,exp,PI,sqrt}=Math;
 const V=()=>new Vector3();
@@ -152,7 +152,12 @@ export function wash(s){
     const roller=foam*exp(-max(0,depth)*.58);
     const currentV=run+e.v/.42;
     const backWater=local?angle>PI:id>=back;
-    const drop=backWater?0:nz*currentV,shore=backWater?2.3:waveSpeed()-ny*currentV;
+    let drop=backWater?0:nz*currentV,shore=backWater?2.3:waveSpeed()-ny*currentV;
+    if(!local&&angle>PI){
+      const packet=jetPacket(r,angle-PI),mix=smooth((angle-PI)/.65);
+      drop+=mix*(packet.vy-drop);
+      shore+=mix*(waveSpeed()+packet.speed-shore);
+    }
     velocity.set(e.u/.42*exposed+.55*roller,
       drop*exposed*(1-.88*foam)-roller*(3.2+1.25*cos((p.z-shift)*.85)),
       shore*exposed*(1-.57*foam)+3.15*roller);

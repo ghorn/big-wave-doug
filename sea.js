@@ -144,7 +144,7 @@ void main() {
 `;
 
 const oceanFrag = common + transmission + surfaceLight + movingSkin + /*glsl*/`
-varying vec4 vFlow; varying float vRearZ; varying vec2 vJet; varying vec3 vn;
+varying vec4 vFlow; varying float vRearZ; varying vec2 vJet; varying float vThin; varying vec3 vn;
 varying vec4 vField; varying vec2 vCap; varying vec3 vHit;
 uniform vec3 board;
 uniform float wash;
@@ -257,6 +257,7 @@ void main(){
     N=normalize(N-N.y*fade*vec3(dot(grad,kx),0.,dot(grad,kz)));
     perturb+=shoulder*(.68+.34*detail)*(.53+.47*broad.g);
   }
+  float glintVariance=reflectedVariance(materialPoint,.40*perturb);
   vec3 T=vec3(0.,N.z,-N.y)/max(.001,length(N.yz));
   vec3 B=cross(T,N);
   // The rolled-back skin uses a different parameter from the face.
@@ -321,7 +322,7 @@ void main(){
   vec3 opposite=mix(vec3(.008,.105,.185),vec3(.10,.58,.60),smoothstep(-.38,.96,R.y+wind*.08));
   reflection=mix(opposite,reflection,.15+.85*skyVisible);
   water=mix(water,reflection,(.047+.89*fresnel)*(.68+.32*skyVisible));
-  water+=lightTint()*(.18*pow(spark,24.)+.61*pow(spark,142.)+2.6*pow(spark,1200.))*skyVisible*(1.-.70*wall);
+  water+=lightTint()*(.18*glintLobe(spark,24.,glintVariance)+.61*glintLobe(spark,142.,glintVariance)+2.6*glintLobe(spark,1200.,glintVariance))*skyVisible*(1.-.70*wall);
   float sheen=max(0.,dot(R,normalize(vec3(.27,.65,.5))));
   water+=vec3(.73,1.,1.)*(.11*pow(sheen,32.)+.34*pow(sheen,410.))*(1.-.58*over);
   // Stretch bubble filaments with the resolved currents. Persistent
@@ -360,7 +361,7 @@ void main(){
     float reflected=sat(.46*fresnel+.24*offshore+.47*trough);
     localWater=mix(seaLight(localWater),skyR,.41*reflected);
     water=mix(water,localWater,heavy);
-    water+=lightTint()*.42*pow(spark,170.)*skyVisible;
+    water+=lightTint()*.42*glintLobe(spark,170.,glintVariance)*skyVisible;
     water+=.18*max(0.,gleam-.68);
     water+=.084*vec3(.78,.93,1.)*streaks*streaks*wall;
   }
@@ -465,7 +466,7 @@ void main(){
     vec3 lee=seaLight(mix(vec3(.008,.061,.126),vec3(.018,.29,.35),windward));
     vec3 mirror=mix(seaLight(vec3(.022,.132,.182)),skyR,smoothstep(-.26,.24,R.y));
     lee=mix(lee,mirror,.10+.87*fresnel);
-    lee+=lightTint()*(.21*pow(spark,29.)+1.7*pow(spark,330.))+.064*(grain.b-.5);
+    lee+=lightTint()*(.21*glintLobe(spark,29.,glintVariance)+1.7*glintLobe(spark,330.,glintVariance))+.064*(grain.b-.5);
     float sprayBack=smoothstep(.44,.75,.32*chop.g+.25*silk.b+.23*ripple.g+.2*grain.x);
     float spindrift=sat((1.-smoothstep(.1,11.,-vJet.x))*depth*(.34+1.23*sprayBack));
     water=mix(water,mix(lee,white,spindrift),shoulder);
@@ -563,7 +564,7 @@ export function makeSea(scene,land){
     time:{value:0},travel:{value:0},shoreSpeed:{value:0},sprayFocus:{value:new T.Vector3()},lead:{value:0},board:{value:new T.Vector3()},
     trail:{value:trail},boardA:{value:0},backWake:{value:0},throughJet:{value:0},frameHeight:{value:720},kickOut:{value:0},boardAxis:{value:new T.Vector2()},wash:{value:0},formation:{value:1},reefSlab:{value:0},
     railWash:{value:new T.Vector3()},
-    uNoise:{value:noise},skinTile:{value:surfaceTile(noise)}, uSun:{value:new T.Vector3(-1,.17,.06).normalize()},
+    uNoise:{value:noise},skinTile:{value:surfaceTile(noise)},slopeLoss:{value:surfaceTile(noise).userData.variance}, uSun:{value:new T.Vector3(-1,.17,.06).normalize()},
     coast:{value:map},shoreHand:{value:activeBreak().hand}
   };
   const sky=new T.Mesh(new T.SphereGeometry(720,32,20),new T.ShaderMaterial({
@@ -586,7 +587,7 @@ export function makeSea(scene,land){
   const buffers=[];
   /** @type {[string,number,number][]} */
   const channels=[
-    ['jet',wasm.sea_jet(),2],['position',wasm.sea_xyz(),3],['normal',wasm.sea_normals(),3],
+    ['liquid',wasm.sea_liquid(),2],['jet',wasm.sea_jet(),2],['position',wasm.sea_xyz(),3],['normal',wasm.sea_normals(),3],
     ['field',wasm.sea_field(),4],['cap',wasm.sea_cap(),2],['hit',wasm.sea_hit(),3]
   ];
   for(const [name,ptr,width] of channels){
@@ -596,14 +597,15 @@ export function makeSea(scene,land){
   }
   const material=new T.ShaderMaterial({uniforms,side:T.DoubleSide,
     vertexShader:`
-      attribute vec2 jet; attribute vec4 field; attribute vec2 cap; attribute vec3 hit;
+      attribute vec2 liquid; attribute vec2 jet; attribute vec4 field; attribute vec2 cap; attribute vec3 hit;
       ${waveTransport}
-      varying float vRearZ; varying vec2 vJet; varying vec3 vn; varying vec4 vField; varying vec2 vCap; varying vec3 vHit; varying vec3 vPos;
+      varying float vRearZ; varying vec2 vJet; varying float vThin; varying vec3 vn; varying vec4 vField; varying vec2 vCap; varying vec3 vHit; varying vec3 vPos;
       void main(){
         vn=normal;
         // Non-plunging back rows carry a signed distance and wave-frame Z.
         vJet=vec2(jet.x,jet.x<0.?1.:jet.y);
-        transport(position,normal,field.x,jet.x);
+        transport(position,normal,field.x,jet.x,liquid.x);
+        vThin=liquid.y;
         vRearZ=jet.x<0.?jet.y:vFlow.x;
         vPos=position;
         vField=field;vCap=cap;vHit=hit;

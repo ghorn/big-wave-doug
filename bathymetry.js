@@ -1,3 +1,4 @@
+import {gateDepth,bayDepth,reefDepth} from './open-depth.js';
 import {smoothstep as smooth,mix} from './math.js';
 // Distances in metres. +x is along the ride, +z toward shore in the
 // *inertial* frame of the solver. A higher z means farther inshore,
@@ -23,14 +24,12 @@ export const beds={
   crissy:{kind:0,name:'Bay sand',mist:[.078,.285,.26],haze:.24,sediment:.79,
     profile(x,z){
       // Schematic strait, inner shoals and island shelf. Metres below datum.
-      const patch=(cx,cz,rx,rz)=>Math.exp(-(((x-cx)/rx)**2+((z-cz)/rz)**2));
-      return 13+55*patch(-2466,-1270,1280,412)-8*patch(-2360,-395,510,240)
-        -9*patch(-2130,-1880,420,225)-9*patch(2435,-2026,400,335)+1.2*n(x*.02,z*.04);
+      return gateDepth(x,z)+1.2*n(x*.02,z*.04);
     }},
   third:{kind:0,name:'Bay silt',mist:[.16,.295,.236],haze:.29,sediment:.92,
-    profile(x,z){return 4.9+4*smooth(12,90,z)+.7*sin(.13*z+.025*x)}},
+    profile(x,z){return bayDepth(z)+.7*sin(.13*z+.025*x)}},
   hookipa:{kind:3,name:'Outer reef',mist:[.013,.39,.47],haze:.095,sediment:.19,
-    profile(x,z){return 8.5+2*sin(.065*z+.026*x)+n(x*.1,z*.08)}},
+    profile(x,z){return reefDepth()+2*sin(.065*z+.026*x)+n(x*.1,z*.08)}},
   blacks:{kind:0,name:'Sandbar',mist:[.064,.335,.337],haze:.14,sediment:.88,
     profile(x,z){
       const bar=z+3.6*sin(.078*x)+1.8*sin(.18*x);

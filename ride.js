@@ -1,3 +1,4 @@
+import {maxBank} from './contact.js';
 import {clamp,damp} from './math.js';
 export {clamp,damp,mix} from './math.js';
 import {legDrive} from './leg-drive.js';
@@ -28,7 +29,7 @@ const {sin,cos,min,max,exp}=Math;
 // lower here. Starting farther shoreward lets the crest catch up to a
 // stationary paddler. Paddling changes which slope they intercept.
 const approaches={
-  blacks:[.67,5.7],swamis:[.70,4.35],pipeline:[.96,6.1],wedge:[.72,6.1],
+  blacks:[.67,5.7],swamis:[1.10,4.35],pipeline:[.96,6.1],wedge:[.72,6.1],
   mavericks:[1.62,5.95],teahupoo:[.81,5.9],nazare:[1.85,6.5],jaws:[1.525,5.5]
 };
 function paddleStart(site,board){
@@ -132,11 +133,21 @@ function updateWind(s){
 // the motion. A fraction of the unbalanced rider moment reaches the deck.
 // All torques and inertia are divided by the combined mass.
 export function transferWeight(s,steer,dt){
-  const maxBank=.14, spring=steer?58:83.52;
+  const spring=steer?58:83.52;
   const damping=2*Math.sqrt(spring*rollInertia);
-  const drive=spring*maxBank*(steer*s.stand-s.edge);
+  // A rider can counter steady rail pressure by shifting the
+  // center of effort under the feet. Follow the measured moment
+  // with the low-frequency lag of the same ankle spring, c/k.
+  // Sudden pressure asymmetry still rolls the deck. Never hold
+  // a support moment through flight or unload a dry side.
+  const moment=s.railRestoring||0;
+  const prior=s.railTrim||0;
+  const bound=s.railLimit||0;
+  const trim=moment+(prior-moment)*Math.exp(-dt*spring/damping);
+  s.railTrim=s.gap||!s.stand?0:clamp(trim,-bound,bound);
+  const drive=spring*maxBank*(steer*s.stand-s.edge)+s.railTrim*s.stand;
   const reaction=s.gap ? 0 : .07*s.stand*s.grip*(s.riderMoment||0);
-  s.edgeRate+=dt*((drive+reaction)/maxBank-damping*s.edgeRate)/rollInertia;
+  s.edgeRate+=dt*((drive+reaction-moment)/maxBank-damping*s.edgeRate)/rollInertia;
   s.edge=clamp(s.edge+dt*s.edgeRate,-1,1);
   if(Math.abs(s.edge)===1&&s.edgeRate*s.edge>0)s.edgeRate=0;
 }
@@ -255,6 +266,7 @@ function riseFree(s,dt){
   s.rawLoad=s.load=s.peakDemand=s.capacity=s.plane=s.sink=s.sinkRate=s.displacement=0;
   s.minDemand=null;s.normalSpeed=s.head=0;
   s.planing=s.buoyancy=0;s.freeboard=s.thickness;s.resultant.set(0,0,0);
+  s.railLimit=s.railRestoring=s.railTrim=0;
   s.riderMoment=s.wash=0;
   s.gap=max(0,p.y-s.kick.y);s.keel=s.gap;
   return {x:p.x,a:s.a,va:0,vx:v.x};
@@ -457,9 +469,9 @@ function guidance(s,steer,power){
   if(s.open&&s.wantStand){
     if(s.wing){
       if(!s.weather.wind)return 'No wind · Change conditions in the spot menu';
-      if(s.elapsed<1.8&&s.sheeting<.91)return '↓ Sheet in · E Ease · ↑ Flag';
+      if(s.elapsed<1.8&&s.sheeting<.91)return '↓ Sheet in · ↑ Ease · Space Flag';
       const a=s.weather.angle*Math.PI/180;
-      if(cos(a+s.turn)>.68&&s.gap>.06)return 'Downwind · ↑ to flag';
+      if(cos(a+s.turn)>.68&&s.gap>.06)return 'Downwind · Space to flag';
       if(s.wet<3.8&&s.sheeting<.69)return 'Sheet in or pump ↓ for lift';
     }
     if(s.foil&&s.foilDepth<.13)return 'Tip near surface';

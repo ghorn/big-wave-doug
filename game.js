@@ -32,7 +32,13 @@ const pages=sheetPages(sheet);
 const options={front:0,audio:false,preview:1};
 const basicViews=['Wide view','Chase view','View from the shoulder'];
 const wingViews=[...basicViews,'Reverse chase'],surfViews=[...basicViews,'Waterline','Aerial'];
-const ridingViews=s=>s.wing?wingViews:s.open?basicViews:surfViews;
+// The same index can mean reverse chase or waterline. Keep manual views
+// per rig in this tab. A menu orbit never overrides a gameplay choice.
+const cameras={surf:0,foil:1,wing:1,openSurf:0,openFoil:1,openWing:1};
+const openViews=[...basicViews,'Swell view'],openWingViews=[...wingViews,'Swell view'];
+const cameraRig=s=>s.open?(s.wing?'openWing':s.foil?'openFoil':'openSurf'):
+  s.wing?'wing':s.foil?'foil':'surf';
+const ridingViews=s=>s.open?(s.wing?openWingViews:openViews):s.wing?wingViews:surfViews;
 const keymap={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ArrowUp:'forward',KeyW:'forward',ArrowDown:'back'};
 const gps=makeGPS(),inputs=new Map();
 // Queue edges separately so a quick tap between frames survives until a
@@ -41,13 +47,7 @@ let stanceTaps=0,stanceTicks=0,pendingKick=false,pendingBrake=false;
 const touchControls=matchMedia('(pointer: coarse)');
 const handOnWing=()=>s.wing&&s.wantStand&&!s.driver;
 const stick=makeStick($('stick'),{press,release,
-  // The stick rearms this edge only near center. The throw that flags
-  // the wing can't also start a leg stroke, even if the thumb stays up.
-  flag(){
-    if(!handOnWing())return;
-    if(s.flagged)pendingKick=true;
-    else toggleWing();
-  },
+  kick(){if(handOnWing()&&s.flagged)pendingKick=true},
   pump(){if(handOnWing()&&!inputs.has('ArrowDown'))queuePump()},
   enabled:()=>touchControls.matches&&mode==='play'&&!sheet.open&&!destinations.open});
 function clearInputs(){
@@ -58,7 +58,10 @@ function clearInputs(){
 }
 function release(code,cancel=false){
   if(inputs.get(code)==='stance'){
-    if(!cancel)stanceTaps++;
+    if(!cancel){
+      if(handOnWing())toggleWing();
+      else stanceTaps++;
+    }
     stanceTicks=0;
   }
   inputs.delete(code);
@@ -112,21 +115,49 @@ let fall,dialog='',returnTo='',notice=0,dirty=true;
 // A diagnostic view only. Keep it for the session, without saving it as
 // a ride preference or touching the simulation clock when paused.
 const polars=polarPanel($('forcePolars'),$('polarToggle'),link.searchParams);
-const flowToggle=$('flowToggle'),frameChoice=$('flowFrame'),styleChoice=$('flowStyle');
-function setFlow(enabled){
-  const surface=frameChoice.value==='surface',lines=styleChoice.value==='lines';
-  view.setFlowVisible(enabled,{surface,lines});
-  flowToggle.setAttribute('aria-pressed',String(enabled));
-  $('flowOptions').hidden=flowToggle.hidden||!enabled;
-  $('flowLabel').textContent=(surface?'Tangent':'Absolute')+' · '+(lines?'Streamlines':'Arrows');
-  $('flowKey').hidden=!enabled;
+const fields=[
+  {id:'flow',name:'Water',key:'KeyV',render:view.setFlowVisible},
+  {id:'wind',name:'Wind',key:'KeyN',render:view.setWindVisible},
+  {id:'current',name:'Current',key:'KeyU',render:view.setCurrentVisible}
+].map(({id,name,key,render})=>{
+  const button=$(id+'Toggle');
+  const menu=$(/** @type {'flowMode'|'windMode'|'currentMode'} */(id+'Mode'));
+  const preset=link.searchParams.get(id);
+  const surface=link.searchParams.get(id==='flow'?'component':id+'Component')==='surface';
+  // Older links used two selectors. Surface water lines always integrate
+  // the tangent field, while free-air paths may also leave that surface.
+  if(preset==='lines')menu.value=id==='wind'&&!surface?'air':'lines';
+  else if(surface||preset==='surface')menu.value='surface';
+  let enabled=preset!==null&&preset!=='0';
+  const available=()=>id!=='current'||s.open;
+  function toggle(){
+    if(!available())return;
+    enabled=!enabled;
+    refreshFields();
+  }
+  button.onclick=toggle;
+  menu.onchange=()=>{enabled=true;refreshFields()};
+  function update(){
+    const active=enabled&&available(),v=menu.value;
+    button.hidden=menu.hidden=!available();
+    button.setAttribute('aria-pressed',String(active));
+    const surface=v==='surface'||v==='lines',lines=v==='lines'||v==='air';
+    render(active,{surface,lines});
+    if(!active)return '';
+    if(id==='current'&&!s.weather.current)return 'Current · Slack';
+    return name+' · '+(surface?'Tangent':'Absolute')+' · '+(lines?'Lines':'Arrows');
+  }
+  return {key,toggle,update};
+});
+function refreshFields(){
+  const labels=fields.map(f=>f.update()).filter(Boolean);
+  const legend=$('flowKey');
+  $('flowLabel').textContent=labels.join('\n');
+  legend.hidden=!labels.length;
+  legend.dataset.rows=String(labels.length);
   dirty=true;
 }
-flowToggle.onclick=()=>setFlow($('flowKey').hidden);
-frameChoice.onchange=styleChoice.onchange=()=>setFlow(true);
-if(link.searchParams.get('component')==='surface')frameChoice.value='surface';
-if(link.searchParams.get('flow')==='lines')styleChoice.value='lines';
-setFlow(link.searchParams.has('flow')&&link.searchParams.get('flow')!=='0');
+refreshFields();
 function openSetup(group,event){
   if(mode==='ready')screenView.setup();
   if(event?.currentTarget?.closest('.rideIdentity')){
@@ -184,9 +215,10 @@ function reset(home=false){
   if(trace){trace.length=0;fallTrace.length=0}
   if(fall)fall.clear();
   gps.reset();
-  const previousViews=ridingViews(s);
   fall=null;s=home?makePilotRide(locals[surfer]):makeRide(false,locals[surfer]);view.select(surfer);clock=0;
-  if(options.front>=basicViews.length&&previousViews!==ridingViews(s))options.front=0;
+  refreshFields();
+  const preferred=cameras[cameraRig(s)];
+  options.front=preferred<ridingViews(s).length?preferred:+!!s.foil;
   if(sheet.open)sheet.close();
   $('rideBreak').textContent=activeBreak().name;
   $('ridePlace').textContent=activeBreak().place;
@@ -240,8 +272,7 @@ function show(type){
     kicked&&s.end!=='rest'?'You cleared the lip and landed out back. ':'';
   if(!info)$('summary').textContent=split+landing+(!end?(s.open?'Your ride is paused.':'The wave is paused.'):cause?.summary||'You’re clear of the wave.');
   $('guide').hidden=!info;
-  $('polarToggle').hidden=flowToggle.hidden=type!=='pause';
-  $('flowOptions').hidden=flowToggle.hidden||$('flowKey').hidden;
+  $('polarToggle').hidden=$('flowOptions').hidden=type!=='pause';
   // Help has one way back. Pause and results already have explicit
   // Resume / Quit actions, so an extra close button would duplicate one.
   $('close').hidden=!info;
@@ -303,6 +334,7 @@ $('camera').onclick=()=>{
   const cameraMode=mode==='ready'?'preview':'front';
   const views=mode==='play'?ridingViews(s):basicViews;
   options[cameraMode]=(options[cameraMode]+1)%views.length;dirty=true;
+  if(mode==='play')cameras[cameraRig(s)]=options.front;
   announce(views[options[cameraMode]]);
 };
 $('sound').onclick=()=>{
@@ -311,10 +343,17 @@ $('sound').onclick=()=>{
   $('sound').setAttribute('aria-pressed',String(active));
   $('sound').setAttribute('aria-label',active?'Mute sound':'Enable sound');
 };
-$('flag').onclick=toggleWing;
+$('lieDown').onclick=lieDown;
+function lieDown(){
+  if(mode!=='play'||sheet.open||destinations.open||!handOnWing()||held('stance'))return;
+  stanceTaps=1;
+  focusGame();
+}
 function toggleWing(){
   if(mode!=='play'||!s.wing||s.rope||!s.wantStand||sheet.open||destinations.open)return;
   pendingKick=false;
+  // Holding Ease through a flag must not inject a foot stroke.
+  if(!s.flagged)for(const [id,action] of inputs)if(action==='forward')inputs.set(id,'waitForRelease');
   s.flagged=!s.flagged;s.pullTime=0;s.grabPump=0;s.strokeTime=0;s.backHeld=held('back');
   announce(s.flagged?'Wing flagged':'Wing in hand');
   focusGame();
@@ -359,9 +398,10 @@ window.addEventListener('keydown',e=>{
     if(!e.repeat)polars.toggle();
     return;
   }
-  if(code==='KeyV'){
+  const field=fields.find(f=>f.key===code);
+  if(field){
     e.preventDefault();
-    if(!e.repeat)setFlow($('flowKey').hidden);
+    if(!e.repeat)field.toggle();
     return;
   }
   if((code==='KeyS'||code==='KeyB')&&!e.repeat&&(sheet.open?!$('changeSetup').hidden:mode==='ready')){
@@ -387,12 +427,7 @@ window.addEventListener('keydown',e=>{
   }
   if(code in keymap||code==='Enter'||code==='Escape')e.preventDefault();
   if(e.repeat)return;
-  // Once flagged, forward goes to the legs. Regrip is explicit via the
-  // button, or a new Down stroke. Prone paddling always keeps forward.
-  if(mode==='play'&&handOnWing()&&!s.flagged){
-    if(keymap[code]==='forward')return toggleWing();
-    if(code==='KeyE'){e.preventDefault();return press(code,'ease')}
-  }
+  if(code==='KeyX'&&mode==='play'&&handOnWing())return lieDown();
   if(code in keymap)return press(code,keymap[code]);
   if(code==='Enter'&&mode==='ready')reset();
   if(code==='KeyC')$('camera').click();
@@ -408,7 +443,7 @@ document.addEventListener('click',e=>{
 $('stance').onclick=e=>{
   if(!e.detail&&!e.pointerType&&mode==='play'&&!sheet.open&&!destinations.open){press('click','stance');release('click')}
 };
-multiTouchButtons(document.querySelectorAll('nav button,#flag,#gps,#rideSetup,#powerGauge'));
+multiTouchButtons(document.querySelectorAll('nav button,#lieDown,#gps,#rideSetup,#powerGauge'));
 const controls=buttons(document,'[data-ride]');
 for(const b of controls){
   b.onpointerdown=e=>{
@@ -461,7 +496,7 @@ function hud(){
   const paddle=s.stage==='paddle',free=s.stage==='ride';
   const up=s.wantStand;
   for(const b of controls)b.classList.toggle('active',held(b.dataset.ride)||
-    handOnWing()&&(b.id==='hard'&&stick.sheet>0||b.id==='pump'&&(stick.sheet<0||held('ease')))||
+    handOnWing()&&(b.id==='hard'&&stick.sheet>0||b.id==='pump'&&stick.sheet<0)||
     b.id==='left'&&stick.steer>0||b.id==='right'&&stick.steer<0);
   $('bearing').classList.toggle('easing',s.assist<.95&&!s.end);
   const sailing=handOnWing(),legPump=s.foil&&s.wantStand&&(!s.wing||sailing&&s.flagged);
@@ -476,11 +511,8 @@ function hud(){
   if(aft.lastElementChild.textContent!==lower)aft.lastElementChild.textContent=lower;
   aft.title=s.float?'Drag your feet to slow down':s.body?'Streamline and glide':sailing?(s.flagged?'Grab the wing and pump':'Pull in the wing · Tap repeatedly to pump'):'Shift weight onto the tail';
   aft.setAttribute('aria-label',lower+' · '+aft.title+' · ↓');
-  const easeKey=sailing&&!s.flagged&&!touch;
-  $('forwardKey').hidden=easeKey;
-  $('trimEaseKey').hidden=!easeKey;
-  fore.setAttribute('aria-keyshortcuts',sailing&&!s.flagged?'E':'ArrowUp W');
-  fore.setAttribute('aria-label',legPump?(s.wing?'Pump legs · Full ↑':'Shift forward and pump · ↑'):sailing?(touch?'Ease wing · Full up to flag':'Ease wing · E'):
+  fore.setAttribute('aria-keyshortcuts','ArrowUp W');
+  fore.setAttribute('aria-label',legPump?(s.wing?'Pump legs · Full ↑':'Shift forward and pump · ↑'):sailing?'Ease wing · ↑':
     upper+(s.body?' · Swim, release to glide':boardTrim&&!paddling?' · Shift weight forward':'')+' · ↑');
   $('trimPanel').hidden=mode!=='play'||!s.wing||!!s.rope;
   if(s.wing){
@@ -493,23 +525,18 @@ function hud(){
     wind.style.opacity=Math.hypot(fore,cross)<.05?'0':'1';
     write('windSpeed',Math.round(air.length()/knot)+' kt');
     if(touch)write('sheetValue',Math.round(100*s.sheeting)+'%');
-    $('flag').hidden=!s.wantStand;
-    $('flag').setAttribute('aria-pressed',String(s.flagged));
-    $('flag').querySelector('kbd').hidden=s.flagged;
-    if(s.flagged)$('flag').removeAttribute('aria-keyshortcuts');
-    else $('flag').setAttribute('aria-keyshortcuts','ArrowUp W');
-    $('flag').lastElementChild.textContent=s.flagged?'Regrip':'Flag';
+    $('lieDown').hidden=!sailing;
     $('sheetBar').title='Sheet '+Math.round(100*s.sheeting)+'%';
     $('sheetBar').querySelector('i').style.width=(100*s.sheeting)+'%';
   }
   const charging=s.bailHold>.2;
   $('stance').hidden=fixedRider();
-  const tap=s.rope?'Release tow':!up?'Stand':paddle?'Cancel':s.kick?'Grab':'Get down';
+  const tap=s.rope?'Release tow':!up?'Stand':sailing?(s.flagged?'Grab wing':'Flag wing'):paddle?'Cancel':s.kick?'Grab':'Get down';
   write('stanceAction',tap);
   $('stance').classList.toggle('charging',charging);
   $('stance').classList.toggle('towing',!!s.rope);
   $('stance').querySelector('small').hidden=s.body||!!s.rope;
-  $('stance').title=s.rope?'Space to release tow':'Tap Space to change stance or grab · Hold to bail';
+  $('stance').title=s.rope?'Space to release tow':tap+' · Space · Hold to bail';
   $('stance').setAttribute('aria-label',s.rope?'Release tow · Space':tap+' · Hold to bail');
   $('bailMeter').hidden=!charging;
   $('bailFill').style.width=100*(s.bailHold||0)+'%';
@@ -591,8 +618,8 @@ function hud(){
     .replace('Hold ↑ to swim','Push ↑ to swim').replace('Hold ↑ to paddle','Push ↑ to paddle')
     .replace('Space to stand','Tap Stand').replace('Space to get down','Tap Get down')
     .replace('Space to grab the board','Tap Grab').replace('Space to release the line','Tap Release tow')
-    .replace('Space to release','Tap Release tow').replace('↑ to flag','Full ↑ to flag')
-    .replace('↓ Sheet in · E Ease · ↑ Flag','Drag for trim · Full ↑ to flag');
+    .replace('Space to release','Tap Release tow').replace('Space to flag','Tap Flag wing')
+    .replace('↓ Sheet in · ↑ Ease · Space Flag','Drag for trim · Tap Flag wing');
   if(s.flagged&&s.wing&&s.wantStand&&tip.startsWith('Wing flagged')){
     if(held('back')||stick.sheet>0)tip=touch?'Center, then pull down':'Release ↓, then tap ↓ to grab';
     else if(touch)tip='Full ↑ Leg pump · ↓ Grab';
@@ -647,9 +674,8 @@ function frame(now){
         // Pass the same fractional command to the load forecast and the
         // live step. The keyboard retains its original boolean controls.
         const loose=handOnWing()&&s.flagged;
-        const ease=handOnWing()&&!loose&&held('ease');
-        const trim=touchControls.matches&&handOnWing()&&!ease&&!inputs.has('ArrowUp')&&!inputs.has('KeyW')&&!inputs.has('ArrowDown');
-        const power=trim?(loose?pendingKick:stick.sheet<0&&-stick.sheet):pendingKick||held('forward')||ease;
+        const trim=touchControls.matches&&handOnWing()&&!inputs.has('ArrowUp')&&!inputs.has('KeyW')&&!inputs.has('ArrowDown');
+        const power=trim?(loose?pendingKick:stick.sheet<0&&-stick.sheet):pendingKick||held('forward');
         const back=trim?stick.sheet>0&&stick.sheet:pendingBrake||held('back');
         pendingKick=pendingBrake=false;
         if(held('stance'))stanceTicks++;

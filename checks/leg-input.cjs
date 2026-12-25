@@ -27,14 +27,26 @@ async function run(browser,touch,wing){
   if(wing){
     if(touch)await move(-.96);else await key.down('ArrowUp');
     const first=await tick(2);
-    assert(first.flagged&&!first.power);
+    assert(!first.flagged&&first.power);
+    assert.equal(await page.innerText('#action'),'Ease');
+    if(touch){
+      // Flag with the other thumb while holding Ease. Release just
+      // the second contact, leaving the original one in place.
+      const b=await page.locator('#stance').boundingBox();
+      const button={id:2,x:b.x+b.width/2,y:b.y+b.height/2};
+      await dev.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[
+        {id:1,x:box.x+box.width*.5,y:box.y+box.height*.02},button]});
+      await dev.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[button]});
+    }else await key.press('Space');
+    const loose=await tick(2);
+    assert(loose.flagged&&!loose.power);
     if(touch){
       await move(-.64,'touchMove');await move(-.96,'touchMove');
     }else await key.down('ArrowUp'); // OS repeat
     await tick(48);
     assert(await page.evaluate(()=>dougTrace.slice(-50).every(t=>t.flagged&&!t.power)));
     if(touch)await lift();else await key.up('ArrowUp');
-    assert.equal(await page.getAttribute('#flag','aria-keyshortcuts'),null);
+    assert.equal(await page.innerText('#stanceAction'),'Grab wing');
   }else{
     await key.press('Space');
     assert(!(await tick(2)).rope);

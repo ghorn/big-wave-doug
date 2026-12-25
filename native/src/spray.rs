@@ -72,7 +72,7 @@ fn components(a: f64, r: &Column) -> (f64, f64) {
         (z, -0.5 * d * y * (m + (1. - m) * w * w))
     } else if a > PI {
         (
-            -r.jet_slope(),
+            -r.parcel(a - PI).stretch * crate::sea::jet_time(r.h),
             -1.16 * r.h * (a - PI),
         )
     } else {
@@ -472,7 +472,11 @@ pub unsafe extern "C" fn spray_tails(
             INPUT[j];
         let rear = crate::wake::rear(j);
         let next_index = (j + 1).min(n - 1);
-        let next = if crate::wake::rear(next_index) == rear { INPUT[next_index] } else { INPUT[j] };
+        let next = if crate::wake::rear(next_index) == rear {
+            INPUT[next_index]
+        } else {
+            INPUT[j]
+        };
         let k = u - j as f64;
         let peel = fan * if bank * side < 0. { 1. } else { 0.14 };
         let bias = side * push;
@@ -647,7 +651,7 @@ pub unsafe extern "C" fn spray_rim(wind: f64, spill: bool) {
             let drift = age * (1.4 + 4.1 * gust) * (1. + wind * 0.75);
             // Start the wind plume at the upper boundary of the
             // aerated crown, including the raised reef slab.
-            let crown = if spill {0.94 * k} else {r.crown(launch.t)};
+            let crown = if spill { 0.94 * k } else { r.crown(launch.t) };
             y = py
                 + (0.12 + crown + age * (1.45 + 2.9 * f + (1.3 + 2.1 * k + 3.4 * wind) * gust)
                     - 4.905 * age * age);
@@ -662,11 +666,7 @@ pub unsafe extern "C" fn spray_rim(wind: f64, spill: bool) {
                 * gust
                 * (1. - pow(phase, 2.4))
                 * if mist { 0.83 } else { 0.96 }
-                * if spill {
-                    fringe
-                } else {
-                    fringe
-                };
+                * if spill { fringe } else { fringe };
         } else {
             let (py, pz) = r.bare(r.edge - 0.075 * f, launch.t, s.dev);
             let sheet = sat((r.edge - 3.22) * 1.2);
@@ -720,15 +720,21 @@ pub unsafe extern "C" fn spray_curtain(spill: bool, addr: usize, offset: f64) {
     let t = s.t;
     for i in 0..1800 {
         let [a, b, c, d, e, f, g] = SEED[i];
-        let center = if spill {-3.} else {-s.pocket};
+        let center = if spill { -3. } else { -s.pocket };
         let x = fract(d - (s.travel + center) / 42.) * 42. - 21. + center;
         let age = 0.38 * fract(t / 0.38 + a);
         let mut past = s;
         past.t -= age;
-        if !spill { past.pocket += age * if s.preview { 1.5 } else { 11.6 } * s.dev; }
+        if !spill {
+            past.pocket += age * if s.preview { 1.5 } else { 11.6 } * s.dev;
+        }
         let r = past.section(x, false).0;
         let surf = !spill && r.edge > PI;
-        let angle = if surf {PI + (r.edge - PI).min(1.82) * (1. - b*b*b*g)} else {r.edge - 0.015 * b};
+        let angle = if surf {
+            PI + (r.edge - PI).min(1.82) * (1. - b * b * b * g)
+        } else {
+            r.edge - 0.015 * b
+        };
         let (py, pz) = r.profile(angle, past.t, s.dev);
         let fall = sat((r.edge - 3.14) / 1.5);
         let cluster = 0.5 + 0.3 * sin(4. * r.u + 3. * t) + 0.2 * sin(r.u * 12. - 7. * t);
@@ -738,24 +744,30 @@ pub unsafe extern "C" fn spray_curtain(spill: bool, addr: usize, offset: f64) {
         // Advect along its flight tangent with a smaller normal velocity
         // for bursting bubbles. Previously the entire source was inside
         // the mesh, falling vertically from the inner branch.
-        let (y,z) = if surf {
-            let (vy, vz) = r.jet_velocity(angle - PI);
-            let speed = hypot(vy,vz).max(0.1);
-            let incoming = r.liquid_flux()/speed;
+        let (y, z) = if surf {
+            let packet = r.parcel(angle - PI);
+            let (vy, vz) = (packet.vy, packet.speed);
+            let speed = hypot(vy, packet.stretch).max(0.1);
+            let incoming = r.wet_depth(packet);
             let skin = 0.10 + 1.7 * incoming;
-            let depth = skin + (r.crown(past.t)-skin)*(1.-smooth((angle-PI)/1.87));
-            let eject = depth * (0.72 + 0.56*e) + age*(0.5+3.4*f*cluster);
-            (py + eject*vz/speed + age*(vy+v+1.45*(c-0.29)-4.905*age),
-             pz - eject*vy/speed + age*(vz+1.5*e))
+            let depth = skin + (r.crown(past.t) - skin) * (1. - smooth((angle - PI) / 1.87));
+            let eject = depth * (0.72 + 0.56 * e) + age * (0.5 + 3.4 * f * cluster);
+            (
+                py + eject * packet.stretch / speed
+                    + age * (vy + v + 1.45 * (c - 0.29) - 4.905 * age),
+                pz - eject * vy / speed + age * (vz + 1.5 * e),
+            )
         } else {
-        let y = py
-            + (0.075 + (c - 0.5) * 0.32 + age * (0.25 - 3.3 * fall * cluster + v)
-                - 4.905 * age * age);
-        let z = pz + ((e - 0.6) * (0.55 + age * 1.3) + age * 2.1);
-        (y,z)
+            let y = py
+                + (0.075 + (c - 0.5) * 0.32 + age * (0.25 - 3.3 * fall * cluster + v)
+                    - 4.905 * age * age);
+            let z = pz + ((e - 0.6) * (0.55 + age * 1.3) + age * 2.1);
+            (y, z)
         };
         let mut fade = sat((21. - (x - center).abs()) * 0.32) * sat(1. - age / 0.38);
-        if surf {fade *= smooth(r.breaking*1.6);}
+        if surf {
+            fade *= smooth(r.breaking * 1.6);
+        }
         if spill {
             fade *= sat((y + 0.28) * 3.)
         } else if fade > 0. && y < r.h {
@@ -771,8 +783,9 @@ pub unsafe extern "C" fn spray_curtain(spill: bool, addr: usize, offset: f64) {
             i,
             size,
             if spill { r.breaking } else { s.dev }
-                * fade * (0.42 + 0.74 * cluster)
-                * if surf && i < 1000 {0.21} else {1.},
+                * fade
+                * (0.42 + 0.74 * cluster)
+                * if surf && i < 1000 { 0.21 } else { 1. },
             0.64 + 0.35 * b,
             a,
         )

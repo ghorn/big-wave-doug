@@ -4,7 +4,7 @@ use crate::math::smooth;
 use crate::eddies::current;
 use crate::shape::section;
 use crate::spray::metric;
-use crate::{ceil, cos, exp, floor, hypot, sin};
+use crate::{ceil, cos, exp, floor, hypot, sin, sqrt};
 const SIZE: usize = 352;
 const TEXELS: usize = SIZE * SIZE;
 const ACROSS: f64 = 8.;
@@ -127,7 +127,7 @@ fn transport(source: [f64; 22], dev: f64, travel: f64, p: &mut [f64; 23]) {
     p[18] = dy / age.max(0.00001);
 }
 // R = submerged turbulence, G = entrained air, BA = signed slopes of
-// short gravity-wave packets. Speeds and dispersion are visual fits.
+// short gravity-wave packets. Amplitude and bandwidth are visual fits.
 unsafe fn stamp(p: [f64; 23], a: f64, length: f64, beam: f64) {
     let [age, edge, power, _, _, push, mast, broad, forward, speed, _, _, line, px, pa, skew, radius, _, _, tx, ty, cross, span] =
         p;
@@ -157,7 +157,16 @@ unsafe fn stamp(p: [f64; 23], a: f64, length: f64, beam: f64) {
     let width = span + age * (0.42 + 0.044 * speed);
     let front = span + fan * age;
     let rim = 0.126 + 0.24 * age + 0.065 * broad;
-    let extent = front + 3.4 * rim;
+    // Gravity ripples and bubbles separate after release. The first
+    // mode spanning the swept footprint sets a characteristic wavelength.
+    // Keep >= 6 pixels per wave, especially for the unresolved mast wake.
+    // Deep water is an approximation for short waves on the local chart.
+    let lambda = (4. * span).max(6. / SCALE);
+    let wave_k = core::f64::consts::TAU / lambda;
+    let cp = sqrt(9.81 / wave_k);
+    let group = span + 0.5 * cp * age;
+    let width_rms = 0.40 * lambda + 0.1 * cp * age;
+    let extent = (front + 3.4 * rim).max(group + 2. * width_rms);
     let reach = 0.24 + 0.013 * speed + 0.09 * age + 0.23 * broad;
     let rx = SCALE * (tx.abs() * reach + ty.abs() * extent) / line;
     let ry =
@@ -207,13 +216,17 @@ unsafe fn stamp(p: [f64; 23], a: f64, length: f64, beam: f64) {
             let k = v / (width + 0.2);
             let bed = (1. - k * k).max(0.);
             let foam = (1. - 0.56 * d * d).max(0.);
-            let envelope = (1. - 0.085 * d * d).max(0.);
+            let distance = v - group;
+            let envelope = (1. - 0.25 * distance * distance / (width_rms * width_rms)).max(0.);
             let score = taper * (bed + 0.85 * foam + 0.32 * envelope);
             if score <= WEIGHT[i] as f64 {
                 continue;
             }
             WEIGHT[i] = score as f32;
-            let slope = taper * envelope * envelope * bias * side * sin(d * 3.2);
+            // The envelope travels at cg=cp/2, the oscillation at cp.
+            let slope = if envelope > 0. {
+                taper * envelope * envelope * bias * side * sin(wave_k * (v - span - cp * age))
+            } else { 0. };
             DATA[i] = [
                 (255. * (taper * bed * (0.80 + 0.5 * broad)).min(1.)) as u8,
                 (255. * (taper * foam * bias * (1. - 0.18 * broad)).min(1.)) as u8,

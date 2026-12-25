@@ -16,6 +16,9 @@ export function makeSplash(scene,uniforms){
     uniforms,transparent:true,depthWrite:false,
     vertexShader:`
       uniform float frameHeight;
+      uniform vec3 sprayFocus,uSun;
+      varying vec3 lightDir;
+      varying float distanceM,visible;
       attribute vec4 flux;
       varying vec4 water;
       varying vec3 p;
@@ -25,10 +28,22 @@ export function makeSplash(scene,uniforms){
         float diameter=.61+.43*flux.y+.19*flux.x;
         gl_Position=projectionMatrix*mv;
         gl_PointSize=clamp(diameter*frameHeight*.5*projectionMatrix[1][1]/max(.01,-mv.z),1.,.42*frameHeight);
+        // Eye distance and spray-focus attenuation are constant
+        // across each packet. Express the light in billboard axes.
+        lightDir=mat3(viewMatrix)*uSun;
+        vec3 ray=sprayFocus-cameraPosition;
+        vec3 view=position-cameraPosition;
+        distanceM=length(view);
+        float f=clamp(dot(view,ray)/max(dot(ray,ray),.01),0.,1.);
         water.y*=smoothstep(.36,2.67,-mv.z);
+        visible=smoothstep(-.24,.23,water.z)
+                *(.06+.94*smoothstep(.45,1.59,length(view-f*ray)));
+        if(water.y*visible<=0.)gl_Position=vec4(2.,2.,2.,1.);
       }`,
     fragmentShader:droplets+sprayAir+`
-      uniform vec3 sprayFocus,foamTint,uSun;
+      uniform vec3 foamTint;
+      varying float distanceM,visible;
+      varying vec3 lightDir;
       uniform sampler2D uNoise;
       uniform float time,travel;
       varying vec4 water;
@@ -43,17 +58,13 @@ export function makeSplash(scene,uniforms){
         vec3 grains=texture2D(uNoise,.135*uv+.044*warp.xy).rgb;
         float lace=.43*warp.g+.28*grains.r+.18*grains.g+.11*grains.b;
         float fragments=smoothstep(.32,.64,lace+.15*water.y-.12*water.x);
-        float opacity=.41*water.y*(.06+.94*fragments)*smoothstep(-.24,.23,water.z);
+        float opacity=.41*water.y*(.06+.94*fragments)*visible;
         opacity*=1.-smoothstep(.04,.95,rad+.38*(.52-lace));
-        vec3 ray=sprayFocus-cameraPosition;
-        vec3 view=p-cameraPosition;
-        float f=clamp(dot(view,ray)/dot(ray,ray),0.,1.);
-        opacity*=.06+.94*smoothstep(.45,1.59,length(view-f*ray));
         vec3 N=vec3(q.x,-q.y,sqrt(1.-rad));
-        float light=.23*abs(dot(N,uSun))+.19*N.y+.22*water.w+.88*lace;
+        float light=.23*max(0.,dot(N,lightDir))+.19*N.y+.22*water.w+.88*lace;
         vec3 white=mix(vec3(.078,.42,.48),vec3(.99,1.,.987),smoothstep(.15,.97,light));
         white+=.14*(grains.g-.48);
-        gl_FragColor=vec4(sprayLight(white*foamTint,length(view)),opacity);
+        gl_FragColor=vec4(sprayLight(white*foamTint,distanceM),opacity);
 
       }`
   });

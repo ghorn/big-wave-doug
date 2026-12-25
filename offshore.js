@@ -1,3 +1,4 @@
+import {capHistory,capSpan} from './cap-history.js';
 import {clamp as sat} from './math.js';
 import {sceneryRandom} from './random.js';
 import {windFleet} from './wind-fleet.js';
@@ -55,7 +56,8 @@ void main(){
 
 const ocean=common+surfaceLight+/* glsl */`
 varying vec3 slope;
-uniform sampler2D trail;
+uniform sampler2D trail,whitecaps;
+uniform vec2 capCorner;
 uniform vec2 board,direction;
 uniform float clearance,wing;
 void main(){
@@ -94,7 +96,8 @@ void main(){
   vec3 r=reflect(-v,n);
   float fres=waterFresnel(dot(n,v));
   float glint=max(0.,dot(r,sun));
-  float shine=(pow(glint,42.)*.22+pow(glint,330.)*.64+pow(glint,1300.)*1.95)*(.73+.27*wind);
+  float glintVariance=reflectedVariance(vec3(capillary.x,wp.y,capillary.y),(.02+.32*wind)*mix(.36,1.,near));
+  float shine=(glintLobe(glint,42.,glintVariance)*.22+glintLobe(glint,330.,glintVariance)*.64+glintLobe(glint,1300.,glintVariance)*1.95)*(.73+.27*wind);
   vec3 deep=mix(vec3(.015,.169,.247),vec3(.006,.239,.411),maui);
   vec3 scatter=mix(vec3(.047,.410,.413),vec3(.009,.683,.661),maui);
   deep=mix(deep,vec3(.062,.224,.263),south*.78);
@@ -123,7 +126,7 @@ void main(){
     reflection=mix(reflection,lightTint()*vec3(.46,.145,.093),.8*reflectance);
   }
   color=mix(seaLight(color),reflection,.069+.82*fres);
-  color+=shine*lightTint()+lightTint()*.105*pow(glint,19.);
+  color+=shine*lightTint()+lightTint()*.105*glintLobe(glint,19.,glintVariance);
   color+=.17*(small.x+small.y);
   // The same local breaking fraction drives the water velocity and
   // this foam. Tear the front edge into streaks running down the face.
@@ -132,8 +135,28 @@ void main(){
   float lace=texture2D(grain,q*vec2(.14,.042)-vec2(.31,.012)*clockT+.025*b.rg).g;
   float fringe=smoothstep(.13,.92,spill+.35*(patches-.5)+.27*(lace-.44));
   float cap=fringe*(.6+.55*lace)+.34*spill+.15*wind*smoothstep(.55,.76,patches)*sat(height);
-  color+=vec3(.08,.19,.21)*spill;
-  float foam=cap+.82*wake.r+.64*wake.g;
+
+  // Delayed bubbles and porous foam rafts left after the breaking
+  // crest has passed. The history texture and its fine stipple share
+  // the current frame. Fade before the edge of the local chart.
+  vec2 cell=(uv-capCorner)/${capSpan.toFixed(1)};
+  float margin=1.-smoothstep(.24,.47,length(d)/${capSpan.toFixed(1)});
+  vec2 residue=texture2D(whitecaps,cell).rg*margin;
+  vec3 cells=texture2D(grain,q*vec2(.048,.087)).rgb;
+  float flecks=texture2D(grain,q*vec2(.144,.286)+.051*(cells.gb-.5)).g;
+  vec2 patchMass=texture2D(grain,q*vec2(.018,.011)).rg;
+  float air=.45*cells.r+.13*cells.g+.27*flecks+.15*patchMass.g;
+  // The broad spill proxy saturates across a whole ridge in steep seas.
+  // Represent unresolved entrainment as patches within this envelope,
+  // reserving the brightest foam for active, locally dense spill.
+  float resolved=.62*air+.38*patchMass.r+.37*(patches-.5)+.14*(spill-.84);
+  float dense=smoothstep(.32,.77,resolved);
+  cap=min(cap,1.)*(.19+.87*dense);
+  color+=vec3(.08,.19,.21)*spill*(.31+.69*dense);
+  color=mix(color,seaLight(vec3(.25,.61,.66)),.54*residue.x);
+  float raft=smoothstep(.54,.81,air+.24*residue.y);
+  float spent=min(1.,1.80*residue.y)*(.051+.87*raft);
+  float foam=cap+(1.-sat(cap))*spent+.82*wake.r+.64*wake.g;
   float bubbles=.21*rip.x+.35*fleck.g+.19*b.x+.25*skin.air.y;
   foam=smoothstep(.04,.94,foam*(.14+1.93*bubbles));
   color=mix(color,mistLight(vec3(.896,.985,1.))*(.60+.56*fleck.x+.16*bubbles),.98*foam);
@@ -197,6 +220,11 @@ function surface(scene,uniforms){
     .setUsage(T.DynamicDrawUsage);
   const pos=attribute(wasm.open_positions());
   const slope=attribute(wasm.open_slopes());
+  const history=capHistory(row,pos.array,slope.array);
+  const capsMap=new T.DataTexture(history.pixels,history.size,history.size,T.RGFormat);
+  capsMap.minFilter=capsMap.magFilter=T.LinearFilter;
+  uniforms.whitecaps={value:capsMap};
+  uniforms.capCorner={value:new T.Vector2()};
   for(let j=0;j<row-1;j++)for(let i=0;i<row-1;i++){
     const k=j*row+i;
     indices.push(k,k+row,k+1,k+1,k+row,k+row+1);
@@ -217,6 +245,12 @@ function surface(scene,uniforms){
     const start=begin();
     seaGrid(x,z,t,weather);
     end('water.openMesh',start);
+    const foamStart=begin();
+    if(history.update(s,t,x,z,weather.current*knot)){
+      uniforms.capCorner.value.set(history.x,history.z);
+      capsMap.needsUpdate=true;
+    }
+    end('water.openFoam',foamStart);
     const capStart=begin();caps(x,z,t,p,weather);end('water.openSpray',capStart);
     pos.needsUpdate=slope.needsUpdate=true;
   };
@@ -276,7 +310,6 @@ function trail(scene,uniforms) {
   return (s,p)=>{
     const {weather,position,velocity,elapsed:t}=s;
     const x=position.x+p.x,z=position.z+p.z;
-    const tide=weather.current*knot;
     airVelocity(weather,air);
     let dt=prev?t-prev.t:0;
     if(!prev||prev.s!==s||dt<0||dt>.32){
@@ -321,6 +354,20 @@ function trail(scene,uniforms) {
     }
     prev={s,t};
     while(marks.length&&t-marks[0].t>3.2)marks.shift();
+    // Surface streaks follow the same finite-depth orbital velocity
+    // as the board. Bound step length after slow frames. These marks
+    // have no feedback on forces. Do not advect newborn marks twice.
+    for(const m of marks){
+      const span=Math.min(dt,t-m.t);
+      if(span<=0)continue;
+      const n=Math.ceil(span*24),step=span/n;
+      for(let j=0;j<n;j++){
+        const time=t-span+j*step;
+        const a=seaSample(m.x,m.z,time,weather);
+        const b=seaSample(m.x+.5*a.u*step,m.z+.5*a.v*step,time+.5*step,weather);
+        m.x+=step*b.u;m.z+=step*b.v;
+      }
+    }
     c.setTransform(1,0,0,1,0,0);
     c.fillStyle='#000';c.fillRect(0,0,384,384);
     c.setTransform(9.6,0,0,9.6,192,192);
@@ -329,7 +376,7 @@ function trail(scene,uniforms) {
       let last;
       for(const m of marks){
         const age=t-m.t,dist=side*(m.wide+age*m.splay);
-        const X=m.x-x+tide*age+dist*m.bx,Z=m.z-z+dist*m.bz;
+        const X=m.x-x+dist*m.bx,Z=m.z-z+dist*m.bz;
         if(last&&m.t-last.t<.26){
           const bright=sat(m.power*exp(-age*.89)*(side?.78:1.7));
           c.beginPath();c.moveTo(last.X,last.Z);c.lineTo(X,Z);
@@ -344,7 +391,7 @@ function trail(scene,uniforms) {
     let count=0;
     for(const d of drops){
       // Analytic linear air drag and gravity in the world frame. Only
-      // airborne particles drift with wind. The surface wake uses tide.
+      // airborne particles drift with wind. The surface wake drifts with water.
       const age=t-d.t,flight=(1-exp(-age*d.drag))/d.drag,drift=age-flight;
       const X=d.x+d.u*flight+air.x*drift,Z=d.z+d.v*flight+air.z*drift;
       const Y=d.y+d.h*flight-9.81*drift/d.drag;
@@ -369,7 +416,7 @@ export function offshore(scene){
   let site=null,gate=null;
   const noise=oceanNoise();
   const uniforms={
-    panorama:{value:panorama},grain:{value:noise},skinTile:{value:surfaceTile(noise)},
+    panorama:{value:panorama},grain:{value:noise},skinTile:{value:surfaceTile(noise)},slopeLoss:{value:surfaceTile(noise).userData.variance},
     along:{value:new T.Vector2()},origin:{value:new T.Vector2()},
     board:{value:new T.Vector2()},direction:{value:new T.Vector2()},
     hour:{value:1},sun:{value:new T.Vector3()},clearance:{value:0},wing:{value:0},

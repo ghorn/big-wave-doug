@@ -11,7 +11,7 @@ const random=n=>{const x=sin(n*72.417+27.6)*7777;return x-Math.floor(x)};
 // speed and the remaining speed along the crest. In very long swell
 // let the crest overtake the birds rather than teleport to its face.
 export function passage(w,t,x,z,seed,maui=false){
-  const c=primarySwell(w),k=Math.hypot(c.kx,c.kz),phaseSpeed=c.w/k;
+  const c=primarySwell(w,x,z),k=Math.hypot(c.kx,c.kz),phaseSpeed=c.w/k;
   const wind=w.wind*knot*.56,air=maui?13.6:12.4;
   const wn=wind*cos(PI/20),wt=-wind*sin(PI/20);
   const across=max(-air*.85,min(air*.85,phaseSpeed-wn));
@@ -30,7 +30,7 @@ export function passage(w,t,x,z,seed,maui=false){
     vee:random(seed+3)<.52,span:maui?1.01:2.10};
 }
 export function birdAt(pass,i,t){
-  const {w,c,k,x,z,vx,vz,dx,dz,seed,vee,span,maui,wn,phaseSpeed}=pass;
+  const {w,x,z,vx,vz,dx,dz,seed,vee,span,maui,wn}=pass;
   const u=t-pass.t,j=seed*8+i,r=random(j+2)*tau;
   // Followers lag by a few spans. Small, independently varying offsets
   // around echelon positions keep adjacent wing tips loosely staggered.
@@ -38,8 +38,9 @@ export function birdAt(pass,i,t){
   const lag=span*(slot*(maui?2.51:1.74)+(i?.19:.09)*sin(.67*t+r)+.24*random(j+5));
   const cross=span*(side*slot*(maui?1.57:1.03)+(i?.18:.09)*cos(.75*t+r));
   const X=x+vx*u-dx*lag-dz*cross,Z=z+vz*u-dz*lag+dx*cross;
-  const phase=c.kx*X+c.kz*Z-c.w*t+c.phase;
-  const lift=c.a*k*sin(phase)*(phaseSpeed-wn);
+  const local=primarySwell(w,X,Z),waveNumber=Math.hypot(local.kx,local.kz);
+  const phase=local.kx*X+local.kz*Z-local.w*t+local.phase;
+  const lift=local.a*sin(phase)*(local.w-waveNumber*wn);
   const level=seaHeight(X,Z,t,w);
   // A wave of short flapping bouts travels back through the group.
   // Glide for longer in rising air. Reduce the amplitude at each end.

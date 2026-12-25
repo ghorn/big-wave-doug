@@ -6,7 +6,7 @@ import {wasm,begin,end} from './native.js';
 import {rollerTop} from './whitewater.js';
 import {activeBreak} from './breaks.js';
 import {swell} from './swell.js';
-import {section,runAt,runout,smooth,flatWater,stepSlope,jetRun,jetSlope} from './shape.js';
+import {section,runAt,runout,smooth,flatWater,stepSlope,jetRun,jetPacket} from './shape.js';
 
 const {PI,sqrt,cos,sin,exp,min,max,floor,abs}=Math;
 const g=9.81;
@@ -87,22 +87,23 @@ function contact(r,water){
   if(r.edge<PI+1.3)return null;
   const hit=jetLimit(r,water);
   if(hit===r.edge)return null;
-  const b=hit-PI,flight=sqrt(1.16*r.h/g);
-  const z=-runAt(PI,r)+jetRun(r,b);
+  const b=hit-PI,p=jetPacket(r,b);
+  const z=-runAt(PI,r)+p.speed*p.age;
   const y=r.h*(2-.58*b*b);
-  const vn=g*flight*b,vz=jetSlope(r)/flight;
+  const vn=-p.vy,vz=p.speed;
   // Thickness at the foot is an effective water thickness, excluding
   // entrained air. Ramp the wet area as the rounded nose touches down.
   const wet=smooth((r.edge-hit)*1.16*r.h*b/.48);
-  const thickness=(.165+.055*r.slab+.085*r.cross)*sqrt(r.h/5)*r.breaking;
-  const rate=wet*thickness*Math.hypot(vn,vz);
+  // Wet fraction models gradual entrainment across a rounded rim.
+  // The subsequent sweep integrates this flux over material labels.
+  const rate=wet*p.flux;
   if(rate<.0001)return null;
   // The spray sheet leaves with only part of the incoming energy.
   const up=vn*(.37+.065*r.cross),reach=vz+.215*vn;
   // Opposing wave momentum diverts part of the jet up the face.
   // Keep the two ballistic sheets within the available volume and energy.
   const back=.045+.41*r.cross;
-  return {z,y,vn,reach,up,rate,back,energy:.5*rate*(vn*vn+vz*vz)};
+  return {z,y,vn,vz,reach,up,rate,back,release:r.clock-p.age,energy:.5*rate*(vn*vn+vz*vz)};
 }
 
 export function launch(hit,inward){
@@ -195,6 +196,7 @@ export function makePlunge(preview=false,feed=1){
   const J=new Float32Array(n),P=new Float32Array(n),D=new Float32Array(n),E=new Float32Array(n);
   // Reservoir, depth-integrated pressure, momentum and turbulence sources.
   // Keep the integrated deposition independent of subcell impact position.
+  const kernel=new Float64Array(nz);
   function deposit(i,z,q,vn,vz,energy){
     const j0=zero+z/dz,k0=floor(j0);
     // A fast plunging jet spreads across the trough during mixing.
@@ -202,13 +204,20 @@ export function makePlunge(preview=false,feed=1){
     // entrainment time. Distribute the same flux over this wider patch.
     const width=Math.hypot(1.12,.051*vn/dz);
     const wing=Math.ceil(3.8*width);
-    for(let j=max(1,k0-wing);j<=min(nz-2,k0+wing);j++){
-      const w=exp(-.5*((j-j0)/width)**2)/(sqrt(2*PI)*width*dz),k=i*nz+j;
+    const lo=max(1,k0-wing),hi=min(nz-2,k0+wing);
+    if(j0<.5||j0>nz-1.5)return false;
+    // Discrete normalisation matters near the open boundary. Water
+    // landing outside leaves the control volume, counted in frame.out.
+    let sum=0;
+    for(let j=lo;j<=hi;j++)sum+=kernel[j]=exp(-.5*((j-j0)/width)**2);
+    for(let j=lo;j<=hi;j++){
+      const w=kernel[j]/(sum*dz),k=i*nz+j;
       J[k]+=w*q;
       P[k]+=w*q*vn*.48;
       D[k]+=w*q*vz/depth;
       E[k]+=w*energy*.29/depth;
     }
+    return true;
   }
   // Contact and return tests consume one column at a time. History
   // retains the resulting source terms only.
@@ -220,10 +229,14 @@ export function makePlunge(preview=false,feed=1){
     const left=floor((s.travel-s.pocket-45)/dx);
     const sources=new Array(nx).fill(null),grid=new Float32Array(n*4);
     const fans=new Array(nx),spent=new Float32Array(nx);
-    const frame={left,sources,grid,time,fans,spent,pressure:null,incoming:0,returned:0,landing:0,aloft:0,out:0};
+    // Latest deposited release label, at fixed beach x. When the bed
+    // subsides the same parcel cannot hit it again.
+    const landed=new Float64Array(nx).fill(-Infinity);
+    const frame={left,sources,grid,time,fans,spent,landed,pressure:null,incoming:0,returned:0,
+      landing:0,aloft:0,out:0,inputZ:0,outZ:0,gridZ:0,airZ:0};
     if(!prev||s.developed<.48)return frame;
     J.fill(0);P.fill(0);D.fill(0);E.fill(0);
-    const diff=left-prev.left;
+    const diff=left-prev.left,carried=airborne.length;
     // Displaced water changes the next contact height. Route a fraction
     // back into the air to land later, without adding that volume twice.
     for(let i=1;i<nx-1;i++){
@@ -233,20 +246,31 @@ export function makePlunge(preview=false,feed=1){
       // flux prevents a permanent jet in the spent foam far behind the lip.
       const used=prev.spent[i+diff]||0;
       spent[i]=used*exp(-dt/6);
+      landed[i]=prev.landed[i+diff]??-Infinity;
       if(r.edge<PI+1.3||!feed)continue;
       const hit=contact(r,z=>baseY(z,r)+read(prev,x,z,0));
       if(!hit)continue;
+      const first=time-(r.edge-PI)*sqrt(1.16*r.h/g);
+      const earliest=max(first,landed[i]);
+      if(hit.release<=earliest)continue;
+      // Integrate the mass between successive emission labels rather
+      // than blindly adding an entire timestep at a moving contact.
+      const duration=hit.release-earliest;
+      landed[i]=hit.release;
       const volume=.42*r.h; // m³ per metre, tuned reservoir scale
-      const strength=feed*exp(-((max(0,used-.55*r.h)/volume)**2));
+      const strength=duration/dt*feed*exp(-((max(0,used-.55*r.h)/volume)**2));
       hit.rate*=strength;hit.energy*=strength;
       spent[i]+=hit.rate*dt;
       sources[i]=hit;
       const q=hit.rate,loft=.24+hit.back;
       frame.incoming+=q;
-      frame.landing+=q*(1-loft);
-      deposit(i,hit.z,q*(1-loft),hit.vn,hit.reach*1.25,hit.energy*(1-loft));
+      frame.inputZ+=q*hit.vz;
+      let sprayZ=0,sprayPower=0;
       for(const inward of [true,false]){
         const {v,w,fraction}=launch(hit,inward);
+        sprayZ+=q*fraction*w;
+        const variance=inward&&hit.back>.10?2*.14**2/3:0;
+        sprayPower+=.5*q*fraction*(v*v+w*w)*(1+variance);
         if(inward&&hit.back>.10){
           // The reflected crest throws a fan. A single speed would
           // leave holes on both sides of a razor-thin intersection.
@@ -255,19 +279,40 @@ export function makePlunge(preview=false,feed=1){
           }
         }else airborne.push({x,z:hit.z,y:hit.y,v,w,rate:q*fraction});
       }
+      // The outgoing fan is already carrying horizontal momentum.
+      // Deposit the remainder once. Vertical momentum is reacted by
+      // the bed and by a pressure proxy, not conserved in a 2D grid.
+      const rest=q*(1-loft),remaining=q*hit.vz-sprayZ;
+      const loss=max(0,hit.energy-sprayPower-.5*remaining*remaining/rest);
+      if(deposit(i,hit.z,rest,hit.vn,remaining/rest,loss)){
+        frame.landing+=rest;frame.gridZ+=remaining;
+      }else{frame.out+=rest;frame.outZ+=remaining}
     }
     let count=0;
-    for(const parcel of airborne){
-      const i=Math.round(parcel.x/dx)-left;
-      if(i<1||i>=nx-1){frame.out+=parcel.rate;continue}
-      parcel.z+=parcel.w*dt;
-      parcel.y+=(parcel.v-.5*g*dt)*dt;parcel.v-=g*dt;
-      if(parcel.v<0&&parcel.y<=baseY(parcel.z,section(parcel.x-s.travel,s,true,false,column))+read(prev,parcel.x,parcel.z,0)){
-        const {z,rate,v,w}=parcel;
-        frame.returned+=rate;
-        deposit(i,z,rate,-v,w,.5*rate*(v*v+w*w));
+    for(let index=0;index<airborne.length;index++){
+      const parcel=airborne[index],i=Math.round(parcel.x/dx)-left;
+      if(i<1||i>=nx-1){frame.out+=parcel.rate;frame.outZ+=parcel.w*parcel.rate;continue}
+      const h=index<carried?dt:.5*dt;
+      const start=parcel.z,top=parcel.y,vertical=parcel.v;
+      parcel.z+=parcel.w*h;
+      parcel.y+=(parcel.v-.5*g*h)*h;parcel.v-=g*h;
+      const r=parcel.v<0?section(parcel.x-s.travel,s,true,false,column):null;
+      if(r&&parcel.y<=baseY(parcel.z,r)+read(prev,parcel.x,parcel.z,0)){
+        const {rate,w}=parcel;
+        // Intersect the ballistic return against the same displaced
+        // receiving surface before handing it back to the grid.
+        let lo=0,hi=h;
+        for(let n=0;n<8;n++){
+          const m=(lo+hi)*.5,z=start+w*m;
+          if(top+m*(vertical-.5*g*m)>baseY(z,r)+read(prev,parcel.x,z,0))lo=m;
+          else hi=m;
+        }
+        const z=start+w*hi,v=vertical-g*hi;
+        if(deposit(i,z,rate,max(0,-v),w,.5*rate*v*v)){
+          frame.returned+=rate;frame.gridZ+=rate*w;
+        }else{frame.out+=rate;frame.outZ+=rate*w}
       }else{
-        frame.aloft+=parcel.rate;
+        frame.aloft+=parcel.rate;frame.airZ+=parcel.rate*parcel.w;
         airborne[count++]=parcel;
         // Cross section of the airborne stream at this instant, for
         // sampling a finite-sized obstacle in the barrel.

@@ -125,3 +125,33 @@ export function waterline(board,depth){
   const d=Math.min(rows-1,Math.max(0,depth*1000)),i=Math.min(rows-2,Math.floor(d)),u=d-i;
   return {deck,radius,volume:blend(volume,i,u),moment:blend(moment,i,u),patch:blend(patch,i,u)};
 }
+
+// Two-point Gauss rule across each strip of the board. ±width/sqrt(3)
+// integrates both the strip's area and its second moment exactly. Use
+// actual widths interpolated from the same outline as the displacement.
+const arms=[];
+export function railStations(board){
+  const variant=board.hull??2;
+  if(arms[variant])return arms[variant];
+  const {half,sections}=outline(variant);
+  return arms[variant]=Array.from({length:7},(_,i)=>{
+    const x=(i-3)*.27*half;
+    const j=sections.findIndex(p=>p[0]>=x);
+    const [x0,w0]=sections[j-1],[x1,w1]=sections[j];
+    return (w0+(x-x0)*(w1-w0)/(x1-x0))/Math.sqrt(3);
+  });
+}
+
+// A reduced waterplane model. Each half sees the average water level
+// beneath its seven stations. The tabulated hull already includes rocker.
+// Apply the existing pressure build-up law on EACH side before summing.
+// Its 12 mm scale and the assumption of equal dynamic pressure are fits.
+export function splitSupport(board,depth,delta,arm){
+  const left=waterline(board,depth+delta),right=waterline(board,depth-delta);
+  const immersed=d=>Math.max(0,d)/(.012+Math.max(0,d));
+  const pl=left.patch*immersed(depth+delta),pr=right.patch*immersed(depth-delta);
+  return {deck:left.deck,radius:left.radius,volume:.5*(left.volume+right.volume),
+    patch:.5*(pl+pr),moment:.5*(left.moment+right.moment),
+    volumeArm:arm*(left.volume-right.volume)/Math.max(1e-12,left.volume+right.volume),
+    planeArm:arm*(pl-pr)/Math.max(1e-12,pl+pr)};
+}

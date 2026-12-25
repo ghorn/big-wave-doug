@@ -83,7 +83,8 @@ pub unsafe extern "C" fn fragments_step(wx: f64, wz: f64) -> usize {
         // bursting air pockets from the upper side of the sheet.
         let c = tip.min(1.78) * (1. - 0.74 * near_tip * near_tip * near_tip * rng.random());
         let (y, z) = r.bare(PI + c, past.t, past.dev);
-        let (vy, tangent) = r.jet_velocity(c);
+        let p = r.parcel(c);
+        let (vy, tangent) = (p.vy, p.speed);
         let vy0 = vy + 1.55 * (rng.random() - 0.4);
         let vz0 = tangent + 1.65 * (rng.random() - 0.23);
         let vx0 = 1.81 * (rng.random() - 0.5);
@@ -93,13 +94,17 @@ pub unsafe extern "C" fn fragments_step(wx: f64, wz: f64) -> usize {
         let size = (r.h / 5.).clamp(0.55, 2.);
         let spread = 0.6 + 0.3 * sin(1.5 * r.u + past.t * 1.53);
         // Use the local normal for a release from the *outer* wet skin.
-        let normal = 1. / sqrt(vy * vy + tangent * tangent);
-        let depth = r.liquid_flux() * normal;
+        let normal = 1. / sqrt(vy * vy + p.stretch * p.stretch);
+        let depth = r.wet_depth(p);
         let offset = 0.10 + 1.84 * depth;
         let shed = (tip - c).max(0.);
         let leading = 1. - smooth(shed / 0.22);
+        // Expand the spray cone where free fall has stretched the
+        // emitted water thin. The visual droplet sample has no mass
+        // in the fluid ledger. Angular dispersion and opacity are fits.
+        let fray = leading * p.thinning();
         let (oy, oz) = (
-            y + offset * (tangent + leading * vy * 0.62) * normal,
+            y + offset * (p.stretch + leading * vy * 0.62) * normal,
             z + offset * (leading * tangent * 0.62 - vy) * normal,
         );
         for j in 0..DROPS {
@@ -120,7 +125,7 @@ pub unsafe extern "C" fn fragments_step(wx: f64, wz: f64) -> usize {
             } else {
                 0.021 + 0.112 * size_rand * size_rand
             };
-            let gain = spread * (0.44 + 2.33 * tiny);
+            let gain = spread * (0.44 + 2.33 * tiny) * (1. + 1.45 * fray);
             // Analytic solution of dv/dt = (wind - v) / tau + gravity.
             let tau = if mist {
                 0.22 + 0.56 * size_rand
@@ -142,9 +147,12 @@ pub unsafe extern "C" fn fragments_step(wx: f64, wz: f64) -> usize {
             // The thin, wind-torn fraction disperses rapidly. Only
             // spray close to impact should read as opaque whitewater.
             let dilution = if mist {
-                (0.15 + 0.71*(1.-smooth(gap/1.7))) * exp(-3.1*a)
-            } else {0.77};
-            let alpha = mass * dilution
+                (0.13 + 0.52 * fray + 0.71 * (1. - smooth(gap / 1.7))) * exp(-3.1 * a)
+            } else {
+                0.77
+            };
+            let alpha = mass
+                * dilution
                 * smooth(a / 0.043)
                 * smooth((0.48 - age) / 0.115)
                 * smooth(gap / (0.12 + diam * 0.4));

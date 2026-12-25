@@ -2,7 +2,8 @@ import {focusGame} from './dom.js';
 import {activeBreak} from './breaks.js';
 import {shores,southPier,northPier,span as bridge,rock} from './strait.js';
 // GPS uses horizontal position and ground speed. The water and the camera can
-// move independently. +Z is up the chart, and right-hand breaks mirror X.
+// move independently. The Bay uses north up. Other plots map +Z up
+// the chart and mirror X according to the break's handedness.
 const {cos,sin,PI,min,max,hypot,round,abs}=Math;
 const mph=3600/1609.344;
 const ramp=['#62aaff','#24f4ec','#83f399','#ffde50','#ff7056'];
@@ -14,7 +15,7 @@ const colors=Array.from({length:41},(_,i)=>{
   });
   return 'rgb('+channels.join(',')+')';
 });
-const ink='#032238',aqua='#70f6df';
+const ink='#032238',aqua='#70f6df',sky='#94d6ff';
 
 export function makeGPS(){
   const button=document.createElement('button'),canvas=document.createElement('canvas');
@@ -55,17 +56,35 @@ export function makeGPS(){
   function reset(){
     count=next=0;launch=null;interval=10;passage.length=0;
     bay=activeBreak().id==='crissy';overview=bay;
+    button.removeAttribute('aria-description');
     expand(button.getAttribute('aria-expanded')==='true');
   }
   reset();
-  const fix=s=>({x:bay?s.position.x:-s.position.x*s.handedness,y:bay?s.position.z:-s.position.z,
+  const chartX=s=>bay?1:-s.handedness;
+  const fix=s=>({x:chartX(s)*s.position.x,y:bay?s.position.z:-s.position.z,
     speed:hypot(s.velocity.x,s.velocity.z)*mph});
+  function indicator(label,color,x,y,direction){
+    ctx.fillStyle=color;
+    if(direction!=null){
+      ctx.save();ctx.translate(x,y);ctx.rotate(direction);
+      ctx.strokeStyle=color;ctx.lineWidth=2;
+      ctx.beginPath();ctx.moveTo(-5,0);ctx.lineTo(5,0);
+      ctx.moveTo(1,-4);ctx.lineTo(5,0);ctx.lineTo(1,4);ctx.stroke();ctx.restore();
+      x-=10;
+    }
+    ctx.textAlign='right';ctx.fillText(label,x,y+.7);ctx.textAlign='left';
+  }
   function record(s){
     if(s.elapsed+1e-7<next)return;
     const p=fix(s);
     if(!launch){
       launch=p;
       x0=x1=p.x;y0=y1=p.y;
+      if(s.open){
+        const drift=chartX(s)*s.weather.current;
+        button.setAttribute('aria-description',drift?
+          'Current '+abs(drift).toFixed(1)+' knots toward the '+(drift>0?'right':'left')+' of the chart':'Slack current');
+      }
     }
     if(bay&&count%interval===0){
       if(passage.length>=2400){
@@ -90,28 +109,29 @@ export function makeGPS(){
     }
     ctx.setTransform(canvas.width/w,0,0,canvas.height/h,0,0);
     ctx.clearRect(0,0,w,h);
-    const small=w<140,band=small?18:25;
+    const small=w<140,band=small?18:25,header=s.open?(small?26:34):band;
+    const plot=h-header-band;
     const here=fix(s);
     // Fit the ride until zooming farther out would erase the shape of turns.
     // Then follow Doug, keeping as much of the earlier route in view as fits.
-    const width=w-28,height=h-2*band-26;
+    const width=w-28,height=max(1,plot-26);
     const left=min(x0,here.x),right=max(x1,here.x),topY=min(y0,here.y),base=max(y1,here.y);
     const fit=min(width/max(28,right-left),height/max(28,base-topY));
     const scale=overview?min((w-17)/max(6210,2*abs(here.x)+600),
-      (h-2*band-9)/max(3890,2*abs(here.y+1300)+400)):max(min(width,height)/260,fit);
+      max(1,plot-9)/max(3890,2*abs(here.y+1300)+400)):max(min(width,height)/260,fit);
     const follow=max(.35,fit/scale);
     const center=(a,b,v,span)=>v+max(-span/2,min((a+b)/2-v,span/2))*follow;
     const cx=overview?0:center(left,right,here.x,width/scale),cy=overview?-1300:center(topY,base,here.y,height/scale);
-    const X=x=>w/2+(x-cx)*scale,Y=y=>h/2+(y-cy)*scale;
+    const X=x=>w/2+(x-cx)*scale,Y=y=>header+plot/2+(y-cy)*scale;
     const x=X(here.x),y=Y(here.y),ox=X(launch.x),oy=Y(launch.y);
     const span=(small?21:34)/scale;
     const step=10**Math.floor(Math.log10(span));
     const metres=step*(span>=5*step?5:span>=2*step?2:1);
     const grid=metres*scale;
     ctx.lineCap='round';ctx.lineJoin='round';
-    ctx.save();ctx.beginPath();ctx.rect(0,band,w,h-2*band);ctx.clip();
+    ctx.save();ctx.beginPath();ctx.rect(0,header,w,plot);ctx.clip();
     ctx.beginPath();
-    for(let i=ox%grid;i<w;i+=grid){ctx.moveTo(i,band);ctx.lineTo(i,h-band)}
+    for(let i=ox%grid;i<w;i+=grid){ctx.moveTo(i,header);ctx.lineTo(i,h-band)}
     for(let i=oy%grid;i<h;i+=grid){ctx.moveTo(0,i);ctx.lineTo(w,i)}
     ctx.lineWidth=1;ctx.strokeStyle='#a7f3f527';ctx.stroke();
     if(bay){
@@ -131,7 +151,7 @@ export function makeGPS(){
       if(overview){
         ctx.font='bold '+(w<140?9:11)+'px system-ui';ctx.fillStyle='#fff';
         ctx.textAlign='center';ctx.textBaseline='middle';
-        ctx.fillText('Gate',max(13,X(southPier[0])),Y(southPier[1])+8);
+        ctx.fillText('Gate',max(13,min(X(southPier[0]),X(0)-30)),Y(southPier[1])+8);
         ctx.fillText('Alcatraz',min(w-(w<140?20:26),X(rock[0])),Y(rock[1])-10);
         ctx.fillText('Crissy',X(0),min(h-band-6,Y(0)+13));
       }
@@ -159,7 +179,7 @@ export function makeGPS(){
       const p=i===total?here:overview?passage[i]:fixes[i%fixes.length];
       const nx=X(p.x),ny=Y(p.y);
       // Skip invisible segments of old tracks on long runs.
-      if(prev&&max(nx,px)>=0&&min(nx,px)<=w&&max(ny,py)>=band&&min(ny,py)<=h-band){
+      if(prev&&max(nx,px)>=0&&min(nx,px)<=w&&max(ny,py)>=header&&min(ny,py)<=h-band){
         const color=colors[min(40,round((prev.speed+p.speed)/2))];
         if(color!==paint){
           if(paint)ctx.stroke();
@@ -175,7 +195,7 @@ export function makeGPS(){
     if(paint)ctx.stroke();
     ctx.lineWidth=2;
     // Off the chart, the launch ring becomes a return bearing at the edge.
-    const limitX=ox>x?w-7:7,limitY=oy>y?h-band-7:band+7;
+    const limitX=ox>x?w-7:7,limitY=oy>y?h-band-7:header+7;
     const portion=min(1,ox===x?1:(limitX-x)/(ox-x),oy===y?1:(limitY-y)/(oy-y));
     ctx.save();ctx.translate(x+(ox-x)*portion,y+(oy-y)*portion);
     if(portion<1){
@@ -195,22 +215,22 @@ export function makeGPS(){
     ctx.restore();
 
     ctx.fillStyle='#021e3357';
-    ctx.fillRect(0,0,w,band);ctx.fillRect(0,h-band,w,band);
+    ctx.fillRect(0,0,w,header);ctx.fillRect(0,h-band,w,band);
     ctx.textBaseline='middle';
     ctx.font='bold '+(small?9:11)+'px "Avenir Next",Arial,sans-serif';
     ctx.fillStyle='white';
-    const pad=small?6:11,top=band/2,bottom=h-top;
+    const pad=small?6:11,top=s.open?header/4:band/2,bottom=h-band/2;
     ctx.fillText(overview?'N ↑':'GPS',pad,top+.7);
-    const wx=w-(small?27:37);
-    if(windy||!sailing){
-      ctx.save();ctx.translate(wx,top);ctx.rotate(windy?wind:-PI/2);
-      ctx.strokeStyle=aqua;ctx.lineWidth=2;
-      ctx.beginPath();ctx.moveTo(-5,0);ctx.lineTo(5,0);
-      ctx.moveTo(1,-4);ctx.lineTo(5,0);ctx.lineTo(1,4);ctx.stroke();ctx.restore();
-    }
+    const wx=w-(s.open&&w<98?24:small?27:37);
     const label=!sailing?'SHORE':!windy?'CALM':w>=165?'WIND '+s.weather.wind+' kt':'WIND';
-    ctx.fillStyle=aqua;
-    ctx.fillText(label,wx-(windy||!sailing?10:0)-ctx.measureText(label).width,top+.7);
+    indicator(label,aqua,wx,top,windy?wind:sailing?null:-PI/2);
+    if(s.open){
+      // The prescribed drift is always along the simulation X axis.
+      // Show the same vector on the overview and the zoomed chart.
+      const drift=chartX(s)*s.weather.current;
+      const value=drift?abs(drift).toFixed(1)+' kt':'SLACK';
+      indicator((w<112?'CUR ':'CURRENT ')+value,sky,wx,3*top,drift?(drift>0?0:PI):null);
+    }
     ctx.lineWidth=1.7;ctx.strokeStyle='white';
     ctx.beginPath();if(overview){ctx.moveTo(w-pad-4,top-4);ctx.lineTo(w-pad-4,top+4)}ctx.moveTo(w-pad-8,top);ctx.lineTo(w-pad,top);ctx.stroke();
 

@@ -64,4 +64,4 @@ export const courseLength=(site=selected)=>site.length;
 // hand=+1 peels to the surfer's left, hand=-1 to the surfer's right.
 
 // Phase velocity along +Z, normal to the beach.
-export const waveSpeed=()=>selected.advance??4.4;
+export const waveSpeed=(site=selected)=>site.advance??4.4;

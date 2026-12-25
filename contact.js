@@ -5,8 +5,13 @@ export const grace=1;
 // Left bank in the solver's nose / left / up convention. The art rig
 // uses +Z right and rotates in the opposite sense. Both use the same
 // bank and foil incidence, including tilted and inverted sections.
+export const maxBank=.14;
 export function bankAngle(s,slope){
-  return s.foilWet?s.foilBank:.22*slope+.14*(s.edge||0)*s.stand+.11*(s.lean||0);
+  if(s.foilWet)return s.foilBank;
+  // A board banks relative to the local tangent. The rider's filtered
+  // lean and the slope are not additional rotations of its pressure patch.
+  if(!s.foil&&!s.body&&!s.float&&!s.bodyboard)return maxBank*(s.edge||0)*s.stand;
+  return .22*slope+maxBank*(s.edge||0)*s.stand+.11*(s.lean||0);
 }
 
 // Measure signed apparent weight through the deck, independently of

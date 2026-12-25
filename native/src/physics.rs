@@ -402,6 +402,7 @@ pub extern "C" fn physics_forces(
 // Waterline interpolation uses the mesh's displacement table. The same
 // pressure law initializes the static draft and advances dynamic heave.
 struct Support {
+    hull_buoyancy: f64,
     buoyancy: f64,
     planing: f64,
     righting: f64,
@@ -411,6 +412,7 @@ impl Support {
         out[39] = self.buoyancy;
         out[40] = self.planing;
         out[41] = self.righting;
+        out[76] = self.hull_buoyancy;
     }
 }
 fn pressure(
@@ -448,6 +450,7 @@ fn pressure(
         G * RHO / kg * contact * (1. - 0.55 * foam * skin) * (1. - skin + skin * water_g.max(0.));
     Support {
         buoyancy: scale * (volume + body),
+        hull_buoyancy: scale * volume,
         planing: capacity * patch * load / required.max(0.01),
         righting: scale * moment,
     }
@@ -492,6 +495,7 @@ pub extern "C" fn physics_step(
     deck: f64,
     volume: f64,
     patch: f64,
+    split: bool,
     moment: f64,
     water_g: f64,
     contact: f64,
@@ -531,7 +535,8 @@ pub extern "C" fn physics_step(
     );
     // Ventilation softens entry. The damper opposes normal velocity, but
     // water cannot pull a dry hull back down to the surface.
-    response.planing *= depth / (0.012 + depth);
+    // The split patch already includes immersion at each rail (heave.js).
+    if !split { response.planing *= depth / (0.012 + depth); }
     let steady = response.buoyancy + response.planing;
     let damping = 2. * sqrt(steady / depth.max(0.012)) + 5. * vn.abs();
     let wet = highest > keel && contact > 0.;

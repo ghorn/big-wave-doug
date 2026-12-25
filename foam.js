@@ -3,6 +3,7 @@
 // directly, so screen resolution, draw frequency and camera never steer.
 import {ARC,particles,current} from './eddies.js';
 import {smooth} from './shape.js';
+import {swell} from './swell.js';
 import {plunge} from './plunge.js';
 import {sprayState} from './spray-state.js';
 import {wasm,begin,end} from './native.js';
@@ -27,23 +28,26 @@ const packed=new Uint8ClampedArray(memory,pointer+12*size,size);
 const seeds=new Float32Array(memory,packed.byteOffset+size,8*2048);
 const rows=new Float32Array(memory,seeds.byteOffset+seeds.byteLength,H);
 const fades=new Float64Array(memory,rows.byteOffset+rows.byteLength,W+H);
+const plumes=[0,1].map(i=>new Float32Array(memory,
+  fades.byteOffset+fades.byteLength+i*W*H*4,W*H));
 rows.set(mean);fades.set(columnFade);fades.set(rowFade,W);
 let active;
 export function makeFoam(){
-  let prev,velocity,index=0,last=null,clock=-1,left=0;
+  let prev,gas,velocity,index=0,last=null,clock=-1,left=0,tick=0;
   const pixels=new Uint8ClampedArray(size);
   function activate(){
     if(active===region)return;
     active?.save();
-    if(prev){fields[index].set(prev);flow.set(velocity)}
-    else{fields[index].fill(0);flow.fill(0)}
-    prev=fields[index];velocity=flow;active=region;
+    if(prev){fields[index].set(prev);plumes[index].set(gas);flow.set(velocity)}
+    else{fields[index].fill(0);plumes[index].fill(0);flow.fill(0)}
+    prev=fields[index];gas=plumes[index];velocity=flow;active=region;
   }
   const region={pixels,offset:0,
     get velocity(){activate();return velocity},
     get velocityPtr(){activate();return velocity.byteOffset},
     get meshPtr(){activate();return prev.byteOffset},
-    save(){prev=prev.slice();velocity=velocity.slice()},
+    get plume(){activate();return gas},
+    save(){prev=prev.slice();gas=gas.slice();velocity=velocity.slice()},
     sample(d,a){return samplePatch(d,a,true)},
     height(d,a){return samplePatch(d,a,false)}
   };
@@ -58,18 +62,29 @@ export function makeFoam(){
     activate();
     if(last===s&&s.t===clock)return region;
     const t0=begin();
-    // The grid moves only in whole texels in world X. This avoids
-    // diffusing tracer detail just because the camera is moving.
-    const center=s.travel-s.pocket;
-    const origin=floor(center*SCALE)-W/2;
-    const init=s!==last||clock>s.t||s.t-clock>.3;
-    const dt=init?.04:s.t-clock;
-    if(init)prev.fill(0);
-    region.offset=origin/SCALE-center;
-    const dx=origin-left;
-    left=origin;
+    // Use the same 60 Hz tracer clock at 30, 60 and 120 Hz display
+    // rates. The patch follows the peel in world X, never the camera.
+    const target=floor(60*(s.t-1)+1e-7);
+    const reset=last!==s||target<tick||target>tick+18;
+    if(reset)tick=target-1;
     if(last!==s&&last)maps.delete(last);
     maps.set(s,region);clock=s.t;last=s;
+    while(tick<target){
+      ++tick;
+      const state=s.stage==='preview'?s:swell(tick/60,s.travel);
+      advance(state,reset);
+    }
+    // Account for any fractional motion since the last fixed tick.
+    region.offset=left/SCALE-(s.travel-s.pocket);
+    end('water.foam',t0);
+    return region;
+  }
+  function advance(s,init){
+    const center=s.travel-s.pocket;
+    const origin=floor(center*SCALE)-W/2;
+    region.offset=origin/SCALE-center;
+    const dx=origin-left,dt=1/60;
+    left=origin;
     const {a,f}=particles((s.t-1)*(s.stage==='preview'?.2:1));
     seeds.set(a);
     index=1-index;
@@ -79,10 +94,8 @@ export function makeFoam(){
     if(layers)sprayState(s);
     wasm.foam_step(index,a.length/8,f,s.developed,region.offset,dx,dt,init,
       layers?.nx||0,layers?.leftA||0,layers?.leftB||0,layers?.f||0);
-    prev=fields[index];
+    prev=fields[index];gas=plumes[index];
     pixels.set(packed);
-    end('water.foam',t0);
-    return region;
   }
   return {prepare,region};
 }

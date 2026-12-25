@@ -1,7 +1,9 @@
-// Water at a fixed instant, in m/s. Sample the same velocity as hull
-// drag (including the moving boundary), never the board's velocity.
+// Instantaneous fields in m/s. Water samples the moving boundary used
+// by hull drag. Air is the prescribed true wind used by the hand wing,
+// independent of the rider’s speed. Both use the same speed scale.
 import * as T from './vendor/three.module.min.js';
 import {geometry,sheetVelocity,sampleWater} from './dynamics.js';
+import {airVelocity,knot} from './conditions.js';
 import {aeration} from './spill.js';
 import {section,smooth} from './shape.js';
 import {rearPoint,rearScale} from './rear.js';
@@ -25,7 +27,11 @@ export function surfaceComponent(water,n,out){
 }
 export function proximity(distance){return smooth((distance-.68)/2.25)}
 
-export function velocityField(scene,sea){
+export function velocityField(scene,sea,kind='water'){
+  const wind=kind==='wind',current=kind==='current';
+  // Interleave seeds when the player enables both fields. Chest height
+  // is a plotting plane only. The weather model has no vertical shear.
+  const offset=wind?.5:current?-.25:0,chest=wind?1.3:0,uniform=new V();
   // One transparent draw, with the same edge falloff for arrows and
   // ribbons. No depth writes or rider silhouettes cut out of the water.
   const plane=new T.PlaneGeometry();
@@ -33,6 +39,7 @@ export function velocityField(scene,sea){
   fade.setUsage(T.DynamicDrawUsage);
   plane.setAttribute('appearance',fade);
   const arrows=new T.InstancedMesh(plane,new T.ShaderMaterial({
+    defines:wind?{TRUE_WIND:1}:current?{MEAN_CURRENT:1}:{},
     transparent:true,side:T.DoubleSide,depthTest:true,depthWrite:false,forceSinglePass:true,
     vertexShader:`
       attribute vec3 appearance;
@@ -50,6 +57,20 @@ export function velocityField(scene,sea){
         float stem=min(.72-p.x,.087-y);
         float head=min(p.x-.64,.49-1.37*(p.x-.64)-y);
         float d=style.z>.5?.42-y:min(p.x,max(stem,head));
+        #ifdef TRUE_WIND
+          // Open chevron and interrupted stream ribbons distinguish
+          // wind from filled water arrows without a second colour key.
+          float cut=min(p.x-.635,.31-1.37*(p.x-.64)-y);
+          if(style.z>.5)d=min(d,.36-abs(p.x-.5));
+          else d=min(p.x,max(stem,min(head,-cut)));
+        #elif defined(MEAN_CURRENT)
+          // Double chevrons and dotted paths separate this steady
+          // background term from wave orbital motion in the total flow.
+          float chevron=abs(abs(p.y-.5)-1.25*(.98-p.x));
+          float tail=abs(abs(p.y-.5)-1.25*(.55-p.x));
+          if(style.z>.5)d=.46-length(vec2((p.x-.5)*3.,y));
+          else d=min(.49-y,.14-min(chevron,tail));
+        #endif
         float key=clamp(.60*fwidth(d),.005,.10);
         float alpha=mix(style.x,style.y,p.x)*smoothstep(-key,key,d);
         vec3 ink=mix(vec3(.005,.045,.071),tint,smoothstep(-.42*key,.85*key,d));
@@ -57,7 +78,7 @@ export function velocityField(scene,sea){
         #include <colorspace_fragment>
       }`
   }),capacity);
-  arrows.name='Surface velocity';
+  arrows.name=wind?'Wind velocity':current?'Prevailing current':'Surface velocity';
   arrows.frustumCulled=false;arrows.visible=false;arrows.count=0;
   arrows.instanceMatrix.setUsage(T.DynamicDrawUsage);
   arrows.setColorAt(0,ramp[0]);
@@ -90,13 +111,16 @@ export function velocityField(scene,sea){
     fade.setXYZ(arrows.count++,start,end,+segment);
   }
   function opacity(visible,n,speed){
-    return visible*smooth((n.dot(eye)/eye.length()+.07)/.35)*smooth((speed-.01)/.13);
+    // Keep air probes on the exposed top side of an overturning sheet.
+    const facing=wind?smooth((n.y+.05)/.24):smooth((n.dot(eye)/eye.length()+.07)/.35);
+    return visible*facing*smooth((speed-.01)/.13);
   }
   function glyph(water,n,alpha,speed){
     const length=arrowLength(speed)*scale*(lines?.58:1);
     const width=min(.32*length,.165*length+min(.11*scale,.005*eye.length()));
     axis.copy(water).multiplyScalar(length/speed);
-    center.copy(at).addScaledVector(n,.063+.5*abs(axis.dot(n)));
+    center.copy(at);
+    if(!wind)center.addScaledVector(n,.063+.5*abs(axis.dot(n)));
     submit(n,width,speed,alpha,alpha,false);
   }
 
@@ -106,9 +130,14 @@ export function velocityField(scene,sea){
   const sample={},column={},prev=new V(),next=new V(),other=new V();
   function probe(x,a,back){
     const s=state;
-    if(s.open)return geometry({x,a,t:s.elapsed,weather:s.weather});
+    if(s.open){
+      const f=geometry({x,a,t:s.elapsed,weather:s.weather});
+      if(wind||current)f.water=uniform;
+      return f;
+    }
     const q={x,a,t:s.t-1},point=back?rearPoint:undefined;
     const f=geometry(q,point);
+    if(wind){f.water=uniform;return f}
     f.T=sheetVelocity(q,point);
     sample.backside=back;
     // A probe has no rider-specific history. Use the local aeration.
@@ -162,8 +191,22 @@ export function velocityField(scene,sea){
     start.copy(at);
     for(const sign of [-1,1]){
       let f=seed,x=x0,a=a0,alpha=initialAlpha,oldX,oldA;
-      from.copy(start).addScaledVector(f.n,.064);
+      from.copy(start);
+      if(!wind)from.addScaledVector(f.n,.064);
       for(let i=0;i<6;i++){
+        const step=.53*scale*sign;
+        // Absolute air streamlines stay level even over steep water.
+        // Their depth test hides any part that runs into the wave.
+        if(wind&&!surfaceOnly){
+          const speed=uniform.length();
+          to.copy(from).addScaledVector(uniform,step/speed);
+          const nextAlpha=visibility(to)*smooth((5-i)/3)*smooth((speed-.01)/.13);
+          axis.subVectors(to,from);
+          center.lerpVectors(from,to,.5);
+          submit(f.n,.029*scale+min(.049*scale,.0026*eye.length()),speed,.61*alpha,.61*nextAlpha,true);
+          from.copy(to);alpha=nextAlpha;
+          continue;
+        }
         const v=surfaceComponent(f.water,f.n,tangent),len=v.length();
         if(len<.035)break;
         // Solve dx X + da A = v / |v|. Second-order Adams-Bashforth
@@ -171,12 +214,13 @@ export function velocityField(scene,sea){
         const daScale=f.A.length(),dxScale=f.X.dot(f.line);
         if(daScale<.08||dxScale<.05)break;
         const dx=v.dot(f.line)/(dxScale*len),da=(v.dot(f.up)/len-dx*f.X.dot(f.up))/daScale;
-        const step=.53*scale*sign;
         x+=step*(i?1.5*dx-.5*oldX:dx);a+=step*(i?1.5*da-.5*oldA:da);
         oldX=dx;oldA=da;
         const g=probe(x,a,back);
         if(!g||g.n.dot(f.n)<.48||!skin(x,a,back,g))break;
-        to.copy(at).addScaledVector(g.n,.064);
+        at.y+=chest;
+        to.copy(at);
+        if(!wind)to.addScaledVector(g.n,.064);
         axis.subVectors(to,from);
         if(axis.lengthSq()>1.8*step*step||sign*axis.dot(v)<0)break;
         const speed=surfaceOnly?surfaceComponent(g.water,g.n,tangent).length():g.water.length();
@@ -201,9 +245,9 @@ export function velocityField(scene,sea){
     const x0=round(position.x/spacing),z0=round(position.z/spacing);
     const limit=lines?5:8;
     for(let i=-limit;i<=limit;i++)for(let j=-limit;j<=limit;j++){
-      const x=(x0+i)*spacing,z=(z0+j)*spacing;
+      const x=(x0+i+offset)*spacing,z=(z0+j+offset)*spacing;
       const f=probe(x,-z/8,false);
-      at.set(x-position.x,f.p.y,z-position.z);
+      at.set(x-position.x,f.p.y+chest,z-position.z);
       const vis=visibility(at);
       if(vis)station(x,-z/8,false,f,vis);
     }
@@ -214,7 +258,7 @@ export function velocityField(scene,sea){
     Object.assign(sample,s);
     let col=0;
     for(let i=-limit;i<=limit;i++){
-      const x=(x0+i)*spacing,local=x-s.travel;
+      const x=(x0+i+offset)*spacing,local=x-s.travel;
       if(local<position.getX(0)||local>position.getX(stride-1))continue;
       while(col<stride-2&&position.getX(col+1)<local)col++;
       const u=(local-position.getX(col))/(position.getX(col+1)-position.getX(col));
@@ -233,6 +277,7 @@ export function velocityField(scene,sea){
               const v=gap/ds;
               gap+=spacing;
               at.lerpVectors(prev,next,v);
+              at.y+=chest;
               const vis=visibility(at);
               if(!vis)continue;
               const a=priorAngle+(angle-priorAngle)*v;
@@ -250,7 +295,14 @@ export function velocityField(scene,sea){
   }
 
   function update(s,cam,p,options={}){
-    state=s;camera=cam;lines=!!options.lines;surfaceOnly=!!options.surface;
+    state=s;camera=cam;lines=!!options.lines;surfaceOnly=!!options.surface||(!wind&&lines);
+    if(wind||current){
+      // open_sample adds this signed background term in world X before
+      // the orbital and spill terms. It is already included in Water.
+      if(wind)airVelocity(s.weather,uniform);
+      else uniform.set(s.open?s.weather.current*knot:0,0,0);
+      if(uniform.lengthSq()<1e-8){arrows.count=0;arrows.visible=false;return}
+    }
     origin.copy(p);
     focus.subVectors(camera.position,origin);
     const extent=camera.position.distanceTo(origin)/camera.projectionMatrix.elements[5];

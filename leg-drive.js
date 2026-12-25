@@ -8,7 +8,10 @@ const {max,exp}=Math;
 export function legDrive(s,dt,power,back){
   const wing=s.wing&&!s.flagged;
   const planted=!s.kick&&!s.footGap;
-  const ready=planted&&s.wantStand&&s.stand>.9&&!s.driver;
+  // The rider can finish a flexion in the air. Instantaneous negative
+  // support still removes the leg reaction, but cannot erase an entire
+  // pending stroke. Only a planted foot can command foil trim.
+  const ready=!s.kick&&s.wantStand&&s.stand>.9&&!s.driver;
 
   // Catch even a one-frame tap. A continuous press from the paddle or
   // tow phase remains ordinary trim until the rider shifts again.
@@ -48,5 +51,5 @@ export function legDrive(s,dt,power,back){
   s.legY=planted?-(1-boardMass(s)/(s.board.kg||mass))*(rate-v)/dt:0;
   // Lead the servo on extension, unload on flexion. This biases its
   // incidence request only. Actual pitch and lift still have to respond.
-  s.pumpTrim=ready?clamp(drive+.5*rate,-1,1):0;
+  s.pumpTrim=ready&&planted?clamp(drive+.5*rate,-1,1):0;
 }

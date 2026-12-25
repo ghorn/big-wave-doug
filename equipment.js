@@ -5,6 +5,7 @@ import {clamp} from './math.js';
 // incidence. There is no independent foil-height or heading integrator.
 import {Vector3} from './vendor/three.module.min.js';
 import {wasm} from './native.js';
+import {gripTravel} from './wing-grip.js';
 import {hydro} from './foil.js';
 import {mass} from './draft.js';
 import {smooth,section,runAt,flatWater} from './shape.js';
@@ -60,10 +61,10 @@ export function controls(s,dt,power,back){
   // Neutral holds the rear handle partly in. A pump from there has
   // less travel than one from full reach. Settling into a steady trim
   // adds no stroke velocity or artificial pump work.
-  const start=s.trimSheet??.29;
-  const reach=clamp((start-.29)/.71,0,1);
-  s.pullRate=s.flagged||s.driver||s.stand<.4?0:(1-reach)*(s.handPull-q)/dt;
-  s.pump=max(0,s.pullRate)/(k/Math.E);
+  // Spawn already trimmed at neutral. Reaching for the handle from
+  // rest would create a phantom first stroke in still air.
+  const start=s.trimSheet??(live?.63:.29);
+  const priorReach=s.rearReach;
   // The rear hand trims the sheet separately. Keep tension in the wing
   // during a short forward reach. Ease deliberately to unload it fully.
   // Hold a comfortable reach between strokes. Let the back arm
@@ -75,6 +76,10 @@ export function controls(s,dt,power,back){
   s.trimSheet=rest+(start-rest)*exp(-8*dt);
   s.rearReach=clamp((s.trimSheet-.29)/.71,0,1);
   s.rearReach+=s.handPull*(1-s.rearReach);
+  // Differentiate the actual controller pose once per tick. Include
+  // the extension on the return stroke and the slower trim component.
+  s.pullRate=s.flagged||s.driver||s.stand<.4||priorReach==null?0:(s.rearReach-priorReach)/dt;
+  s.pump=max(0,s.pullRate)/(k/Math.E);
   const target=t,w=pull?12:live?3.4:12;
   const b=(s.sheetBend||0)-target,u=s.sheetSpeed||0,c=u+w*b,r=exp(-w*dt);
   s.sheetBend=clamp(target+(b+c*dt)*r,0,1);
@@ -89,7 +94,8 @@ export function aero(s,velocity,nose,across,up){
   velocity.toArray(loadBuffer,0);nose.toArray(loadBuffer,3);
   across.toArray(loadBuffer,6);up.toArray(loadBuffer,9);
   wasm.foil_aero(w.angle*PI/180,w.wind*knot,s.board?.kg||mass,s.stand,
-    !!s.flagged,s.pullRate||0,s.sheeting,s.wingSide,s.gripPower);
+    !!s.flagged,s.pullRate||0,s.sheeting,s.wingSide,s.gripPower,
+    gripTravel.x,gripTravel.side,gripTravel.up,s.legRate||0);
   return {wing:V().fromArray(loadBuffer),wingSide:loadBuffer[3]||s.wingSide,apparent:loadBuffer[4],
     wingNewtons:V().fromArray(loadBuffer,5),pumpPower:loadBuffer[8],wingDrag:loadBuffer[9]};
 }

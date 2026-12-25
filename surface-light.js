@@ -22,6 +22,7 @@ export function surfaceTile(noise){
     packed[i+3]=data[i+1];
   }
   map=new T.DataTexture(packed,n,n);
+  map.userData.variance=slopeVariance(packed,n);
   map.generateMipmaps=true;
   map.wrapS=map.wrapT=T.RepeatWrapping;
   map.minFilter=T.LinearMipmapLinearFilter;
@@ -30,8 +31,54 @@ export function surfaceTile(noise){
   return map;
 }
 
+// Average unresolved slope variance per axis at each mip, in tile units.
+// Account for the slopes actually stored after RG8 quantization. This
+// table trades LEAN's spatially varying covariance for no extra reads.
+// The 512-pixel periodic tile has exactly ten levels including level 0.
+export function slopeVariance(bytes,n){
+  const levels=new Float32Array(1+Math.log2(n));
+  const data=new Float32Array(n*n*2);
+  for(let k=0;k<n*n;k++)for(let c=0;c<2;c++)data[2*k+c]=(bytes[4*k+c]-128)/255;
+  let base=0;
+  for(let m=0;m<levels.length;m++){
+    let sum=0;
+    for(let i=0;i<2*n*n;i++)sum+=data[i]**2;
+    const second=sum/(2*n*n);
+    if(!m)base=second;
+    levels[m]=Math.max(0,base-second);
+    for(let y=0;y<n>>1;y++)for(let x=0;x<n>>1;x++)for(let c=0;c<2;c++){
+      const j=4*(y*n+x)+c;
+      data[y*n+2*x+c]=.25*(data[j]+data[j+2]+data[j+2*n]+data[j+2*n+2]);
+    }
+    n>>=1;
+  }
+  return levels;
+}
+
 export const surfaceLight=/* glsl */`
 uniform sampler2D skinTile;
+uniform float slopeLoss[10];
+// Estimate the footprint before view-dependent branches. Rotating the
+// triplanar frame leaves the footprint length unchanged. A tilted mirror
+// deflects a ray through twice the tilt, giving four times the variance.
+float reflectedVariance(vec3 p,float amplitude){
+  vec3 dx=dFdx(p),dy=dFdy(p);
+  float extent=max(dot(dx,dx),dot(dy,dy));
+  float lod=clamp(.5*log2(max(1.,extent*(512./10.7)*(512./10.7))),0.,9.);
+  int lo=min(8,int(lod));
+  return 4.*amplitude*amplitude*mix(slopeLoss[lo],slopeLoss[lo+1],lod-float(lo));
+}
+// Convolve the small-angle highlight with the missing slope distribution.
+// Preserve the integral of cos(theta)^p over the reflection hemisphere.
+float glintLobe(float cosine,float power,float variance){
+  float filtered=power/(1.+variance*power);
+  return (filtered+1.)/(power+1.)*pow(clamp(cosine,0.,1.),filtered);
+}
+// Local slab approximation. Snell gives the angle inside water, avoiding
+// both an infinite grazing path and attenuation by the air of the cavity.
+float inWaterPath(float thickness,float cosine){
+  return thickness*inversesqrt(1.-(1.-cosine*cosine)/(1.333*1.333));
+}
 // Schlick approximation for air to water (index about 1.33).
 float waterFresnel(float cosine){
   float q=1.-clamp(cosine,0.,1.);
@@ -100,7 +147,7 @@ uniform sampler2D columns;
 uniform float time,shoreSpeed;
 uniform vec4 surf;
 varying vec4 vFlow; // wave Z, shore-frame velocity YZ, ballistic fraction
-void transport(vec3 p,vec3 n,float a,float age){
+void transport(vec3 p,vec3 n,float a,float age,float releaseSpeed){
   vec4 column=texelFetch(columns,ivec2(gl_VertexID%textureSize(columns,0).x,0),0);
   float z=p.z-column.x-column.y*clamp(1.+a*.14,0.,1.);
   float t=time-1.;
@@ -120,7 +167,7 @@ void transport(vec3 p,vec3 n,float a,float age){
   }else{
     jet=smoothstep(2.91,3.16,a)*smoothstep(0.,.12,age);
   }
-  vec2 flow=mix(up*stream,vec2(-9.81*max(0.,age),column.z),jet);
+  vec2 flow=mix(up*stream,vec2(-9.81*max(0.,age),releaseSpeed>0.?releaseSpeed:column.z),jet);
   vFlow=vec4(z,flow.x,flow.y+shoreSpeed,jet);
 }
 `;

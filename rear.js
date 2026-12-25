@@ -5,7 +5,7 @@
 import {Vector3} from './vendor/three.module.min.js';
 import {wasm} from './native.js';
 import {waveSpeed} from './breaks.js';
-import {section,runAt,smooth,jetSlope} from './shape.js';
+import {section,runAt,smooth,jetInverse} from './shape.js';
 import {swell} from './swell.js';
 const {PI,sin,exp,sqrt}=Math;
 export const rearScale=10;
@@ -21,7 +21,7 @@ export function rearHeight(r,z){
   // Travel on the exposed top of the jet. Never continue a flat
   // crown shoreward across the barrel. The chart ends at the nose.
   if(d<0){
-    const c=-d/jetSlope(r);
+    const c=jetInverse(r,-d);
     return r.h*(2-.58*c*c)+cap/(1+1.6*c*c);
   }
   if(r.datum>0)return wasm.reef_bench(d,r.u,r.h,cap,r.datum);

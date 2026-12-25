@@ -1,6 +1,8 @@
 // The renderer owns Three.js vectors. The native solver works in the
 // instantaneous board frame. Copy results before the next solver call.
-import {foilFlow} from './conditions.js';
+import {foilFlow,seaHeight} from './conditions.js';
+import {geometry,sheetVelocity,sampleWater} from './dynamics.js';
+import {rearPoint} from './rear.js';
 import {density,g,mass,balanceHeight,tailShare} from './draft.js';
 import {wasm,begin,end} from './native.js';
 const out=new Float64Array(wasm.memory.buffer,wasm.foil_ptr(),32);
@@ -29,18 +31,51 @@ const peakLiftArea=(()=>{
   return peak;
 })();
 export function hydro(s,q,b,f,velocity,keel,nose,across,rig){
-  const start=begin(),n=f.n,v=velocity.clone();
-  const depth=Math.max(0,.85*Math.cos(s.foilBank||0)-keel);
-  const air=s.open?foilFlow(q.x,-8*q.a,q.t,s.weather,depth,v):s.foam;
-  if(!s.open)v.sub(b.water);
-  const forward=v.dot(nose),k=.5*density/(s.board?.kg||mass);
+  const start=begin(),n=f.n,bank=s.foilBank||0;
   const slope=Math.asin(Math.min(1,Math.max(-1,nose.y)));
   // Retain pitch relative to the horizon when the water underneath
   // changes angle. The section calculation uses the local water frame.
   const attitude=(s.foilAttitude??slope)-slope;
+  const shift=-.1*s.trim*s.stand,cos=Math.cos(bank),sin=Math.sin(bank);
+  const depth=.85*cos-keel;
+  // For the location probe only, use the last solved bank and the
+  // center of the wetted mast. Loads and rotational velocity use this
+  // step's bank and iterate to the mast pressure center in Rust.
+  function station(relative,x,arm){
+    if(!f.X||!f.p){ // synthetic uniform tank
+      relative.sub(b.water);
+      return b.contact*(1-.56*s.foam);
+    }
+    const offset=nose.clone().multiplyScalar(x).addScaledVector(across,-arm*sin);
+    if(s.open){
+      const p=offset.add(f.p).addScaledVector(n,keel-arm*cos+x*Math.sin(attitude));
+      const h=Math.max(0,seaHeight(p.x,p.z,q.t,s.weather)-p.y);
+      return b.contact*(1-.56*foilFlow(p.x,p.z,q.t,s.weather,h,relative));
+    }
+    // Surf has a parametrized, possibly overturning sheet. Follow its
+    // local chart for each foil, including current and bore motion.
+    // Treat the short water column as vertically mixed. No deep-water
+    // exponential decay across a detached lip or foamy roller.
+    const dx=offset.dot(f.line)/f.X.dot(f.line);
+    const da=(offset.dot(f.up)-dx*f.X.dot(f.up))/f.A.length();
+    const u={x:q.x+dx,a:q.a+da,t:q.t};
+    const point=s.backside?rearPoint:undefined;
+    const patch=geometry(u,point);
+    const flow=sampleWater(s,u,{...patch,T:sheetVelocity(u,point)});
+    relative.sub(flow.water);
+    return flow.contact*(1-.56*s.foam);
+  }
+  const v=velocity.clone(),tail=velocity.clone(),mast=velocity.clone();
+  const wet=station(v,shift+.02,.85);
+  const aftWet=station(tail,shift-.755,.85);
+  const mastWet=station(mast,shift-.299,.85-.5*Math.max(0,Math.min(.85,depth/cos)));
+  tail.sub(v);mast.sub(v);
+  const forward=v.dot(nose),k=.5*density/(s.board?.kg||mass);
   wasm.foil_hydro(k,forward,v.dot(across),v.dot(n),q.angular,
-    rig.wing.dot(across),s.edge,s.trim,s.stand,keel,b.contact*(1-.56*air),g*n.y,
-    rig.wing.dot(n),rig.towForce.dot(n),g,tailShare(s.trim*s.stand)/tailShare(0),a1,a2,attitude,s.foilPitchRate||0,s.ventilation||0,s.trimSolution?.pitchError||0,Math.atan2(across.y,n.y),s.pumpTrim||0);
+    rig.wing.dot(across),s.edge,s.trim,s.stand,keel,wet,g*n.y,
+    rig.wing.dot(n),rig.towForce.dot(n),g,tailShare(s.trim*s.stand)/tailShare(0),a1,a2,attitude,s.foilPitchRate||0,s.ventilation||0,s.trimSolution?.pitchError||0,Math.atan2(across.y,n.y),s.pumpTrim||0,
+    tail.dot(nose),tail.dot(across),tail.dot(n),aftWet,
+    mast.dot(nose),mast.dot(across),mast.dot(n),mastWet);
   const support=Math.max(0,g-rig.wing.y-rig.towForce.y);
   const stall=Math.sqrt(support/(k*peakLiftArea*Math.max(.2,Math.cos(out[6])*n.y+Math.sin(out[6])*across.y)));
   const foil=nose.clone().multiplyScalar(out[0]).addScaledVector(across,out[1]).addScaledVector(n,out[2]);

@@ -375,16 +375,16 @@ body[data-mode=play] #readout{display:flex;align-items:center;gap:6px}
   body[data-mode=ready] .controls:has(#hard:not(.playing)){width:47vw;gap:3px;left:2vw}
   body[data-mode=ready] .controls:has(#hard:not(.playing)) button{min-width:0;flex:1;padding:3px 0;flex-direction:column;font-size:11px}
 }
-#flag{pointer-events:auto;display:flex;align-items:center;justify-content:center;gap:6px;padding:6px 10px;border-radius:8px;min-height:36px;font-weight:bold;color:#e3ffff;background:#0d5167;border:1px solid #82e8ec88}
-#flag kbd{background:none;color:#a8fff2;font-size:12px;min-width:14px;height:18px;border:none;box-shadow:none}
-#flag:hover,#flag[aria-pressed=true]{background:#ffca58;color:#102d44}
-#flag:hover kbd,#flag[aria-pressed=true] kbd{color:inherit}
+#lieDown{pointer-events:auto;display:flex;align-items:center;justify-content:center;gap:6px;padding:6px 10px;border-radius:8px;min-height:36px;font-weight:bold;color:#e3ffff;background:#0d5167;border:1px solid #82e8ec88}
+#lieDown kbd{background:none;color:#a8fff2;font-size:12px;min-width:14px;height:18px;border:none;box-shadow:none}
+#lieDown:hover{background:#ffca58;color:#102d44}
+#lieDown:hover kbd{color:inherit}
 #stance.towing small{display:none}
 #stance.towing{color:#ffdf81;border-color:#ffc857}
 #vmg{min-width:92px}
 @media (pointer:coarse),(max-width:670px){
-  #flag kbd{display:none}
-  #flag{padding:5px 9px;min-height:34px}
+  #lieDown kbd{display:none}
+  #lieDown{padding:5px 9px;min-height:34px}
   #trimPanel{gap:6px}
 }
 

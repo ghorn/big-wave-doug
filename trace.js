@@ -35,7 +35,7 @@ export function sample(s,steer,power,toggle=false,back=false){
     shoreHeading:hand>0?s.turn:-Math.PI-s.turn,shoreYaw:hand*s.angular,rail:hand*s.edge,
     keel:s.keel,waterHead:s.head,normalSpeed:s.normalSpeed,rawLoad:s.rawLoad,sheet:s.sheet||0,surge:s.surge?{...s.surge}:null,
     wave:2*r.h,breaking:r.breaking,spillAge:r.spillAge,covered:!!s.covered,
-    riderMoment:s.riderMoment||0,minDemand:s.minDemand,cause:s.cause?{...s.cause}:null,
+    railRestoring:s.railRestoring||0,railTrim:s.railTrim||0,railLimit:s.railLimit||0,riderMoment:s.riderMoment||0,minDemand:s.minDemand,cause:s.cause?{...s.cause}:null,
     steer,applied:steer*(s.assist??1),forecastG:s.forecastG,coastG:s.coastG,
     speed:s.speed,wet:s.wet,distance:s.distance,a:s.a,turn:s.turn,angular:s.angular,
     edge:s.edge,grip:s.grip,forward:s.forward,fin:s.fin,edgeMoment:s.edgeMoment,plow:s.plow,

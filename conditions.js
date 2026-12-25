@@ -2,6 +2,8 @@
 // Positive X is left. A positive angle turns the wind toward the start line (+Z).
 import {readJSON,writeJSON} from './storage.js';
 import {wasm} from './native.js';
+import {transects,shoals} from './open-depth.js';
+import {wavenumber,ray,count,stride,sumBand} from './shoaling.js';
 import {activeBreak} from './breaks.js';
 export const knot=1852/3600;
 const {PI,sin,cos,min,max}=Math;
@@ -106,20 +108,23 @@ export function recordSuffix(){
 // Directional waves in a translating current. Crissy uses a narrower
 // wind sea plus transmitted Pacific swell. The Rust
 // sampler adds a bound harmonic and a local spilling-crest approximation.
-// Intrinsic deep-water dispersion, fitted shoals and no tide prediction.
+// Finite-depth dispersion over fitted transects. No tide prediction.
 // Heights, orbital motion, mesh normals and the board use the same phases.
-const spectra=new WeakMap(),gateSpectra=new WeakMap();
+const spectra=new Map();
 function spectrum(weather){
-  const gate=activeBreak().id==='crissy';
-  const cache=gate?gateSpectra:spectra;
+  const site=activeBreak().id,gate=site==='crissy';
+  const profile=transects[site]||transects.hookipa;
+  if(!spectra.has(site))spectra.set(site,new WeakMap());
+  const cache=spectra.get(site);
   let terms=cache.get(weather);
   if(terms)return terms;
   terms=[];
   const {waves,period,current,angle,wind}=weather;
   function component(amplitude,P,degrees,phase){
-    const omega=2*PI/P,k=omega*omega/9.81,b=degrees*PI/180;
+    const omega=2*PI/P,k=wavenumber(omega,profile.max),b=degrees*PI/180;
     const x=cos(b),z=sin(b),kx=k*x,kz=k*z;
-    terms.push({a:amplitude,kx,kz,x,z,omega,w:omega+current*knot*kx,phase});
+    const c={a:amplitude,kx,kz,x,z,omega,w:omega+current*knot*kx,phase};
+    terms.push({...c,table:ray(c,profile,current*knot)});
   }
   // The short train arrives obliquely so a board matching the long
   // crests still encounters other rideable faces. Limit the steepness
@@ -142,6 +147,9 @@ function spectrum(weather){
     // Ocean set comes from outside the Gate, independent of local wind.
     // Rust attenuates this train east of the strait. Glass stays flat.
     component(min(1.32,.45*waves),11.65,4,1.12);
+    // Combine only the three near-parallel wind-sea trains. Apply the
+    // existing exposure envelope to the complete profile in Rust.
+    for(const [i,j] of [[0,1],[0,2],[1,2]])terms.push(sumBand(terms[i],terms[j],profile.step));
     cache.set(weather,terms);
     return terms;
   }
@@ -151,28 +159,33 @@ function spectrum(weather){
   const chop=min(1,wind/24)*min(1,waves*1.8);
   component(chop*.057,2.08,angle-9,.75);
   component(chop*.03,1.49,angle+44,3.1);
-  spectra.set(weather,terms);
+  cache.set(weather,terms);
   return terms;
 }
 // Keep setup and the bird model's primary-swell description in JS. Only
 // stage the spectral terms when changing weather or switching between replays.
-const termsView=new Float64Array(wasm.memory.buffer,wasm.open_spectrum(),6*8);
+const capacity=9; // Matches open.rs TERMS, six free plus three bound.
+const termsView=new Float64Array(wasm.memory.buffer,wasm.open_spectrum(),capacity*8);
 const sampleView=new Float64Array(wasm.memory.buffer,wasm.open_result(),12);
-let staged,gateStage;
+const raysView=new Float64Array(wasm.memory.buffer,wasm.open_rays(),capacity*count*stride);
+new Float64Array(wasm.memory.buffer,wasm.open_bed(),20).set(shoals.flat());
+let staged,stageSite;
 function stageSpectrum(weather){
-  const gate=activeBreak().id==='crissy';
-  if(staged===weather&&gate===gateStage)return;
-  gateStage=gate;
+  const site=activeBreak().id,gate=site==='crissy';
+  if(staged===weather&&site===stageSite)return;
+  stageSite=site;
+  const {start,step}=transects[site]||transects.hookipa;
   const terms=spectrum(weather);
   let i=0;
   for(const c of terms){
+    raysView.set(c.table,(i/8)*count*stride);
     termsView[i++]=c.a;termsView[i++]=c.kx;termsView[i++]=c.kz;
     termsView[i++]=c.x;termsView[i++]=c.z;termsView[i++]=c.omega;
     termsView[i++]=c.w;termsView[i++]=c.phase;
   }
   // Wind and opposing current make it easier for a steep crest to spill.
   const opposition=max(0,-weather.current*terms[0].x);
-  wasm.open_weather(.235-.045*min(1,weather.wind/28)-.011*opposition,gate);
+  wasm.open_weather(.235-.045*min(1,weather.wind/28)-.011*opposition,gate,start,step,weather.current*knot);
   staged=weather;
 }
 export function seaHeight(x,z,t,weather){
@@ -195,4 +208,11 @@ export function seaGrid(x,z,t,weather){
   stageSpectrum(weather);
   wasm.open_mesh(x,z,t);
 }
-export const primarySwell=weather=>spectrum(weather)[0];
+// Tangent plane of the dominant phase at a specified world station.
+export function primarySwell(weather,x=0,z=0){
+  stageSpectrum(weather);
+  wasm.open_primary(x,z);
+  const [a,kx,kz,p,depth,column]=sampleView;
+  const k=Math.hypot(kx,kz),{w}=spectrum(weather)[0];
+  return {a,kx,kz,x:kx/k,z:kz/k,phase:p-kx*x-kz*z,w,omega:w-weather.current*knot*kx,depth,column};
+}

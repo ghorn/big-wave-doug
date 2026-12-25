@@ -165,6 +165,14 @@ pub extern "C" fn foil_hydro(
     unbalanced: f64,
     cross_slope: f64,
     leg_drive: f64,
+    tail_x: f64,
+    tail_y: f64,
+    tail_z: f64,
+    tail_wet: f64,
+    mast_x: f64,
+    mast_y: f64,
+    mast_z: f64,
+    mast_wet: f64,
 ) {
     let heel = 0.70 * smooth(speed / 4.);
     // Water supports a floating board across its beam. A flying board
@@ -180,33 +188,44 @@ pub extern "C" fn foil_hydro(
         cs,
         ..Default::default()
     };
-    let coverage = |span: f64, h: f64| {
+    let coverage = |span: f64, h: f64, wet: f64| {
         wet * 0.5 * (smooth((h - 0.5 * span * sn) / 0.16) + smooth((h + 0.5 * span * sn) / 0.16))
     };
     // A tip nearing the free surface loses pressure. Air drawn down on
     // a breach persists into the next few tenths of a second of immersion.
     let tip = depth - FRONT.span * 0.5 * sn.abs();
-    let foil_wet = coverage(FRONT.span, depth)
+    let foil_wet = coverage(FRONT.span, depth, wet)
         * (0.70 + 0.30 * smooth(depth / (1.6 * FRONT.chord)))
         * (1. - 0.68 * air);
     let length = (depth / cs).clamp(0., 0.85);
     let ar = 2. * length / MAST.chord;
     // Re-evaluate section flow at the moving centre of pressure.
     let d = 0.85 - length * 0.5;
-    let mu = speed + omega * d * sn;
+    // Each load is applied at r=(x, -d sin(bank), -d cos(bank)).
+    // Use the same arm for local velocity and moments. Positive pitch
+    // lifts the nose (rotation around -y). A pitching mast moves along
+    // x too. Using pitch only in the rider servo omitted all three terms.
+    // Bank remains quasi-static. No fictitious rates from the surface normal.
+    let axial = |d: f64| speed + d * (omega * sn + pitch_rate * cs);
+    let vertical = |x: f64| w + pitch_rate * x;
+    let mu = axial(d) + mast_x;
     let mut arm = shift - 0.299;
     let mut mv = 0.;
     let mut mast = Polar::default();
     for i in 0..3 {
-        mv = cs * (across + omega * arm) - sn * w;
+        mv = cs * (across + mast_y + omega * arm) - sn * (vertical(arm) + mast_z);
         mast = MAST.polar(-atan2(mv, mu), ar);
         if i < 2 {
             let cn = mast.cl * cos(mast.angle) + mast.cd * sin(mast.angle);
             arm = shift - 0.299 + MAST.chord * mast.cm * cn / (cn * cn + 0.0001);
         }
     }
-    let scale = k * (length * MAST.chord * wet) * hypot(mu, mv);
+    let scale = k * (length * MAST.chord * mast_wet) * hypot(mu, mv);
     let fin = scale * (mast.cl * mu - mast.cd * mv);
+    // Positive dissipated power per kg. Intrinsic section couples are
+    // kept separate since a tilting blade can exchange work with the rider.
+    let mut drag_loss = scale * mast.cd * (mu * mu + mv * mv);
+    let mut section_torque = 0.;
     f.apply(
         arm,
         d,
@@ -216,13 +235,22 @@ pub extern "C" fn foil_hydro(
     );
     // Invert attached lift for the rider's incidence request. Actual
     // loads still come from the periodic polar, including stalls.
-    let u = speed + omega * 0.85 * sn;
-    let request = (normal_weight - wing - tow - f.fz + 16. * (0.40 - 0.13 * trim - keel) - 5. * w)
+    let u = axial(0.85);
+    // Transfer the original upright clearance goal (0.85 - 0.40)
+    // to the shallow tip as the rider banks. Stop lowering the target
+    // when the hull is already touching. Anticipate heave over the
+    // low-frequency group delay of the trim servo, approximating the
+    // gap rate by vertical flow at the front blade. Rider model only.
+    let tip_arm = 0.85 * cs - 0.5 * FRONT.span * sn.abs();
+    let height = (tip_arm - 0.45).max(0.) - keel - w * (18. / 115.);
+    let request = (normal_weight - wing - tow - f.fz + 16. * (height - 0.13 * trim) - 5. * w)
         * (0.17 + 0.83 * stand);
     let (xf, xt, setting) = (shift + 0.02, shift - 0.755, 0.026);
-    let flow = |x: f64| sn * (across + omega * x) + cs * w;
+    let flow = |x: f64| sn * (across + omega * x) + cs * vertical(x);
     let af = atan2(flow(xf), u);
-    let at = atan2(flow(xt), u);
+    let aft_flow = flow(xt) + sn * tail_y + cs * tail_z;
+    let aft_speed = u + tail_x;
+    let at = atan2(aft_flow, aft_speed);
     let dynamic = k * (u.max(0.) * u.max(0.));
     let neutral = |load: f64| {
         ((load / dynamic.max(0.05) - a1 * FRONT.camber + a2 * setting) / (a1 + a2))
@@ -236,10 +264,10 @@ pub extern "C" fn foil_hydro(
     let freedom = afloat + (1. - afloat) * smooth(u / 5.);
     // Lead the finite-rate trim servo by at most ~7 degrees during
     // a stroke. This is an assisted rider technique, not a foil polar.
-    let target = (neutral(request / cs) + 0.12 * leg_drive
-        + 0.52 * af.clamp(-0.3, 0.3) * smooth(u / 3.))
-        .clamp(-0.19, 0.215)
-        * freedom;
+    let target =
+        (neutral(request / cs) + 0.12 * leg_drive + 0.52 * af.clamp(-0.3, 0.3) * smooth(u / 3.))
+            .clamp(-0.19, 0.215)
+            * freedom;
     // Second order active trim. Tuned inertia per kg and limited effort.
     // Excess pitch moment left after exhausting stance travel acts on the
     // same axis. Neither feedback nor saturation directly sets lift.
@@ -255,12 +283,12 @@ pub extern "C" fn foil_hydro(
             - 0.85 * 0.00064)
         / g;
     let center = -0.299 + heel * (0.267 + lever - 0.06 * smooth((speed - 9.) / 5.));
-    let mut blade = |sec: Section, x: f64, angle: f64, area: f64| {
+    let mut blade = |sec: Section, x: f64, angle: f64, area: f64, u: f64, h: f64, depth: f64| {
         let mut p = sec.at(angle);
         // Effective extra drag at a lifting surface near the free surface.
         // Its strength and decay length are approximations for this rig.
         p.cd += 0.083 * p.cl * p.cl * crate::exp(-depth.max(0.) / sec.chord);
-        let h = flow(x);
+
         let vel = hypot(u, h);
         let pressure = k * area * vel;
         let reaction = pressure * (p.cl * u - p.cd * h);
@@ -271,19 +299,35 @@ pub extern "C" fn foil_hydro(
             sn * reaction,
             cs * reaction,
         );
-        f.pitch += pressure * vel * sec.chord * p.cm;
+        drag_loss += pressure * vel * vel * p.cd;
+        section_torque += pressure * vel * sec.chord * p.cm;
         p
     };
-    let main = blade(FRONT, xf, pitch - af, FRONT.area * foil_wet);
+    let main = blade(
+        FRONT,
+        xf,
+        pitch - af,
+        FRONT.area * foil_wet,
+        u,
+        flow(xf),
+        depth,
+    );
+    let tail_depth = depth + (xf - xt) * sin(pitch);
     let aft = blade(
         TAIL,
         xt,
         pitch - setting - at,
-        TAIL.area * coverage(TAIL.span, depth + 0.755 * sin(pitch)),
+        TAIL.area * coverage(TAIL.span, tail_depth, tail_wet),
+        aft_speed,
+        aft_flow,
+        tail_depth,
     );
+    f.pitch += section_torque;
     for x in [shift - 0.11, shift - 0.65] {
         let y = across + omega * x;
+        let w = vertical(x);
         let k = k * wet * smooth(depth / 0.1) * 0.5;
+        drag_loss += k * (0.00064 * u * u * u.abs() + 0.035 * (y * y * y.abs() + w * w * w.abs()));
         f.apply(
             x,
             0.85,
@@ -302,6 +346,7 @@ pub extern "C" fn foil_hydro(
     out[24] = atan2(across, speed);
     out[25] = accel;
     out[26] = air_rate;
+    out[27..32].copy_from_slice(&[u, flow(xf), aft_flow, drag_loss, section_torque]);
 }
 // Rider control, advanced once per ride step, never by the force solver.
 // Signed course resolves jibe vs tack even when apparent wind goes to
@@ -385,28 +430,33 @@ pub extern "C" fn foil_aero(
     sheet: f64,
     side: f64,
     grip: f64,
+    grip_x: f64,
+    grip_side: f64,
+    grip_up: f64,
+    leg_rate: f64,
 ) {
     let out = unsafe { &mut *core::ptr::addr_of_mut!(OUT) };
     let vector = |i| V::load(out, i);
     let (velocity, nose, across, up) = (vector(0), vector(3), vector(6), vector(9));
     let air = v(wind * cos(angle), 0., wind * sin(angle)).plus(velocity, -1.);
-    // Rear handle stroke in metres in the board frame. The leading
-    // hand stays nearly fixed. Use the same effective displacement
-    // for relative flow and signed hand work (lumped canopy load).
+    // Relative wind at the grip midpoint. Handle travel also sets
+    // the rendered wrist targets. Leg extension raises both hands in
+    // world vertical, separately from the signed arm work.
+    let hand_air = air.plus(v(0., 1., 0.), -leg_rate * stand);
     let pull = nose
-        .scale(0.065)
-        .plus(across, side * 0.225)
-        .plus(up, 0.19)
+        .scale(grip_x)
+        .plus(across, side * grip_side)
+        .plus(up, grip_up)
         .scale(if flagged { 0. } else { rate * grip });
     let (wing, tack, speed) = if flagged {
-        let speed = air.len();
+        let speed = hand_air.len();
         (
-            air.scale(0.5 * 1.225 * 0.17 * stand * speed / kg),
+            hand_air.scale(0.5 * 1.225 * 0.17 * stand * speed / kg),
             side,
             speed,
         )
     } else {
-        let air = air.plus(pull, 1.);
+        let air = hand_air.plus(pull, 1.);
         let speed = air.len();
         let flow = air.scale(1. / speed.max(0.01));
         let transverse = (flow.dot(across) * side).max(0.);
@@ -430,7 +480,7 @@ pub extern "C" fn foil_aero(
     out[5..9].copy_from_slice(&[force.x, force.y, force.z, force.dot(pull)]);
     // Diagnostic projection on the same stroke-relative air used
     // by the sail. Exclude the rider's separate aerodynamic resistance.
-    out[9] = force.dot(air.plus(pull, 1.)) / speed.max(1e-9);
+    out[9] = force.dot(hand_air.plus(pull, 1.)) / speed.max(1e-9);
     // Additional projected drag area of the standing rider. Include this
     // in apparent-wind work even when the hand wing is flagged.
     let wing = wing.plus(air, 0.5 * 1.225 * 0.38 * stand * air.len() / kg);

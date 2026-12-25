@@ -13,7 +13,11 @@ if(vCap.x>0. && depth>.002) {
   // turnover stretch pockets of air instead of straight vertical bands.
   float emission=time-fallTime;
   vec2 fall=vec2(x,min(a-3.14159,0.)*5.5-5.6*emission);
-  fall.y+=mix(0.,-thick*1.4,vJet.y*(1.-plunging));
+  // Resolve the rounded edge in arc length, even at constant flight
+  // age. Fade back to the common label on both skins beyond the rim.
+  float lipArc=1.5707963*thick*vJet.y;
+  fall.y-=lipArc*mix(1.,1.-smoothstep(.0,1.5,edge),plunging);
+  fall.x+=.35*lipArc*plunging*(1.-smoothstep(.0,1.5,edge));
   if(surf.y>.5)fall.y=.78*z-.83*vPos.y-3.45*time;
   vec3 pool=texture2D(uNoise,fall*vec2(.012,.019)+.006*drift).rgb;
   vec2 winding=fall+vec2(1.01,1.16)*(pool.gr-.5)+.32*drift;
@@ -34,7 +38,15 @@ if(vCap.x>0. && depth>.002) {
   float spec=spark;
   float rim=fresnel;
   float key=sat(dot(normal,uSun));
-  float glass=exp(-(.39+1.4*(1.-brine))*thick/max(.47,abs(dot(normal,V))));
+  // Shared inner/outer thickness, in metres. Effective extinction includes
+  // suspended air. RGB values and phase response are artistic estimates,
+  // separate from the concentration proxy used by the impact solver.
+  float viewPath=inWaterPath(thick,dot(normal,V));
+  float sunPath=inWaterPath(thick,dot(normal,uSun));
+  vec3 extinction=mix(vec3(.68,.165,.094),vec3(.79,.38,.41),coastMix.y)
+                 +vec3(.21+.67*(1.-brine)+.24*ribbons.g);
+  vec3 transmittance=exp(-viewPath*extinction);
+  float glass=dot(transmittance,vec3(.17,.59,.24));
   float cold=coastMix.y;
   vec3 deep=mix(vec3(.008,.155,.235),vec3(.014,.11,.108),cold);
   vec3 clear=mix(vec3(.08,.716,.721),vec3(.105,.46,.365),cold);
@@ -42,7 +54,7 @@ if(vCap.x>0. && depth>.002) {
   body+=vec3(.12,.28,.23)*(.42*key+glass)*(.25+.65*ribbons.r);
   body*=.66+.23*normal.y+.28*key+.24*brine+.12*tuft.g;
   body=mix(body,mix(deep,skyR,smoothstep(-.32,.18,shine.y)),.061+.55*rim);
-  body=seaLight(body)+lightTint()*(.14*pow(spec,19.)+.88*pow(spec,256.));
+  body=seaLight(body)+lightTint()*(.14*glintLobe(spec,19.,glintVariance)+.88*glintLobe(spec,256.,glintVariance));
   float outer=vJet.y;
   float frothing=brine+.13*(fingers-.48)+.14*tear+.055*plunging+.025*outer+.15*down+.08*down*(spray.g-.5)
                   +.035*eddy+.06*depth+.08*surf.y-.06*(1.-outer);
@@ -86,11 +98,23 @@ if(vCap.x>0. && depth>.002) {
     vec3 poolLight=mix(vec3(.004,.078,.099),vec3(.019,.345,.326),transmit);
     poolLight=mix(poolLight,vec3(.02,.21,.202),cold*.35);
     poolLight+=vec3(.086,.21,.20)*(.34*sunlit+.38*(rollNoise-.38)+.21*(tuft.g-.39));
-    vec3 hollow=seaLight(poolLight)+lightTint()*(.072*pow(spec,14.)+.40*pow(spec,185.));
+    vec3 hollow=seaLight(poolLight)+lightTint()*(.072*glintLobe(spec,14.,glintVariance)+.40*glintLobe(spec,185.,glintVariance));
     // Thick water filters incident light. Keep bright refracted
     // fibres on the thin, scalloped nose where the sheet stretches.
     float under=sat(.64-.60*normal.y-.28*outer);
-    hollow*=1.-.44*under;
+    // Light from above the lip reaches a submerged patch through a
+    // different path than the view ray. The rim transmits the most.
+    float throughSun=sat(dot(-normal,uSun))*smoothstep(-.04,.23,uSun.y);
+    vec3 direct=exp(-sunPath*extinction);
+    vec3 scattering=seaLight(mix(vec3(.012,.139,.203),vec3(.04,.178,.17),cold));
+    vec3 diffuse=mix(scattering,hollow,transmittance);
+    vec3 forward=lightTint()*vec3(.18,.66,.72)*direct*throughSun*(.20+.71*facingSun);
+    hollow=mix(hollow,diffuse,.78)+forward;
+    hollow*=1.-.47*under;
+    // Trace a thin network of the same stretched, released bubbles on
+    // both sides of the jet. Preserve the clear window under the rim.
+    float film=1.-smoothstep(.008,.074,abs(.52*ribbons.r+.48*spray.g-.50));
+    hollow+=lightTint()*vec3(.038,.105,.105)*film*glass*(.28+.72*tear);
     hollow=mix(hollow,body,.098+.16*rim+.11*tear);
     // The inner face reflects the dark opposing wall. On the rim the
     // reflected view opens to sky, giving a moving band at grazing angles.
@@ -98,6 +122,28 @@ if(vCap.x>0. && depth>.002) {
     hollow=mix(hollow,reflected,rim*(.24+.49*sunlit));
     float wisps=tear*smoothstep(.47,.74,lather+.33*(tuft.g-.5)+.2*(ribbons.g-.5));
     hollow+=seaLight(vec3(.06,.18,.145))*wisps;
+    // Stretch exposes the thin material at an unsupported rim. Sample
+    // the moving release labels, independent of crest or camera speed.
+    // This maps strain to a visual aerated fraction, not missing mass.
+    float tension=smoothstep(.04,.72,vThin);
+    float strip=1.-smoothstep(.0,.28+1.15*tension,edge);
+    float filigree=.24*ribbons.g+.23*spray.x+.10*pool.g+.10*spray.b+.33*tuft.g;
+    float froth=smoothstep(.41,.68,filigree+.12*strip+.16*(tuft.g-.5));
+    float fray=tension*(.20+.80*strip)*froth;
+    vec3 litEdge=mistLight(mix(vec3(.26,.55,.64),vec3(.99,1.,1.),sat(.09+.46*outer+.32*sunlit+.56*film)));
+    hollow+=lightTint()*direct*vec3(.022,.11,.105)*tension*(.28+.63*strip+.4*film);
+    hollow=mix(hollow,litEdge,sat(fray*(.25+.52*rollNoise+.16*film)));
+    // The projected face has a continuous water core. At full
+    // extension the outer boundary aerates, especially where the
+    // thin returning sheet squeezes into the splash-up. Break the
+    // highlights along material labels rather than vertical columns.
+    float strained=outer*tension*smoothstep(.22,1.,fallTime);
+    float foamPrint=smoothstep(.40,.74,.47*filigree+.27*lather+.26*rollNoise
+                        +.21*(ribbons.r-.47)+.13*(spray.g-.5));
+    float waterline=smoothstep(0.,.24,fallTime)*(1.-smoothstep(0.,.33,height));
+    float airPath=strained*(.19+.34*foamPrint)+waterline*(.21+.26*foamPrint);
+    vec3 bloom=mix(vec3(.031,.256,.293),vec3(.81,.96,.94),.31+.39*foamPrint+.25*sunlit);
+    hollow=mix(hollow,mistLight(bloom),sat(airPath*(.24+.97*foamPrint)));
     float scum=windFoam*(bubbly+.30*smoothstep(.58,.77,lather+.34*(rollNoise-.51)));
     body=mix(hollow,mistLight(spume),sat(scum));
   }

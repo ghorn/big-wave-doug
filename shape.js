@@ -2,6 +2,7 @@ import {smooth} from './math.js';
 export {smooth};
 // Travelling wave coordinates. A bank of cross sections links a broad unbroken
 // swell to an overturning lip. This is a prescribed shape, not a fluid solver.
+import {prepareApproach} from './approach.js';
 import {wasm} from './native.js';
 import {activeBreak} from './breaks.js';
 const {sin,cos,min,max,PI}=Math;
@@ -14,15 +15,16 @@ export const reflectionX=s=>132-s.travel-4.5*(s.t-1);
 /** @param {typeof wasm.shape_section} kernel */
 export function stageWave(kernel,s,x=0,filtered=false,carrier=false){
   const b=activeBreak();
+  prepareApproach(b);
   kernel(b.index,b.width,b.rz,b.bank,b.bowl,b.pocket,b.focus??0,b.fade??0,
-    s.stage==='preview',s.t,s.travel,s.pocket,s.height,s.developed,x,filtered,carrier);
+    s.stage==='preview',s.t,s.travel,s.pocket,s.height,.5*b.meters,s.developed,x,filtered,carrier);
   return b;
 }
 // The renderer consumes native sections directly. Physics probes use the
 // same equations but an independent clock, including for future samples.
 // Pass a dedicated scratch object only when the caller consumes it before
 // its next probe. Other callers can retain their snapshots indefinitely.
-const row=new Float64Array(wasm.memory.buffer,wasm.shape_probe(),20);
+const row=new Float64Array(wasm.memory.buffer,wasm.shape_probe(),22);
 export function section(x,s,filtered=false,carrier=false,out={}){
   const b=stageWave(wasm.shape_section,s,x,filtered,carrier);
   out.u=row[0];out.x=row[1];out.d=row[2];out.strength=row[3];
@@ -30,6 +32,7 @@ export function section(x,s,filtered=false,carrier=false,out={}){
   out.jet=row[8];out.broken=row[9];out.spillAge=b.shoreward?row[10]:undefined;out.h=row[11];
   out.rz=row[12];out.edge=row[13];out.slab=row[14];out.cross=row[15];
   out.shift=row[16];out.width=row[17];out.bowl=row[18];out.arc=row[19];
+  out.supply=row[20];out.clock=row[21];out.wedge=b.id==='wedge';
   return out;
 }
 
@@ -80,11 +83,50 @@ export function backHeight(delta,r){
   const m=backRatio(r),w=m+(1-m)*backWeight(delta);
   return 2*r.h*Math.exp(-.25*delta*delta*w);
 }
-// A freely falling element keeps its forward speed relative to the
-// moving crown. c is flight time in units of sqrt(1.16*h/g). The launch
-// speed is estimated from the local throw, shared with Column::jet_slope.
-export const jetSlope=r=>.60*r.jet*r.rz;
-export const jetRun=(r,c)=>jetSlope(r)*c;
+// The material label of this element is (u,clock−age). Its velocity
+// follows its own release. Its thickness uses the spacing of adjacent
+// material labels, which differs from speed when the throw varies.
+export const jetTime=r=>Math.sqrt(1.16*r.h/9.81);
+const packet=new Float64Array(wasm.memory.buffer,wasm.jet_packet(0,0,1,1,1,false,0,0),4);
+function probe(r,age){
+  wasm.jet_packet(r.u,r.clock,r.supply,r.rz,r.jet,r.wedge,r.slab,age);
+}
+export function jetRun(r,c){
+  if(!c)return 0;
+  const age=c*jetTime(r);
+  probe(r,age);
+  return age*packet[0];
+}
+export function jetSlope(r,c=0){
+  const tau=jetTime(r);
+  probe(r,c*tau);
+  return tau*packet[1];
+}
+// Solve the exposed rear chart's z for a flight label. Only valid on
+// the attached ribbon up to the physical nose.
+export function jetInverse(r,run){
+  if(run<=0)return 0;
+  const tau=jetTime(r);
+  let c=run/jetSlope(r);
+  if(c>1.8){
+    probe(r,2.22*tau);
+    if(run>2.22*tau*packet[0])return 2.22+(run/tau-2.22*packet[0])/max(.5,packet[1]);
+    c=min(c,2.22);
+  }
+  for(let i=0;i<4;i++){
+    probe(r,c*tau);
+    c-=(c*packet[0]-run/tau)/max(.5,packet[1]);
+  }
+  return c;
+}
+export function jetPacket(r,c){
+  const age=c*jetTime(r);
+  probe(r,age);
+  const [speed,stretch,vy,source]=packet;
+  const flux=source*r.breaking;
+  return {age,speed,stretch,vy,source,flux,
+    liquid:flux/max(1,Math.hypot(vy,stretch))};
+}
 export function slopeAt(a,r) {
   if(a<=0){
     const base=r.shape*r.rz+(1-r.shape)*r.width+r.arc;
@@ -104,9 +146,10 @@ export function slopeAt(a,r) {
   }
   if(a>PI){
     // Same falling sheet as profile(). Here +a travels back out and down.
-    const c=a-PI, dy=-1.16*r.h*c, q=-jetSlope(r);
+    const c=a-PI, dy=-1.16*r.h*c, q=-jetSlope(r,c);
+    const dq=(jetSlope(r,c-.0001)-jetSlope(r,c+.0001))/.0002;
     const radius=max(.1,Math.hypot(dy,q));
-    return {sine:dy/radius,cosine:q/radius,radius,curvature:q*(-1.16*r.h)/radius**3};
+    return {sine:dy/radius,cosine:q/radius,radius,curvature:(q*(-1.16*r.h)-dy*dq)/radius**3};
   }
   const y=r.h*sin(a);
   const z=r.rz*cos(a)*r.shape+(1-r.shape)*r.width+r.arc*cos(2*a)+r.bowl*sin(2*a)+stepSlope(a,r);

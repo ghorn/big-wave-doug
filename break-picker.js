@@ -300,7 +300,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       body?'Hold ↑ to swim. Release to extend your arm and glide.':
       rider.bodyboard?'Hold ↑ to kick. Release to grip the rails. ↓ lifts the nose.':
       (tow?'Let the ski build speed. '+(touch?'Tap Release tow. ':'Tap Space to release. '):'')+
-      (wing?(touch?'Ease up. Full ↑ flags, then pumps legs. ↓ grabs.':'↑ flags, then pumps legs. E eases. ↓ grabs and pumps.'):
+      (wing?(touch?'↑ Ease · ↓ Pump · Tap Flag wing to glide.':'↑ Ease · ↓ Pump · Space flags or grabs the wing.'):
         'Turn '+(right?'right':'left')+' down the line.');
     $('setupGuide').textContent=gear==='foil'?'Build speed for lift. Ease into turns to keep flying.':
       site.shoreward?'Your split is measured toward shore.':'';

@@ -5,7 +5,7 @@ import {activeBreak,waveSpeed} from './breaks.js';
 import {disturbance} from './eddies.js';
 import {Vector3} from './vendor/three.module.min.js';
 import {mass,density,g,weightTransfer,physics,riderMode} from './draft.js';
-import {smooth,section,runAt,runout,jetSlope,jetRun,backScale,backHeight,flatWater} from './shape.js';
+import {smooth,section,runAt,runout,jetTime,jetPacket,jetInverse,jetRun,backScale,backHeight,flatWater} from './shape.js';
 import {roller,contactEdge} from './plunge.js';
 import {rearScale,reach} from './rear.js';
 import {seaSample} from './conditions.js';
@@ -52,10 +52,7 @@ function surfaceAt(x,a,t,r){
 export function sheetContact(a,r,length,kg){
   const c=a-PI;
   if(c<=0||r.spillAge!=null)return 1;
-  const fall=Math.sqrt(1.16*r.h/g);
-  const speed=Math.hypot(1.16*r.h*c,jetRun(r,1))/fall;
-  const flux=(.165+.055*r.slab+.085*r.cross)*Math.sqrt(r.h/5)*r.breaking*Math.sqrt(4*g*r.h);
-  const liquid=flux/Math.max(1,speed);
+  const {liquid}=jetPacket(r,c);
   // A nominal 42 cm beam and half-length wetted patch are approximations.
   // The soft saturation represents added mass rising to the deep-water limit.
   const waterMass=density*.42*.5*length*liquid;
@@ -128,8 +125,15 @@ export function flow(q,f){
     const power=smooth((2*r.h-1.1)/12)*(1-smooth((q.a-shoulder)/.88));
     return translation+(returnFlow-translation)*smooth(q.a/1.06)*power;
   }
-  return c+(translation-c)*(1-smooth(q.a/.55))+.76*max(0,translation-c)*smooth((q.a-1.25)/.9)
+  const current=c+(translation-c)*(1-smooth(q.a/.55))+.76*max(0,translation-c)*smooth((q.a-1.25)/.9)
     +1.65*upper-2.85*smooth(q.a/1.18)*smooth((q.t-2.1)/3);
+  if(q.a<=PI)return current;
+  // Advance a material label at one second per second. A/tau is
+  // dS/d(age) in the moving frame. The local chart scale is frozen
+  // for this sample, so rapid set-height changes remain approximate.
+  const r=section(0,swell(q.t,q.x),true,false,loadProbe);
+  const projected=f.A.length()/jetTime(r);
+  return current+(projected-current)*smooth((q.a-PI)/.65);
 }
 
 // Effective gravity for displacement is the pressure gradient of the
@@ -185,7 +189,7 @@ export function sampleWater(s,q,f,uniform){
     const throwLength=jetRun(r,r.edge-PI);
     if(s.backside){
       const d=reach(r,(PI-q.a)*rearScale),along=max(0,-d);
-      const flight=along/jetSlope(r);
+      const flight=jetInverse(r,along);
       // Currents are in world metres/sec. The unbroken crown
       // carries the face drift offshore over its curvature scale.
       // The pitched jet accelerates on the *projecting* side. Do not
@@ -194,7 +198,7 @@ export function sampleWater(s,q,f,uniform){
         const drift=2.85*smooth((q.t-2.1)/3)-1.65;
         const span=max(0,backScale(r));
         const root=drift*smooth(span/length)*Math.exp(-max(0,d)/max(length,span));
-        const jet=waveSpeed()+jetSlope(r)/Math.sqrt(1.16*r.h/g);
+        const jet=waveSpeed()+jetPacket(r,flight).speed;
         const entrain=smooth(along/(.39*length))*smooth(throwLength/(.39*length));
         stream+=f.up.z*(root+(jet-root)*entrain);
       }

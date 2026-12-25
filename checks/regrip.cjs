@@ -16,24 +16,29 @@ async function run(browser,touch){
   const point=()=>({id:1,x:stick.x+stick.width*.5,y:stick.y+stick.height*.87});
   const down=()=>touch?dev.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point()]}):key.down('ArrowDown');
   const up=()=>touch?dev.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]}):key.up('ArrowDown');
-  const flag=()=>touch?page.tap('#flag'):key.press('ArrowUp');
+  const tap=()=>touch?page.tap('#stance'):key.press('Space');
   await down();
   const a=await tick(530);
   assert(a.wing&&a.handPull>.98&&a.sheeting>.98);
+  assert.equal(await page.locator('#flag').count(),0);
+  assert.equal(await page.innerText('#stanceAction'),'Flag wing');
+  assert.equal(await page.getAttribute('#lieDown','aria-keyshortcuts'),'X');
+  assert.equal(await page.getAttribute('#stance','aria-keyshortcuts'),'Space');
+  assert.equal(await page.getAttribute('#pump','aria-keyshortcuts'),'ArrowUp W');
   if(!touch){
-    assert.equal(await page.getAttribute('#flag','aria-keyshortcuts'),'ArrowUp W');
-    assert.equal(await page.getAttribute('#pump','aria-keyshortcuts'),'E');
     await key.press('g');
-    assert.equal(await page.getAttribute('#flag','aria-pressed'),'false');
-    await key.down('ArrowUp');await tick(9);
-    await key.down('ArrowUp');await tick(9); // OS key repeat must not regrip
-    await key.up('ArrowUp');await key.down('ArrowDown');
-  }
-  else {
-    // Tap Flag with a second finger while holding the stick down.
-    const box=await page.locator('#flag').boundingBox();
+    await key.down('Space');await tick(9);
+    await key.down('Space'); // OS repeat
+    const held=await tick(9);
+    assert(!held.flagged&&held.wantStand);
+    await key.up('Space');await key.down('ArrowDown');
+  }else{
+    // Second finger taps stance while the first still pulls the stick.
+    const box=await page.locator('#stance').boundingBox();
     const button={id:2,x:box.x+box.width/2,y:box.y+box.height/2};
     await dev.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point(),button]});
+    const held=await tick(18);
+    assert(!held.flagged&&held.wantStand);
     await dev.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[button]});
   }
   const b=await tick(100);
@@ -65,24 +70,63 @@ async function run(browser,touch){
   assert(!d.flagged&&d.handPull>.5&&e.handPull<.01&&!e.end);
   assert(report.strokes===1&&report.maxPull>.68&&report.first>.25&&report.first<.65&&report.peak>20);
   // Regrip without the extra pump remains available.
-  await flag();assert((await tick(90)).flagged);
-  if(touch)await page.tap('#flag');else await page.click('#flag');
+  await tap();assert((await tick(90)).flagged);
+  await tap();
   const f=await tick(120);
   assert(!f.flagged&&f.handPull<.01&&f.gripPower>.95);
   // Holding after a regrab maintains a sheeted wing with no auto-pumping.
-  await flag();await tick(90);await down();const g=await tick(208);
+  await tap();await tick(90);await down();const g=await tick(208);
   assert(!g.flagged&&g.handPull>.99&&g.sheeting>.99&&Math.abs(g.pumpPower)<1);
   await up();
   if(!touch){
     await key.press('g');assert(!(await tick(1)).flagged);
-    await key.down('e');const eased=await tick(132);await key.up('e');
-    assert(!eased.flagged&&eased.sheeting<.01);
-    await key.press('Space');const prone=await tick(135);
-    assert(!prone.wantStand);
-    await key.down('ArrowUp');const paddle=await tick(4);await key.up('ArrowUp');
-    assert(paddle.power&&!paddle.flagged);
-    console.log('Up repeat, old G removed, E Ease and prone Up passed');
+    // Let the previous full pull relax to neutral while holding E.
+    await key.down('e');const idle=await tick(240);await key.up('e');
+    assert(await page.evaluate(()=>dougTrace.slice(-240).every(t=>!t.power&&!t.back&&!t.flagged)));
+    console.log('neutral E',idle.power,idle.back,idle.flagged,idle.sheeting,idle.end);
+    assert(!idle.power&&!idle.back&&!idle.flagged&&Math.abs(idle.sheeting-.63)<.01);
+    await key.down('ArrowUp');await tick(12);await key.down('ArrowUp');
+    const eased=await tick(132);await key.up('ArrowUp');
+    assert(eased.power&&!eased.flagged&&eased.sheeting<.01);
   }
+  if(touch)await page.tap('#lieDown');else await key.press('x');
+  const prone=await tick(135);
+  assert(!prone.wantStand&&!prone.stand);
+  assert.equal(await page.innerText('#stanceAction'),'Stand');
+  assert(!(await page.isVisible('#lieDown')));
+  await key.down('ArrowUp');const paddle=await tick(4);await key.up('ArrowUp');
+  assert(paddle.power&&!paddle.flagged);
+  await tap();
+  const standing=await tick(120);
+  assert(standing.wantStand&&standing.stand===1&&!standing.flagged&&!standing.end);
+  assert(await page.isVisible('#lieDown'));
+  const rect=await page.locator('#stance').boundingBox();
+  const hold=()=>touch?dev.send('Input.dispatchTouchEvent',{type:'touchStart',
+    touchPoints:[{id:1,x:rect.x+rect.width/2,y:rect.y+rect.height/2}]}):key.down('Space');
+  const letGo=()=>touch?dev.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]}):key.up('Space');
+  if(touch){
+    // An interrupted hold has no release action and clears its timer.
+    await hold();await tick(24);
+    await dev.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
+    const canceled=await tick(35);
+    assert(!canceled.flagged&&canceled.wantStand&&!canceled.end);
+  }
+  await hold();
+  const charging=await tick(47);
+  assert(!charging.flagged&&charging.wantStand&&!charging.end);
+  // Just under 0.4 seconds, releasing should still be a flag tap.
+  await letGo();
+  const released=await tick(1);
+  assert(released.flagged&&released.wantStand&&!released.end);
+  if(!touch)await tap();
+  await hold();
+  const almost=await tick(47);
+  assert(almost.flagged===touch&&almost.wantStand&&!almost.end);
+  const bailed=await tick(1);
+  await letGo();
+  assert(bailed.flagged===touch&&bailed.cause?.kind==='bail');
+  assert.equal(await page.getAttribute('body','data-mode'),'fall');
+  console.log(touch?'touch':'keyboard','flag tap, prone, stand and 48-tick bail passed');
   await page.close();
   assert.deepEqual(errors,[]);
 }

@@ -18,6 +18,7 @@ struct Foam {
     eddies: [f32; 8 * MAX_EDDIES],
     mean: [f32; H],
     fade: [f64; W + H],
+    plume: [[f32; W * H]; 2],
 }
 static mut FOAM: Foam = Foam {
     velocity: [0.; FOAM_LEN],
@@ -26,6 +27,7 @@ static mut FOAM: Foam = Foam {
     eddies: [0.; 8 * MAX_EDDIES],
     mean: [0.; H],
     fade: [0.; W + H],
+    plume: [[0.; W * H]; 2],
 };
 #[no_mangle]
 pub extern "C" fn foam_ptr() -> *mut u8 {
@@ -203,7 +205,25 @@ pub extern "C" fn foam_step(
     } else {
         (&mut back[0], &front[0])
     };
-    let fade = exp(-1.05 * dt);
+    let (front, back) = a.plume.split_at_mut(1);
+    let (below, old) = if dest == 0 {
+        (&mut front[0], &back[0])
+    } else {
+        (&mut back[0], &front[0])
+    };
+    // Entrain below the interface, then vent into visible rafts. Exact
+    // two-reservoir solution over dt with a constant local source.
+    // These are optical proxies, not gas volume or a hull density map.
+    // Mean rise through 12 cm at 0.24 m/s is a shallow plume estimate.
+    // 1.6 s surface lifetime is a scenario within oceanic whitecap scales
+    // (Callaghan et al. 2012, doi:10.1029/2012JC008147), not a reef fit.
+    let rise = 0.24 / 0.12;
+    let loss = 1. / 1.6;
+    let vent = exp(-rise * dt);
+    let fade = exp(-loss * dt);
+    let transfer = rise * (fade - vent) / (rise - loss);
+    let deposit = (1. - vent) / rise;
+    let release = (1. - fade) / loss - transfer / rise;
     let retain = exp(-0.88 * dt);
     for j in 0..H {
         for i in 0..W {
@@ -220,7 +240,7 @@ pub extern "C" fn foam_step(
             let edge = a.fade[i] * a.fade[W + j];
             let x = i as f64 + dx - S * u * dt;
             let y = j as f64 - S * (a.mean[j] as f64 + w) * dt;
-            let mut bubbles = 0.;
+            let (mut bubbles, mut gas) = (0., 0.);
             let (mut du, mut dv) = (0., 0.);
             if !init && x >= 0. && x < (W - 1) as f64 && y >= 0. && y < (H - 1) as f64 {
                 let p = 4 * (x as usize + W * y as usize);
@@ -228,6 +248,10 @@ pub extern "C" fn foam_step(
                 du = at(0);
                 dv = at(1);
                 bubbles = at(2);
+                let r = p / 4;
+                let fx = x - x as usize as f64;
+                let row = |i: usize| mix(old[i] as f64, old[i + 1] as f64, fx);
+                gas = mix(row(r), row(r + W), y - y as usize as f64);
             }
             // Bubbles surface from the turbulent layer, then persist as
             // white streaks following each recirculation. These rates are
@@ -236,11 +260,12 @@ pub extern "C" fn foam_step(
             let pressure = v[k + 3] as f64 / (2. * 9.81);
             next[k] = (edge * (du * retain + dt * u)) as f32;
             next[k + 1] = (edge * (dv * retain + dt * w)) as f32;
-            next[k + 2] = (edge * (bubbles * fade + dt * source) / (1. + dt * source)) as f32;
+            below[k / 4] = (edge * (gas * vent + source * deposit)) as f32;
+            next[k + 2] = (edge * (bubbles * fade + gas * transfer + source * release)) as f32;
             next[k + 3] = (edge * pressure / (1. + pressure.abs() * 4.5)) as f32;
             a.pixels[k] = encode(128. + 78. * pack_drift(next[k]));
             a.pixels[k + 1] = encode(128. + 78. * pack_drift(next[k + 1]));
-            a.pixels[k + 2] = encode(255. * next[k + 2] as f64);
+            a.pixels[k + 2] = encode(255. * next[k + 2] as f64 / (1. + next[k + 2] as f64));
             a.pixels[k + 3] = encode(128. + 550. * next[k + 3] as f64);
         }
     }

@@ -1,4 +1,4 @@
-// PW=/path/to/playwright-core node checks/wing-touch.cjs http://127.0.0.1:8538/
+// PW=/path/to/playwright-core node checks/wing-touch.cjs http://127.0.0.1:8542/
 // Chromium touch emulation. Only advance the clock and model OS safe insets.
 // Use real pointer capture via CDP and read the game's opt-in simulation trace.
 const {site,runBrowser,ridePage,initialSetup,manualClock,waitForTrace}=require('./browser.cjs');
@@ -40,7 +40,7 @@ async function run(browser){
      const gps=document.getElementById('gps');
      for(const expanded of [false,true]){
        if((gps.getAttribute('aria-expanded')==='true')!==expanded)gps.click();
-       const items=['.stats','#readout','#speedTarget','.windDial','.windReading','#flag','#powerGauge','nav','#gps','#bearing','#stance','#stick','#warning'];
+       const items=['.stats','#readout','#speedTarget','.windDial','.windReading','#lieDown','#powerGauge','nav','#gps','#bearing','#stance','#stick','#warning'];
        for(const [i,id] of items.entries()){
          const a=rect(id);
          if(!a.width)continue;
@@ -51,7 +51,7 @@ async function run(browser){
            if(overlap>1&&Math.min(a.bottom,r.bottom)-Math.max(a.top,r.top)>1)bad.push(id+' '+b+' '+Math.ceil(overlap));
          }
        }
-       for(const s of ['#flag','#powerGauge','#rideSetup']){
+       for(const s of ['#lieDown','#powerGauge','#rideSetup']){
          const r=rect(s),e=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
          if(!e?.closest(s))bad.push(s+' unreachable');
        }
@@ -108,12 +108,16 @@ async function run(browser){
  await drag(0);
  await drag(-.96,.85);const diagonal=await tick(2);
  assert(!diagonal.flagged&&diagonal.steer<0&&diagonal.power===1,'a diagonal should stay eased');
- await drag(-.97);assert((await tick(4)).flagged);
- await drag(-.82);await drag(-.96);assert((await tick(30)).flagged);
- await release('touchEnd');assert((await tick(40)).flagged);
+ await drag(-.97);const eased=await tick(132);
+ assert(!eased.flagged&&eased.sheet<.01&&eased.power===1);
+ await drag(-.82);await drag(-.96);assert(!(await tick(30)).flagged);
+ await release('touchEnd');assert(!(await tick(40)).flagged);
+ assert.equal(await page.innerText('#stanceAction'),'Flag wing');
+ await page.tap('#stance');assert((await tick(90)).flagged);
+ assert.equal(await page.innerText('#stanceAction'),'Grab wing');
  await drag(.88);const grip=await tick(150);await release('touchEnd');
  assert(!grip.flagged&&grip.sheet>.98);
- console.log('Touch Ease, diagonal, full Up flag, hold and Down regrip passed');
+ console.log('Touch Ease, diagonal, full Up Ease, tap to flag and Down regrip passed');
  assert.deepEqual(errors,[]);
  console.log('Sheet ramp, steady pull, diagonal, cancel, gauge modes, rotation pause and resume passed');
 }

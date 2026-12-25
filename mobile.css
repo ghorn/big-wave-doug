@@ -120,7 +120,7 @@
   #phase{padding:5px 9px;font-size:10px;letter-spacing:1px}
   #speedTarget{font-size:10px}
   #trimPanel{padding:4px 7px;font-size:11px}
-  #flag{min-height:37px;min-width:56px}
+  #lieDown{min-height:37px;min-width:56px}
   #status,#warning{
     top:auto;bottom:max(var(--bs),6dvh);left:50%;right:auto;transform:translateX(-50%);
     font-size:13px;white-space:normal;text-align:center;padding:8px 12px;line-height:1.28;
@@ -467,7 +467,7 @@ body #sheet[open][data-card=help] #guide .keys{margin:14px 0 0;color:#ffcb61;fon
 @media(max-width:405px){
   #trimPanel{font-size:10px;gap:4px;padding-inline:5px}
   #powerGauge canvas{width:117px}
-  #flag{padding-inline:6px}
+  #lieDown{padding-inline:6px}
 }
 
 /* Keep the physical scene behind the rotation cue. A native modal sits
@@ -537,7 +537,7 @@ body #sheet[open][data-card=help] #guide .keys{margin:14px 0 0;color:#ffcb61;fon
   #sheetBar{margin-top:0;height:4px;position:relative;width:36px}
   #sheetBar:after{content:"";position:absolute;left:63%;top:-2px;height:8px;width:1px;background:white}
   #sheetValue{display:inline;color:#ffd071;font-size:10px;letter-spacing:0;font-weight:800}
-  #flag{order:1;min-height:38px;min-width:55px;font-size:12px;padding:4px 6px}
+  #lieDown{order:1;min-height:38px;min-width:55px;font-size:12px;padding:4px 6px}
   #powerGauge{height:44px;display:flex;justify-content:center;padding-left:6px;border-left:0;position:relative}
   #powerGauge:before{content:"";width:1px;height:27px;background:#ceffff44;position:absolute;left:0}
   #powerGauge canvas{width:clamp(108px,calc(var(--wingWidth) - 271px),124px)}
@@ -563,7 +563,7 @@ body #sheet[open][data-card=help] #guide .keys{margin:14px 0 0;color:#ffcb61;fon
   #sheetBar{display:none}
   #windText{font-size:12px}
   #sheetValue{grid-column:1/-1}
-  #flag{min-width:48px;font-size:11px;padding-inline:4px}
+  #lieDown{min-width:48px;font-size:11px;padding-inline:4px}
   #powerGauge{min-width:52px;padding:0 4px}
 }
 
@@ -577,27 +577,48 @@ body #sheet[open][data-card=help] #guide .keys{margin:14px 0 0;color:#ffcb61;fon
 }
 
 /* Debug field. No permanent addition to the playing controls. */
-:is(#flowToggle,#polarToggle){
+#polarToggle{
  float:right;gap:5px;padding:5px 10px;min-height:37px;margin:4px 0;
  border:1px solid #8adbd4a3;border-radius:10px;background:#093149;
  font-weight:700;font-size:14px;color:#d5faf6}
-#flowToggle svg{width:19px;height:19px}
-:is(#flowToggle,#polarToggle)[aria-pressed=true]{background:#95f4ea;color:#042535}
-:is(#flowToggle,#polarToggle)[aria-pressed=true]:after{content:"✓"}
+
+#polarToggle[aria-pressed=true]{background:#95f4ea;color:#042535}
+#polarToggle[aria-pressed=true]:after{content:"✓"}
 #sheet[data-card=pause] #result{clear:both}
 #flowKey{
  position:fixed;left:50%;transform:translateX(-50%);top:var(--ts,3vh);
  padding:6px 11px;display:grid;gap:3px;background:#031f36e0;border:1px solid #c9f8ff50;
  color:white;border-radius:12px;pointer-events:none;text-align:center;font-size:13px;
  line-height:1.2;font-weight:700;white-space:nowrap}
-#flowOptions{clear:both;display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0}
-#flowOptions select{
-  min-width:0;border:1px solid #8adbd4a3;border-radius:9px;
-  color:#dcffff;background:#093149;font:inherit;font-weight:600;font-size:15px;
-  height:38px;padding:0 6px;cursor:pointer}
-@media(max-height:460px),(max-width:530px){
-  #flowOptions{gap:4px;margin:3px 0}
-  #flowOptions select{height:30px;font-size:12px;padding:0 2px}
+#flowLabel{white-space:pre}
+body:has(#flowKey[data-rows="2"]) #warning{--extra-fields:14px}
+body:has(#flowKey[data-rows="3"]) #warning{--extra-fields:28px}
+#flowOptions{
+ clear:both;display:grid;grid-template-columns:1fr 2fr;gap:6px;
+ margin:12px 0 8px;padding:8px;border-radius:14px;background:#021e31a6}
+#flowOptions :is(button,select){
+ min-width:0;display:flex;align-items:center;justify-content:center;gap:6px;
+ border:1px solid #8adbd46b;border-radius:8px;color:#dcffff;background:#103952;
+ font:inherit;font-size:14px;font-weight:650;height:39px;padding:0 7px;cursor:pointer}
+#flowOptions button{justify-content:start}
+#flowOptions button:before{
+ content:'';width:9px;height:9px;border-radius:50%;border:1px solid #a0baca}
+#flowOptions button[aria-pressed=true]{background:#91f1e2;color:#082538}
+#flowOptions button[aria-pressed=true]:before{background:#082538;border-color:#082538}
+#flowOptions kbd{font:700 11px system-ui;opacity:.7;color:inherit;background:transparent;
+ border:none;box-shadow:none;min-width:0;height:auto;padding:0;margin-left:auto}
+@media(pointer:coarse){#flowOptions kbd{display:none}}
+@media(max-height:590px),(max-width:500px){
+ #flowOptions{gap:4px;padding:4px;margin:4px 0;grid-template-columns:1fr 1.92fr}
+ #flowOptions :is(button,select){height:32px;font-size:12px;gap:4px;padding:0 3px}
+ #flowOptions button{justify-content:center}
+}
+@media(max-height:330px){
+ #flowOptions{margin:0;padding:0}
+ #flowOptions :is(button,select){height:29px}
+ #flowOptions select{appearance:none;text-align:center;padding:1px;font-size:11px}
+ #flowOptions button{font-size:11px}
+ #flowOptions{grid-template-columns:1fr 1.94fr}
 }
 .flowScale{display:flex;align-items:center;gap:5px;font-size:12px}
 .flowScale i{height:5px;flex:1;min-width:30px;border-radius:1em;background:linear-gradient(90deg,#83dcff,#29f6ab 37.5%,#ffde50)}
@@ -607,21 +628,21 @@ body #sheet[open][data-card=help] #guide .keys{margin:14px 0 0;color:#ffcb61;fon
 .flowScale b:last-child{color:#ff9c86}
 body:has(dialog[open]) #flowKey,body:is([data-mode=fall],[data-mode=end]) #flowKey{display:none}
 @media(min-width:900px) and (pointer:fine){
- body[data-mode=play] #flowKey{left:60%;top:3vh}
+ body[data-mode=play] #flowKey{left:62%;top:3vh}
 }
 @media(max-width:1240px),(pointer:coarse){
  #flowKey{font-size:11px;padding:4px 8px;gap:1px}
  .flowScale{font-size:10px}
  .flowScale i{height:4px;min-width:20px}
- :is(#flowToggle,#polarToggle){min-height:32px;font-size:12px;margin:0;padding:3px 7px}
- #flowToggle svg{height:15px;width:15px}
+ #polarToggle{min-height:32px;font-size:12px;margin:0;padding:3px 7px}
+
 }
 @media(max-width:899px),(pointer:coarse){
  body[data-mode=play] #flowKey{top:auto;bottom:max(6px,env(safe-area-inset-bottom))}
- body[data-mode=play]:has(#flowKey:not([hidden])) #warning{bottom:calc(max(6px,env(safe-area-inset-bottom)) + 42px)}
+ body[data-mode=play]:has(#flowKey:not([hidden])) #warning{bottom:calc(max(6px,env(safe-area-inset-bottom)) + 42px + var(--extra-fields,0px))}
 }
 @media(max-width:740px){
- #flowToggle svg{display:none}
+
  .flowScale{gap:3px}
  .flowScale i{min-width:16px}
 }
@@ -651,5 +672,5 @@ body:has(#forcePolars:not([hidden])) #gps,body:has(dialog[open]) #forcePolars{di
 
 @media(pointer:fine) and (max-width:899px){
  body[data-mode=play] #flowKey{bottom:calc(6vh + 64px)}
- body[data-mode=play]:has(#flowKey:not([hidden])) #warning{bottom:calc(6vh + 106px)}
+ body[data-mode=play]:has(#flowKey:not([hidden])) #warning{bottom:calc(6vh + 106px + var(--extra-fields,0px))}
 }

@@ -9,10 +9,10 @@ import {nearby,ARC} from './eddies.js';
 import {loadLimit,overload,rideGap} from './cause.js';
 import {rearPoint,rearChop,rearScale,reach} from './rear.js';
 import {seaHeight} from './conditions.js';
-import {deckContact} from './contact.js';
+import {bankAngle,deckContact} from './contact.js';
 import {sampleImpact} from './impact.js';
 import {wasm,begin,end} from './native.js';
-import {waterline,loungeHull,loungeHalfLength} from './hull.js';
+import {railStations,splitSupport,waterline,loungeHull,loungeHalfLength} from './hull.js';
 import {equilibrium} from './foil.js';
 import {equipment} from './equipment.js';
 import {waterForces} from './force-sample.js';
@@ -69,19 +69,28 @@ function footprint(q,f,s){
   const length=s.board.length||2.3,trim=s.trim||0;
   const wave=s.open||s.backside?null:swell(q.t,q.x);
   const bore=wave&&!s.shoreward&&wave.developed>.48&&q.a<1.95?plunge(wave):null;
-  const span=s.float?(abs(c)*loungeHull.half+abs(v)*loungeHull.beam)/abs(line):abs(3*.135*length*c/line);
+  // The foil trim controller balances its heave at the keel. Its bank
+  // can be large enough to tap one corner while the central foil is
+  // flying. The strip damper there needs a roll rate and local impact
+  // velocities first. Keep its existing seven-probe keel model.
+  const rails=s.foil||s.float||s.body||s.bodyboard?null:railStations(s.board);
+  const slope=Math.asin(min(1,max(-1,c*f.up.y-v*f.line.y)));
+  const bank=rails?bankAngle(s,slope):0;
+  const heel=sin(bank),project=cos(bank);
+  const span=s.float?(abs(c)*loungeHull.half+abs(v)*loungeHull.beam)/abs(line):(abs(3*.135*length*c)+abs(v)*(rails?.[3]||0))/abs(line);
   const field=wave?.developed&&abs(wave.pocket)<34&&q.a>-1.7?
     nearby(q.t,wave.pocket,span+1e-8):null;
-  const count=s.float?loungePoints.length:7;
-  let sum=0,total=0,highest=-Infinity;
+  const count=s.float?loungePoints.length:rails?14:7;
+  let sum=0,total=0,highest=-Infinity,difference=0,lever=0;
   for(let i=0;i<count;i++){
-    let along,across,weight,rocker=0;
+    let along,across,weight,offset=0,rocker=0;
     if(s.float){
       const [arm,offset,w]=loungePoints[i];
       along=c*arm-v*offset;across=v*arm+c*offset;weight=w;
     }else{
-      const j=i-3,arm=j*.135*length;
-      along=arm*c;across=arm*v;
+      const idx=rails?i>>1:i,j=idx-3,arm=j*.135*length;
+      if(rails)offset=(i%2===0?1:-1)*rails[idx];
+      along=arm*c-v*offset*project;across=arm*v+c*offset*project;
       weight=(1-.055*j*j)*(1+.17*j*trim);
       rocker=.05*(j/3)**2;
     }
@@ -97,11 +106,15 @@ function footprint(q,f,s){
       const offshore=!s.float&&a>Math.PI&&backScale(section(x,wave,true))>0;
       height=faceHeight(x,offshore?Math.PI:a,wave,field,bore);
     }
+    // Positive bank lowers the left (+across) rail.
+    height+=offset*heel;
+    difference+=weight*height*Math.sign(offset);
+    lever+=weight*abs(offset)*project;
     sum+=weight*height;
     total+=weight;
     highest=max(highest,height-rocker);
   }
-  return {mean:sum/total,highest};
+  return {mean:sum/total,highest,delta:difference/total,arm:lever/total};
 }
 
 export function floatStart(s,f){
@@ -149,20 +162,21 @@ function sample(s,q,pos,velocity,dt,finish){
   // Its mathematical continuation has no volume to displace.
   const levels=footprint(q,f,s),h=levels.mean,d=b.contact?h-keel:0;
   const wet=levels.highest>keel&&b.contact>0;
-  const depth=max(0,d),row=waterline(s.board,depth);
+  const depth=max(0,d);
+  const row=levels.arm?splitSupport(s.board,d,levels.delta,levels.arm):waterline(s.board,depth);
   const wg=wet?waterLoad(q,f,b.catchNeed,surface):0;
   // No hull contact is needed for foil, wind or tow-line forces.
   const e=s.foil||s.driver?equipment(s,q,b,f,pos,velocity,keel-h):null;
   const p=s.position,v=s.velocity,n=f.n,external=e?.force;
   const start=begin();
   wasm.physics_step(+finish,dt,riderMode(s),s.board.kg||mass,s.board.length||2.3,s.foam,s.stand,
-    row.deck,row.volume,row.patch,row.moment,wg,b.contact,f.load,depth,keel,levels.highest,vn,
+    row.deck,row.volume,row.patch,!!levels.arm,row.moment,wg,b.contact,f.load,depth,keel,levels.highest,vn,
     n.x,n.y,n.z,external?.x??0,(external?.y??0)+(s.legY||0),external?.z??0,e?.moment??0,
     p.x,p.y,p.z,v.x,v.y,v.z,s.turn,s.angular,q.angular);
   end('physics.step',start);
   if(!finish)return;
   const line={line:row,buoyancy:physics[39],planing:physics[40],righting:physics[41]};
-  return {b,f,q,e,h,keel,vn,d,line,normal:physics[42],touch:physics[43],
+  return {b,f,q,e,h,keel,vn,d,line,arm:levels.arm,normal:physics[42],touch:physics[43],
     force:new V().fromArray(physics,44),alpha:physics[47],gap:physics[66]};
 }
 
@@ -193,6 +207,19 @@ function integrate(s,start,dt){
   s.gap=max(s.gap,s.pastEdge);
   s.displacement=line.line.volume;s.freeboard=s.thickness-s.sink;
   s.planing=line.planing;s.buoyancy=line.buoyancy;
+  // Use the signed pressure moment in the bank controller. Do not add
+  // a second hydrostatic torque for the swimmer's own buoyancy.
+  const row=line.line;
+  // Use the actual nonnegative normal impulse. The pressure solver's
+  // steady lift excludes entry damping and may be large during unloading
+  // even when there is little remaining contact force. Assume the damper
+  // shares the steady pressure centroid. A damping-only impact with no
+  // resolved pressure distribution acts at the center.
+  const steady=line.buoyancy+line.planing,share=steady>0?normal/steady:0;
+  const hullLift=physics[76]*share,planeLift=line.planing*share;
+  s.railLimit=w.arm*(hullLift+planeLift);
+  s.railRestoring=row.planeArm===undefined?0:
+    hullLift*row.volumeArm+planeLift*row.planeArm;
   s.turn=next.turn;s.angular=next.angular;
   s.grip=touch*b.grip;s.forward=b.forward;s.fin=touch*b.fin;s.edgeMoment=touch*b.edgeMoment;s.plow=touch*b.plow;
   s.eddyU=b.eddy.u;s.eddyV=b.eddy.v;

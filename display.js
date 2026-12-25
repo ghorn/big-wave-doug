@@ -139,18 +139,28 @@ export function display(canvas) {
   scene.add(surfGroup,bayGroup);
   let bay;
   const sea=makeSea(surfGroup,land);
-  let flow,showFlow=false,flowOptions;
-  function setFlowVisible(visible,options){
-    flowOptions=options;
-    showFlow=!!visible;
-    if(!showFlow)flow?.hide();
+  function fieldLayer(kind){
+    let layer,enabled=false,options;
+    return {
+      show(active,settings){
+        enabled=!!active;
+        options=settings;
+        if(!enabled)layer?.hide();
+      },
+      draw(s,p){
+        if(!enabled)return;
+        if(s.stage==='preview'){layer?.hide();return}
+        const start=begin();
+        (layer??=velocityField(scene,sea.mesh,kind)).update(s,camera,p,options);
+        end(kind+'.velocity',start);
+      }
+    };
   }
+  const waterField=fieldLayer('water'),windField=fieldLayer('wind'),currentField=fieldLayer('current');
   function updateFlow(s,p){
-    if(!showFlow)return;
-    if(s.stage==='preview'){flow?.hide();return}
-    const start=begin();
-    (flow??=velocityField(scene,sea.mesh)).update(s,camera,p,flowOptions);
-    end('water.velocity',start);
+    waterField.draw(s,p);
+    windField.draw(s,p);
+    currentField.draw(s,p);
   }
   const lineup=traffic(surfGroup,sea.mesh);
   const spray=makeSpraySystem(surfGroup,sea.uniforms),birds=seabirds(surfGroup);
@@ -219,5 +229,5 @@ export function display(canvas) {
     renderer.render(scene,camera);
     end('three.submit',submit);
   }
-  return {draw,resize,setFlowVisible,transmit,scene,reef,camera,get doug(){return doug},renderer,ocean,select};
+  return {draw,resize,setFlowVisible:waterField.show,setWindVisible:windField.show,setCurrentVisible:currentField.show,transmit,scene,reef,camera,get doug(){return doug},renderer,ocean,select};
 }
