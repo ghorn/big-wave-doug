@@ -38,18 +38,27 @@ runBrowser(async browser=>{
         assert.equal(await page.textContent('[data-menu=surfer] strong'),rider);
         assert.equal(await page.textContent('[data-rider][aria-pressed=true] strong'),rider);
         assert.equal(await page.getAttribute('[data-site][aria-pressed=true]','data-site'),spot);
-        const climate=['blacks','third','crissy'].includes(spot)?'cold':'warm';
+        const climate=spot==='blacks'?'cold':spot==='hookipa'?'island':['third','crissy'].includes(spot)?'bay':'warm';
+        // The home row draws one avatar. Visit Surfer to materialize the
+        // seven other canvases, then compare every pixel with that outfit.
+        const home=await page.locator('#previewSurfer canvas').evaluate(c=>c.toDataURL());
+        await page.click('[data-menu=surfer]');
+        assert.equal(await page.locator('#previewSurfer canvas').evaluate(c=>c.toDataURL()),home);
         const cards=await page.evaluate(readPortraits);
         assert.equal(cards.length,8);
         reference[climate]??=cards;
         // A climate painted second should match a fresh page starting
         // there, even if the same rider remains selected throughout.
         assert.deepEqual(cards,reference[climate],rider+' at '+spot+' has stale pixels');
+        await page.click('#setupBack');
         if(process.env.CAPTURES&&step<3)await page.screenshot({path:process.env.CAPTURES+'/outfit-'+rider+'-'+step+'-'+spot+'.jpg'});
       }
       console.log(rider,route.join(' → '),'preview and all eight portraits match');
       await page.close();
     }
     reference.cold.forEach((data,i)=>assert.notDeepEqual(data,reference.warm[i],'unchanged outfit '+i));
+    reference.bay.forEach((data,i)=>assert.notDeepEqual(data,reference.island[i],'unchanged Bay suit '+i));
+    for(let i=0;i<5;i++)assert.notDeepEqual(reference.warm[i],reference.island[i],'unchanged wing equipment '+i);
+    for(let i=5;i<8;i++)assert.deepEqual(reference.warm[i],reference.island[i],'changed locked gear '+i);
     assert.deepEqual(errors,[]);
 });

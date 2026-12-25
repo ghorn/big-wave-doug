@@ -84,7 +84,15 @@ export function makeVeil(scene,uniforms){
         slots[n++]=x;
       }
     }
-    feed(water.veilA,water.phase);feed(water.veilB,water.phase-1);
+    const moved=water.strikeVeil;
+    if(moved){
+      feed(moved.a,moved.phase);
+      feed(moved.b,moved.phase-1);
+      feed(moved.exact,0);
+    }else{
+      feed(water.veilA,water.phase);
+      feed(water.veilB,water.phase-1);
+    }
     if(!n)return;
     g.instanceCount=n/8;
     stream.clearUpdateRanges();stream.addUpdateRange(0,n);stream.needsUpdate=true;

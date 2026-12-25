@@ -391,6 +391,7 @@
   font-size:clamp(12px,2.15cqw,17px);line-height:1.07}
 :is(.windOption,.gateOption,#neighborRow,#setRow,#timingRow,#startStations label):has(:checked){border-style:solid;border-color:#ffd071;color:#ffda8d}
 #weatherPresets .windOption:nth-child(odd){grid-column:1/-1}
+#weatherPresets .rippleStatus{grid-column:1/-1;padding:4px 2px 0;color:#bce6ec;font-size:.88rem}
 :is(.windOption,.gateOption,#neighborRow,#setRow,#timingRow,#startStations label) input{accent-color:#ffbf47;width:1.1em;height:1.1em;margin:0}
 :is(.windOption,.gateOption,#neighborRow,#setRow,#timingRow,#startStations label):focus-within{outline:2px solid #fff}
 @container ride-settings (max-width:450px) and (min-height:245px){
@@ -473,3 +474,13 @@
 @container ride-settings (max-height:175px){
  #launchSet button,#sessionChoices label{min-height:32px}
 }
+
+/* Keep the compact temperature line available on short landscape displays. */
+#seasonWeather{display:block;font-size:clamp(12px,2cqw,16px);color:#b2f6e8;margin-top:3px;font-weight:650;line-height:1.16}
+#seasonMonth{color:#ffde91}
+@container ride-settings (max-height:470px){
+ #seasonWeather{font-size:clamp(11px,1.85cqw,14px);margin-top:3px}
+}
+#cancelBreak[hidden]{display:none}
+#breaks[data-page=setup]:has(#cancelBreak[hidden]) .setupFooter{margin-right:var(--pad)}
+#breaks[data-page=setup]:has(#cancelBreak[hidden]) #confirmBreak{min-width:104px}

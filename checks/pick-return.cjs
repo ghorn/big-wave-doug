@@ -54,13 +54,20 @@ async function run(browser,touch){
     await focus('#start');
   }
   assert.equal(await page.getAttribute('body','data-mode'),'ready');
+  async function abandonRideEdit(){
+    assert.equal(await page.textContent('#rideName'),'Launch');
+    assert(!await page.isVisible('#cancelBreak'));
+    const before=await saved();
+    await key.press('Escape');
+    assert.deepEqual(await saved(),before);
+  }
   await click('#start');await click('#rideSetup');
   await click('[data-mode-choice=open]');await pick('location','[data-site=crissy]');await selected('location','Crissy Field');
-  await click('#cancelBreak');
+  await abandonRideEdit();
   assert.equal(await page.getAttribute('body','data-mode'),'play');
   await click('#pause');await click('#changeSetup');
   await pick('surfer','[data-rider="6"]');await selected('surfer','Eleanor');
-  await click('#cancelBreak');
+  await abandonRideEdit();
   assert(await page.isVisible('#sheet[open] #continue'));
   await click('#continue');assert.equal(await page.getAttribute('body','data-mode'),'play');
   await page.close();assert.deepEqual(errors,[]);

@@ -13,6 +13,7 @@ import {carryJet} from './detached.js';
 import {density,mass} from './draft.js';
 import {footprint,jetPatch,jetTrial as enabled} from './jet-feedback.js';
 const {min,max,PI,hypot}=Math;
+import {enableStrike,beginStrike,commitStrike} from './detached-contact.js';
 export const slices=20;
 const row=new Float64Array(wasm.memory.buffer,wasm.jet_strip_ptr(),8*(slices+1));
 export function jetStrip(r,edge){
@@ -93,7 +94,7 @@ const vertical=new Vector3(0,1,0);
 const station={};
 export function jetLoad(s,t,p,v,n,dt,boardSupported,f=null,turn=s.turn,angular=s.angular){
   if(s.open||s.shoreward)return null;
-  const wave=swell(t,p.x);
+  const wave=swell(t,p.x,s);
   if(!wave.developed)return null;
   const c=waveSpeed(),z0=p.z-c*t;
   const axis=s.stand&&!s.kick?s.balance??vertical:n;
@@ -103,7 +104,43 @@ export function jetLoad(s,t,p,v,n,dt,boardSupported,f=null,turn=s.turn,angular=s
   let torque=0,rotary=0,waterMobility=0;
   let feedback;
   const responsive=s.jetFeedbackEnabled??enabled;
+  const mayStrike=enableStrike&&!boardSupported&&!s.body;
+  let detached;
+  const direct=()=>detached===undefined
+    ?(detached=mayStrike?beginStrike(s,wave,p.x,p.y,z0):null):detached;
+  const detachedCells=mayStrike?new Map():null;
+  const detachedTaps=mayStrike?[]:null;
   let rate=0,ax=0,ay=0,az=0,px=0,py=0,pz=0,wet=0,loss=0,body=0;
+  // A detached parcel is a distinct material owner. Experiment on a
+  // free board probe only where the existing attached sample is empty.
+  function detachedPatch(x,y,z,radius,area,nose,arm,offsetY,offsetZ){
+    if(!nose||!mayStrike)return;
+    const sheet=direct();
+    if(!sheet)return;
+    const lever=new Vector3().crossVectors(n,nose).multiplyScalar(arm);
+    const velocity=v.clone().addScaledVector(lever,angular);
+    const hit=sheet.probe({x:p.x+x,y,z,radius,area,deck:true,
+      normal:n.toArray(),lever:lever.toArray(),v:velocity.toArray()});
+    if(!hit?.tags.length)return;
+    for(const cell of hit.tags){
+      const rx=cell.v[0]-velocity.x,ry=cell.v[1]-velocity.y,rz=cell.v[2]-velocity.z;
+      const relative=hypot(rx,ry,rz);
+      if(!relative)continue;
+      const incidence=Math.abs(rx*n.x+ry*n.y+rz*n.z)/relative;
+      const planform=area*(.1+.9*incidence);
+      const m=.5*density*planform*cell.frac*relative;
+      const values=detachedCells.get(cell.key)??{cell,r:0,p:[0,0,0]};
+      values.r+=m;
+      detachedCells.set(cell.key,values);
+      detachedTaps.push({key:cell.key,relative:[rx,ry,rz],rate:m,lever:lever.toArray()});
+      rate+=m;torque+=m*(lever.x*rx+lever.y*ry+lever.z*rz);
+      rotary+=m*lever.lengthSq()/I;
+      ax+=m*rx;ay+=m*ry;az+=m*rz;
+      px+=m*x;py+=m*offsetY;pz+=m*offsetZ;
+      loss+=m*relative*relative;
+      wet+=planform*cell.frac;
+    }
+  }
   // Reduced body quadrature. Approximate shoulder, trunk, legs and deck
   // projected areas in m². The rig and camera never drive the forces.
   function patch(height,radius,area,arm=0,nose=null,halfBeam=0){
@@ -113,17 +150,29 @@ export function jetLoad(s,t,p,v,n,dt,boardSupported,f=null,turn=s.turn,angular=s
     const y=p.y+offsetY,z=z0+offsetZ;
     if(x!==last){
       section(x,wave,true,false,station);
-      if(carryJet&&station.edge>PI)station.edge=plunge(wave).attached(station);
+      if(carryJet&&station.edge>PI)station.edge=plunge(wave,true).attached(station);
       last=x;
     }
     const r=station;
-    if(r.edge<=PI||!r.breaking)return;
+    if(r.edge<=PI||!r.breaking){
+      detachedPatch(x,y,z,radius,area,nose,arm,offsetY,offsetZ);
+      return;
+    }
     const dy=y-2*r.h,dz=z+runAt(PI,r);
-    if(dz < -radius||dy < -.58*r.h*(r.edge-PI)**2-radius)return;
+    if(dz < -radius||dy < -.58*r.h*(r.edge-PI)**2-radius){
+      detachedPatch(x,y,z,radius,area,nose,arm,offsetY,offsetZ);
+      return;
+    }
     const edge=contactEdge(r,wave,true);
-    if(edge<=PI)return;
+    if(edge<=PI){
+      detachedPatch(x,y,z,radius,area,nose,arm,offsetY,offsetZ);
+      return;
+    }
     const hit=exposure(jetStrip(r,edge),dy,dz,radius,r,edge);
-    if(!hit)return;
+    if(!hit){
+      detachedPatch(x,y,z,radius,area,nose,arm,offsetY,offsetZ);
+      return;
+    }
     let stencil,ambient;
     if(responsive){
       const parcel=jetPacket(r,(edge-PI)*hit.stripFraction,edge);
@@ -192,15 +241,21 @@ export function jetLoad(s,t,p,v,n,dt,boardSupported,f=null,turn=s.turn,angular=s
   // Include the trace bound of the donor masses in the common limiter.
   // The node weights interpolate velocity and distribute the conjugate
   // impulse. With a static ambient field the pair step is passive.
-  const k=1/(kg+dt*(rate+rotary+kg*waterMobility));
+  let detachedMobility=0;
+  if(detachedCells)for(const {cell,r} of detachedCells.values()){
+    detachedMobility=max(detachedMobility,r/cell.mass);
+  }
+  const k=1/(kg+dt*(rate+rotary+kg*(waterMobility+detachedMobility)));
   if(feedback)feedback.gain=k*kg*dt;
-  return {...feedback&&{feedback},moment:k*torque,speed:Math.sqrt(loss/rate),force:new Vector3(ax*k,ay*k,az*k),point:new Vector3(px,py,pz).multiplyScalar(1/rate),
+  const detachedLoad=detachedTaps?.length?{t,gain:k*kg*dt,cells:detachedCells,taps:detachedTaps}:null;
+  return {...feedback&&{feedback},...detachedLoad&&{detachedLoad},moment:k*torque,speed:Math.sqrt(loss/rate),force:new Vector3(ax*k,ay*k,az*k),point:new Vector3(px,py,pz).multiplyScalar(1/rate),
     wet,rate,loss:k*loss,body:body/rate};
 }
 export function recordJet(s,load,avg,dt,avgYaw=0){
   if(!load)return;
   // Only the final midpoint load commits. A forecast receives its own
   // immutable successor instead of mutating the live ride's label cells.
+  const detachedImpulse=load.detachedLoad?commitStrike(s,load.detachedLoad):[0,0,0];
   if(load.feedback){
     const {patch,patches,gain}=load.feedback;
     const kg=s.board.kg||mass;
@@ -208,7 +263,8 @@ export function recordJet(s,load,avg,dt,avgYaw=0){
     const riderWorkTotal=(s.jetFeedback?.riderWorkTotal??0)+riderWork;
     const resolved=patch.commit(patches,gain);
     const {x,y,z}=load.force,[ix,iy,iz]=resolved.impulse;
-    const mismatch=hypot(x*kg*dt-ix,y*kg*dt-iy,z*kg*dt-iz);
+    const mismatch=hypot(x*kg*dt-ix-detachedImpulse[0],y*kg*dt-iy-detachedImpulse[1],
+      z*kg*dt-iz-detachedImpulse[2]);
     const maxSourceResidual=max(s.jetFeedback?.maxSourceResidual??0,mismatch);
     s.jetFeedback={...resolved,riderWork,riderWorkTotal,maxSourceResidual};
   }

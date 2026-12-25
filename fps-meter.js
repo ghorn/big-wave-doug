@@ -1,0 +1,98 @@
+import {readSetting,writeSetting} from './storage.js';
+
+const historyMs=5000,sampleMs=100;
+const capacity=Math.ceil(historyMs/sampleMs)+1;
+const key='doug.fps';
+
+// Average callback rate per elapsed wall interval. Retain only about
+// five seconds of history, regardless of the display's refresh rate.
+export function frameHistory(){
+  const times=new Float64Array(capacity),values=new Float64Array(capacity);
+  let start=0,size=0,last,age=0,frames=0;
+  function reset(){
+    start=size=age=frames=0;
+    last=undefined;
+  }
+  function record(now){
+    if(last===undefined){last=now;return false}
+    const elapsed=now-last;
+    if(elapsed===0)return false;
+    if(!Number.isFinite(elapsed)||elapsed<0||elapsed>2000){
+      reset();last=now;
+      return true;
+    }
+    last=now;age+=elapsed;frames++;
+    if(age+1e-8<sampleMs)return false;
+    while(size&&(size===capacity||now-times[start]>historyMs)){
+      start=(start+1)%capacity;
+      size--;
+    }
+    const tail=(start+size)%capacity;
+    times[tail]=now;values[tail]=1000*frames/age;
+    size++;age=frames=0;
+    return true;
+  }
+  function visit(fn){
+    for(let i=0;i<size;i++){
+      const j=(start+i)%capacity;
+      fn(times[j],values[j]);
+    }
+  }
+  return {record,reset,visit,window:historyMs};
+}
+
+export function fpsMeter(panel,button,params){
+  const query=params.get('fps');
+  let enabled=query===null?readSetting(key)==='1':query!=='0';
+  let history,ctx,shown=false;
+  const output=panel.querySelector('#fpsValue'),range=panel.querySelector('#fpsRange');
+  const chart=panel.querySelector('canvas');
+  function reset(){
+    if(!shown)return;
+    shown=false;
+    panel.hidden=true;
+    history?.reset();
+    output.textContent='—';
+    range.textContent='';
+    ctx?.clearRect(0,0,chart.width,chart.height);
+  }
+  function toggle(){
+    enabled=!enabled;
+    writeSetting(key,enabled?'1':'0');
+    button.setAttribute('aria-pressed',String(enabled));
+    if(!enabled)reset();
+  }
+  button.setAttribute('aria-pressed',String(enabled));
+  button.onclick=toggle;
+
+  function draw(now){
+    const {width,height}=chart;
+    let latest,low=Infinity,high=0,first=true;
+    if(ctx){ctx.clearRect(0,0,width,height);ctx.beginPath();}
+    history.visit((at,fps)=>{
+      latest=fps;low=Math.min(low,fps);high=Math.max(high,fps);
+      if(!ctx)return;
+      const x=1+(width-2)*(1-(now-at)/history.window);
+      const y=1+(height-2)*(1-Math.min(120,fps)/120);
+      if(first){ctx.moveTo(x,y);first=false;}
+      else ctx.lineTo(x,y);
+    });
+    if(ctx)ctx.stroke();
+    output.textContent=latest===undefined?'—':String(Math.round(latest));
+    range.textContent=latest===undefined?'':Math.round(low)+'–'+Math.round(high);
+  }
+  function frame(now,running){
+    if(!running){reset();return;}
+    if(!shown){
+      if(!history){
+        history=frameHistory();
+        ctx=chart.getContext('2d');
+        if(ctx){ctx.strokeStyle='#8ff5ea';ctx.lineWidth=3;ctx.lineJoin='round';}
+      }
+      shown=true;
+      panel.hidden=false;
+    }
+    if(history.record(now))draw(now);
+  }
+  return {get enabled(){return enabled},frame,reset,toggle};
+}

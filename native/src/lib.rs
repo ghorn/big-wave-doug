@@ -7,6 +7,7 @@ mod fragments;
 mod math;
 mod open;
 mod gate;
+mod ripple;
 mod canyon;
 mod shape;
 mod wake;

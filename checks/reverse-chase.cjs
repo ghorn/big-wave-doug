@@ -52,7 +52,17 @@ async function run(browser,spot,rider,touch,gear='wing'){
       await page.click('[data-menu="gear"]');
       await page.click('[data-gear="'+rig+'"]');
       await page.click('#setupBack');
+      assert.equal(await page.innerText('#rideName'),'Launch');
+      assert(!await page.isVisible('#cancelBreak'));
       await page.click('#confirmBreak');
+      const launched=await tick(12);
+      assert.equal(await page.getAttribute('body','data-mode'),'play');
+      assert.equal(launched.foil,rig!=='surf');
+      assert.equal(launched.wing,rig==='wing');
+      // The setup change launches directly. Visit the title explicitly
+      // to keep testing that the preview leaves all three cameras alone.
+      await page.click('#pause');
+      await page.click('#home');
       await tick(12);
       assert.equal(await page.getAttribute('body','data-mode'),'ready');
       await page.click('#camera');
@@ -99,5 +109,5 @@ runBrowser(async browser=>{
     await run(browser,'third','Fabriel',false,'foil');
     await run(browser,'blacks','Uncle Doug',false,'wing');
     await run(browser,'jaws','Fabriel',false,'foil');
-    await run(browser,'wedge','Ryan',false,'surf');
+    await run(browser,'wedge','Florida Ryan',false,'surf');
 });

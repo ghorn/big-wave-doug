@@ -1,4 +1,7 @@
-import {carryJet,makeDetached} from './detached.js';
+import {carryJet,makeDetached,advanceStrike} from './detached.js';
+import {enableStrike} from './detached-contact.js';
+import {changedFrom,between,ownerEvents,strikeHistory} from './strike-history.js';
+import {jetStrip} from './lip.js';
 import {mix as blend} from './math.js';
 // Local impact model for plunging crests. Work in metres, with X fixed
 // along the beach and Z measured shoreward from the moving trough.
@@ -16,6 +19,7 @@ export const HZ=20,dx=1.25,dz=.625,depth=1.85;
 const dt=1/HZ,returnFlow=2.7;
 const nz=49,zero=20,half=zero*dz; // Z = -12.5 ... 17.5
 const calm={height:0,u:0,w:0,air:0};
+const lowerFaceHeight=1-cos(1.35);
 const blank={z:0,y:0,vn:0,reach:0,up:0,rate:0,energy:0};
 
 export function baseAngle(z,r){
@@ -71,7 +75,7 @@ export function layerZ(a,r){
 export function roller(wave,a,r){
   if(a>=1.6||wave.developed<.48||activeBreak().shoreward)return calm;
   const weight=layerWeight(a),z=layerZ(a,r);
-  const water=plunge(wave);
+  const water=plunge(wave,true);
   let flow=water.sample(r.u,z);
   // The returning aerated bore pushes and entrains the hull. Its
   // visible height includes air, not an equivalent depth of dense water.
@@ -94,7 +98,7 @@ export function canLand(r){
 export function contactEdge(r,s,alreadyCut=false){
   if(!carryJet&&!canLand(r))return r.edge;
   if(r.spillAge!=null||r.edge<=PI)return r.edge;
-  const water=plunge(s);
+  const water=plunge(s,true);
   const free=carryJet&&!alreadyCut?water.attached(r):r.edge;
   const shell=free===r.edge?r:{...r,edge:free};
   return canLand(shell)?jetLimit(shell,z=>baseY(z,r)+water.height(r.u,z)):free;
@@ -159,7 +163,7 @@ export function impactDepth(s,r){
   // Only the shallow-water chart ends at the vertical tangent.
   // The aerated return jet can still reach a rider high on the face.
   if(s.developed<.48||s.shoreward||s.backside||s.kick||(!r.broken&&s.a>=1.6))return 0;
-  const z=layerZ(s.a,r),water=plunge(s);
+  const z=layerZ(s.a,r),water=plunge(s,true);
   const y=r.h*(1-cos(max(0,s.a)))+flatWater(z,r)+layerWeight(s.a)*water.height(r.u,z)+s.gap;
   const height=.27+1.08*s.stand;
   const caught=max(0,min(height,rollerTop(r,water,z)-y));
@@ -201,7 +205,8 @@ function sourceAt(s,x){
 
 // A nonlinear shallow-water patch with open, damped boundaries. The
 // four stored variables are surface elevation, X/Z current perturbations,
-// and a transported turbulent energy proxy. No board data enters here.
+// and transported turbulence. Opt-in board reactions arrive with the
+// water that physically leaves the detached sheet.
 const cells=nz*112;
 const gasBuffer=new Float32Array(wasm.memory.buffer,wasm.water_air_ptr(),3*cells);
 const gasAudit=new Float64Array(wasm.memory.buffer,wasm.water_air_budget(),8);
@@ -254,6 +259,9 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
   const n=nx*nz;
   const J=new Float32Array(n),P=new Float32Array(n),D=new Float32Array(n),E=new Float32Array(n);
   const G=trackGas?new Float32Array(n):null;
+  const coupled=enableStrike&&trackGas&&detach&&!preview;
+  const X=coupled?new Float32Array(n):null;
+  const nativeX=coupled?new Float32Array(wasm.memory.buffer,wasm.water_deposit_x_ptr(),cells):null;
   // Only the advance needs the previous liquid anomaly. Other
   // consumers including the landing solver read the expanded grid.
   const liquidAnomaly=G?new Float32Array(n):null;
@@ -261,7 +269,7 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
   // Reservoir, depth-integrated pressure, momentum and turbulence sources.
   // Keep the integrated deposition independent of subcell impact position.
   const kernel=new Float64Array(nz);
-  function deposit(i,z,q,vn,vz,energy){
+  function deposit(i,z,q,vn,vz,energy,vx=0){
     const j0=zero+z/dz,k0=floor(j0);
     // A fast plunging jet spreads across the trough during mixing.
     // Estimate lateral spread from the impact speed over a short
@@ -284,6 +292,7 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
       J[k]+=w*q;
       P[k]+=w*q*vn*.48;
       D[k]+=w*q*vz/depth;
+      if(X&&vx)X[k]+=w*q*vx;
       E[k]+=w*(energy-immersionPower)*.29/depth;
       if(G)G[k]+=w*gas;
     }
@@ -293,12 +302,54 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
   // retains the resulting source terms only.
   const column={};
   const initial=preview?-40:0;
-  const loose=detach?makeDetached(nx,dt,dx,interval):null;
+  const loose=detach?makeDetached(nx,dt,dx,interval,coupled):null;
   const receivers=Array.from({length:nx},()=>({}));
   const epochs=new Float64Array(nx);
   const previousStations=Array.from({length:nx},()=>({}));
   const previousEpochs=new Float64Array(nx);
-  let airborne=[],ticks=[],first=initial;
+  let airborne=[],ticks=[],first=initial,journal=null;
+  // Fractional contact probes share immutable accepted-frame prefixes.
+  // Repeated queries need only replay the new reactions for one owner.
+  const flightMemo=new WeakMap();
+  function save(frame){
+    if(coupled){
+      loose.save(frame);
+      frame.rollers=airborne.map(p=>({...p}));
+      frame.liquidState=liquidAnomaly.slice();
+    }
+    return frame;
+  }
+  function restore(frame){
+    airborne=(frame?.rollers??[]).map(p=>({...p}));
+    loose?.restore(frame);
+    if(liquidAnomaly){
+      if(frame?.liquidState)liquidAnomaly.set(frame.liquidState);
+      else liquidAnomaly.fill(0);
+    }
+  }
+  function fractionalStation(time,x,cache){
+    let wave=cache.get(time);
+    if(!wave){wave={s:swellAt(time,preview),stations:new Map()};cache.set(time,wave);}
+    let r=wave.stations.get(x);
+    if(!r){r=section(x-wave.s.travel,wave.s,true,false);wave.stations.set(x,r);}
+    return r;
+  }
+  function fractionalSurface(prior,time,x,z,cache){
+    return baseY(z,fractionalStation(time,x,cache))+read(prior,x,z,0);
+  }
+  const heightCaps=new WeakMap();
+  function safelyAbove(prior,t,x,y,cache){
+    let cap=heightCaps.get(prior);
+    if(cap===undefined){
+      cap=0;
+      for(let k=0;k<prior.grid.length;k+=4)cap=max(cap,prior.grid[k]);
+      heightCaps.set(prior,cap);
+    }
+    const r=fractionalStation(t,x,cache);
+    // baseAngle clamps to 1.35; flatWater lies between zero and datum.
+    // Bilinear interpolation cannot exceed the grid maximum.
+    return y>max(0,r.datum,r.h*lowerFaceHeight)+cap+1e-8;
+  }
   function step(prev,k){
     const time=k*dt,s=swellAt(time,preview);
     const left=floor((s.travel-s.pocket-45)/dx);
@@ -314,7 +365,7 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
       // Retire the finite patch into the prescribed ocean. Report
       // any residual gas at teardown separately from physical venting.
       if(mixed&&prev?.mixed?.audit)mixed.retired=prev.mixed.audit.budget[6];
-      liquidAnomaly?.fill(0);loose?.reset(frame);return frame
+      liquidAnomaly?.fill(0);loose?.reset(frame);return save(frame)
     }
     loose?.start(frame);
     const reservoir=loose?frame.withdrawn:spent;
@@ -341,7 +392,7 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
       return receivers[i];
     }
     const surface=(x,z,r)=>baseY(z,r)+read(prev,x,z,0);
-    J.fill(0);P.fill(0);D.fill(0);E.fill(0);
+    J.fill(0);P.fill(0);D.fill(0);E.fill(0);X?.fill(0);
     if(G){G.fill(0);gasPower=mixingPower=0}
     const diff=left-prev.left,carried=airborne.length;
     // Displaced water changes the next contact height. Route a fraction
@@ -404,7 +455,11 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
         frame.landing+=rest;frame.gridZ+=remaining;
       }else{frame.out+=rest;frame.outZ+=remaining}
     }
-    loose?.step(frame,station,surface,deposit);
+    if(coupled){
+      const pulses=between(journal,prev.time,time),profiles=new Map();
+      loose.step(frame,station,surface,deposit,pulses,(t,x,z)=>fractionalSurface(prev,t,x,z,profiles),
+        (t,x,y)=>safelyAbove(prev,t,x,y,profiles));
+    }else loose?.step(frame,station,surface,deposit);
     let count=0;
     for(let index=0;index<airborne.length;index++){
       const parcel=airborne[index],i=Math.round(parcel.x/dx)-left;
@@ -458,7 +513,13 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
       }
       gasBuffer.set(prev.mixed.gas,0);
       gasBuffer.set(G,cells);
-      wasm.water_step_air(nx,diff,dt,dx,dz,depth,g,returnFlow,true);
+      const observe=coupled?globalThis[Symbol.for('detached-receiver.audit')]:null;
+      observe?.input?.({time,left,nx,diff,dt,dx,dz,depth,g,flow:returnFlow,frame,X});
+      if(nativeX&&journal){
+        nativeX.set(X);
+        wasm.water_step_air_deposit(nx,diff,dt,dx,dz,depth,g,returnFlow,true);
+      }else wasm.water_step_air(nx,diff,dt,dx,dz,depth,g,returnFlow,true);
+      observe?.output?.({time,left,nx});
       mixed.gas.set(gasBuffer.subarray(2*cells,2*cells+n));
       mixed.audit={budget:Array.from(gasAudit),gasPower,mixingPower};
     }else wasm.water_step(nx,diff,dt,dx,dz,depth,g,returnFlow,true);
@@ -469,18 +530,109 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
       grid[4*k]+=mixed.gas[k];
     }
     end('water.flux',t0);
-    return frame;
+    return save(frame);
   }
   // Retain recent frames for delayed spray launches, restarts and the
   // steering predictor. A rewind beyond the cache regenerates the ocean.
-  function at(time){
-    const q=max(0,time)*HZ,k=floor(q),f=q-k;
-    if(k<first){ticks=[];airborne=[];first=initial}
-    while(k+1>=first+ticks.length){
+  function at(time,history=null,lookahead=true){
+    while(history&&history.time>time+1e-10)history=history.previous;
+    const q=max(0,time)*HZ,k=floor(q+(history?1e-10:0));
+    if(coupled&&journal!==history){
+      const changed=changedFrom(journal,history);
+      journal=history;
+      const invalid=Math.ceil(changed*HZ-1e-9)-first;
+      if(invalid<ticks.length){
+        if(invalid<=0){ticks=[];first=initial;}
+        else ticks.length=invalid;
+        restore(ticks.at(-1));
+      }
+    }
+    if(k<first){
+      ticks=[];first=initial;
+      if(coupled)restore();
+      else airborne=[];
+    }
+    const ahead=journal&&!lookahead?0:1;
+    while(k+ahead>=first+ticks.length){
       ticks.push(step(ticks.at(-1),first+ticks.length));
       if(ticks.length>6*HZ){ticks.shift();first++}
     }
-    const a=ticks[k-first],b=ticks[k-first+1];
+    // The contacted layer can contain new sources at the next boundary.
+    // After a reaction, sample the last committed lower-water frame.
+    const a=ticks[k-first],next=ticks[k-first+1]??a,phase=max(0,q-k);
+    const b=journal?a:next,f=journal?0:phase;
+    const historyAt=journal;
+    let flightVeil;
+    const profiles=new Map();
+    function chartAt(t,x,z){return fractionalSurface(a,t,x,z,profiles);}
+    function clearAt(t,x,y){return safelyAbove(a,t,x,y,profiles);}
+    function receiverUpper(x,z0,z1){
+      const wave=swellAt(time,preview),r=section(x-wave.travel,wave,true,false);
+      // baseAngle clamps to 1.35 and the flat tidal term lies between
+      // zero and datum. The sampled anomaly is piecewise linear in Z.
+      const base=max(r.h*lowerFaceHeight,r.datum,0);
+      let head=max(0,read(a,x,z0,0),read(a,x,z1,0));
+      for(let z=Math.ceil(z0/dz)*dz;z<z1;z+=dz)head=max(head,read(a,x,z,0));
+      return base+head;
+    }
+    function flight(bounds,edited){
+      const whole=!bounds;
+      const [left,right,y0,y1,z0,z1]=bounds??[-Infinity,Infinity,-Infinity,Infinity,-Infinity,Infinity];
+      const events=ownerEvents(between(historyAt,a.time,time)),pieces=[];
+      const h=max(0,time-a.time),groups=new Map();
+      let cache=flightMemo.get(a);
+      if(!cache){cache=new WeakMap();flightMemo.set(a,cache);}
+      for(const p of a.flight){
+        const key=p.strike.owner;
+        if(edited&&!edited.has(key))continue;
+        const changes=events.get(key)??[];
+        const half=.5*(p.x1-p.x0);
+        const group=groups.get(key)??{changes,source:[],reach:false};
+        group.source.push(p);
+        if(!group.reach){
+          if(whole)group.reach=true;
+          else{
+            let xDrift=abs(p.vx??0)*h,yDrift=(abs(p.v)+.5*g*h+abs(p.dv))*h;
+            let zDrift=(abs(p.w)+abs(p.dw))*h;
+            for(const {time:t,pulse} of changes){
+              const age=max(0,time-t);
+              xDrift+=abs(pulse.dv[0])*age;yDrift+=abs(pulse.dv[1])*age;zDrift+=abs(pulse.dv[2])*age;
+            }
+            const minSpan=Math.hypot(p.dy,p.dz)-h*Math.hypot(p.dv,p.dw);
+            const width=minSpan>0?(p.rate*dt*dx/(4*minSpan*half))/p.strike.fill:Infinity;
+            yDrift+=abs(p.dy)+width;zDrift+=abs(p.dz)+width;
+            group.reach=p.x+half+xDrift>=left&&p.x-half-xDrift<=right&&
+              p.y+yDrift>=y0&&p.y-yDrift<=y1&&p.z+zDrift>=z0&&p.z-zDrift<=z1;
+          }
+        }
+        groups.set(key,group);
+      }
+      for(const [key,{changes,source,reach}] of groups){
+        if(!reach)continue;
+        let live=source,start=a.time,index=0;
+        // A pulse boundary is independent of the caller's query time.
+        // Multiple tiles in one accepted load are saved together.
+        for(let i=changes.length-1;i>=0;i--){
+          const item=cache.get(changes[i].node)?.get(key);
+          if(item){live=item;start=changes[i].time;index=i+1;break;}
+        }
+        while(index<changes.length){
+          const event=changes[index],group=[];
+          while(index<changes.length&&changes[index].node===event.node)group.push(changes[index++]);
+          live=live.flatMap(p=>advanceStrike(p,start,event.time,group,chartAt,null,null,clearAt));
+          start=event.time;
+          const record=cache.get(event.node)??new Map();
+          record.set(key,live);cache.set(event.node,record);
+        }
+        for(const p of live){
+          const half=.5*(p.x1-p.x0),drift=abs(p.vx??0)*max(0,time-start);
+          if(p.x+half+drift>=left&&p.x-half-drift<=right){
+            pieces.push(...advanceStrike(p,start,time,[],chartAt,null,null,clearAt));
+          }
+        }
+      }
+      return pieces;
+    }
     function value(u,z,slot){
       return blend(read(a,u,z,slot),read(b,u,z,slot),f);
     }
@@ -496,6 +648,70 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
       }}),
       get mesh(){return visibleFrames(a,b,nx,f)},
       attached:r=>attached(a,b,r,f,nx),
+      ...(a.flight&&{strikeScene(bounds){
+        const wave=swellAt(time,preview),active=new Map(),slices=new Map();
+        const speed=waveSpeed(site);
+        const [x0,x1,y0,y1,z0,z1]=bounds;
+        for(const p of flight(bounds)){
+          const span=Math.hypot(p.dy,p.dz),ny=p.dz/span,nz=-p.dy/span;
+          const halfX=.5*(p.x1-p.x0);
+          // Rate is normalized by the original column width. Once a
+          // contact splits it across X, convert volume to thickness
+          // using the piece's actual transverse width.
+          const liquid=p.rate*dt*dx/(4*span*halfX),width=liquid/p.strike.fill;
+          const left=p.x-halfX,right=p.x+halfX;
+          if(left>x1||right<x0||p.y+abs(p.dy)+width<y0||p.y-abs(p.dy)-width>y1||
+             p.z+abs(p.dz)+width<z0||p.z-abs(p.dz)-width>z1)continue;
+          const sample={...p,span,ny,nz,liquid,width,speed,left,right,
+            loY:p.y-abs(p.dy)+min(0,ny*width),hiY:p.y+abs(p.dy)+max(0,ny*width),
+            loZ:p.z-abs(p.dz)+min(0,nz*width),hiZ:p.z+abs(p.dz)+max(0,nz*width)};
+          for(let col=Math.round(left/dx);col<=Math.round(right/dx);col++){
+            const pieces=active.get(col)??[];
+            pieces.push(sample);active.set(col,pieces);
+          }
+        }
+        return {active,
+          receiverHeight(x,z){return chartAt(time,x,z);},receiverUpper,
+          attachedStrip(x){
+            if(slices.has(x))return slices.get(x);
+            const r=section(x-wave.travel,wave,true,false);
+            if(r.edge>PI)r.edge=attached(a,b,r,f,nx);
+            const edge=canLand(r)?jetLimit(r,z=>baseY(z,r)+value(x,z,0)):r.edge;
+            const slice=edge>PI&&r.breaking?{
+              r,edge,strip:Float64Array.from(jetStrip(r,edge)),y0:2*r.h,z0:-runAt(PI,r)
+            }:null;
+            slices.set(x,slice);
+            return slice;
+          }
+        };
+      }}),
+      get strikeVeil(){
+        if(!historyAt||!a.flight)return null;
+        if(flightVeil)return flightVeil;
+        const edited=new Set();
+        for(let node=historyAt;node;node=node.previous){
+          for(const pulse of node.impulses)edited.add(pulse.owner);
+        }
+        // Unaffected foam keeps its original frame blend. Edited owners
+        // instead publish the one actual fractional-flight sample.
+        function unchanged(frame){
+          const rows=[];
+          for(let i=0;i<frame.flight.length;i++){
+            if(!edited.has(frame.flight[i].strike.owner)){
+              const k=7*i;
+              for(let j=0;j<7;j++)rows.push(frame.veil[k+j]);
+            }
+          }
+          return rows;
+        }
+        const exact=[],wave=swellAt(time,preview);
+        for(const p of flight(null,edited)){
+          const r=section(p.x-wave.travel,wave,true,false);
+          exact.push(p.x,p.y,p.z+r.rz+r.shift,p.rate*dt*dx,p.label,p.v,p.w);
+        }
+        flightVeil={exact,a:unchanged(a),b:unchanged(next),phase};
+        return flightVeil;
+      },
       mixed:u=>blend(mixed(a,u),mixed(b,u),f),
       pressure(u,z){
         const q=(s)=>{
@@ -542,7 +758,7 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
   return {at};
 }
 let site,model,previewModel,recent;
-export function plunge(s){
+export function plunge(s,physics=false){
   const selected=activeBreak();
   if(selected.open||selected.shoreward)return null;
   if(site!==selected){
@@ -550,9 +766,15 @@ export function plunge(s){
     model=previewModel=recent=null;
   }
   const preview=s.stage==='preview',time=s.t-1;
-  if(recent&&recent.preview===preview&&recent.time===time)return recent;
+  let history=preview?null:s.strikeHistory??strikeHistory(s);
+  // A scrub can carry the future journal from a checkpoint. No source
+  // query can see a reaction after its own render or physics clock.
+  while(history&&history.time>time+1e-10)history=history.previous;
+  const lookahead=!physics||!history;
+  if(recent&&recent.preview===preview&&recent.time===time&&recent.history===history&&recent.lookahead===lookahead)
+    return recent;
   const solver=preview?(previewModel??=makePlunge(true)):(model??=makePlunge());
-  recent=solver.at(time);
-  recent.preview=preview;
+  recent=solver.at(time,history,lookahead);
+  recent.preview=preview;recent.history=history;recent.lookahead=lookahead;
   return recent;
 }

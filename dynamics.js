@@ -185,7 +185,7 @@ function readLift(){
 export function sampleWater(s,q,f,uniform,point=false){
   let stream=uniform??(s.backside?-f.T.dot(f.up):flow(q,f));
   const {T,line,up}=f;
-  const wave=s.open?null:swell(q.t,q.x);
+  const wave=s.open?null:swell(q.t,q.x,s);
   const eddy=uniform!=null||s.backside||s.open?{u:0,v:0}:disturbance(q.t,wave.pocket,q.a,point?0:s.board.length||2.3,wave.developed);
   // A plunging roller entrains water shoreward and sheds lateral
   // eddies. The turbulence and aeration use the same moving boundary
@@ -196,7 +196,7 @@ export function sampleWater(s,q,f,uniform,point=false){
     eddy.v-=s.foam*(5.3+1.52*sin(.66*X+5.28*phase));
   }
   const r=s.open?null:section(0,wave,true,false,loadProbe);
-  if(carryJet&&r&&r.spillAge==null&&r.edge>PI)r.edge=plunge(wave).attached(r);
+  if(carryJet&&r&&r.spillAge==null&&r.edge>PI)r.edge=plunge(wave,true).attached(r);
   if(!s.open&&!s.backside&&!s.shoreward&&uniform==null){
     // Positive Z moves toward shore. The tangent basis points uphill.
     const bore=roller(wave,q.a,r);

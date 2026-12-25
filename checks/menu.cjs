@@ -100,10 +100,10 @@ async function check(browser,width,height,touch){
   assert.equal(await page.evaluate(()=>localStorage.getItem('doug.feedback')),null);
   await activate('#openSetup');await activate('[data-menu=surfer]');await activate('.rider:first-child');
   if(touch)await activate('#confirmBreak');else await key.press('Enter');
-  await screen('ready','Ryan','Black’s Beach');
+  await screen('ready','Florida Ryan','Black’s Beach');
   if(!touch)assert.equal(await focus(),'start');
   await activate('#openSetup');await activate('[data-menu=location]');await activate('[data-site="mavericks"]');await activate('#confirmBreak');
-  await screen('ready','Ryan','Mavericks');
+  await screen('ready','Florida Ryan','Mavericks');
   await activate('#openSetup');await activate('[data-menu=surfer]');
   assert.equal(await page.locator('.rider:visible').count(),8);
   await activate('.rider:last-child');
@@ -114,13 +114,13 @@ async function check(browser,width,height,touch){
   await activate('[data-site="pipeline"]');
   assert.equal(await page.getAttribute('#breaks','data-page'),'setup');
   await activate('#cancelBreak');
-  await screen('ready','Ryan','Mavericks');
+  await screen('ready','Florida Ryan','Mavericks');
   await activate('#start');
-  await screen('play','Ryan','Mavericks');
+  await screen('play','Florida Ryan','Mavericks');
   await home();
-  await screen('ready','Ryan','Mavericks');
+  await screen('ready','Florida Ryan','Mavericks');
   await page.reload();await ready();
-  await screen('ready','Ryan','Mavericks');
+  await screen('ready','Florida Ryan','Mavericks');
   if(!touch){
     await key.press('s');await key.press('ArrowRight');await key.press('NumpadEnter');
     await screen('ready','Old Fat Laird','Mavericks');

@@ -71,7 +71,7 @@ runBrowser(async browser=>{
     const issues=[];
     for(const touch of [false,true])for(const rig of [
       ['crissy','Old Fat Laird','wing','sail'],['wedge','Fabriel','surf','paddle'],
-      ['pipeline','Elsa','foil','paddle'],['jaws','Ryan','foil','tow'],['blacks','Brent']
+      ['pipeline','Elsa','foil','paddle'],['jaws','Florida Ryan','foil','tow'],['blacks','Brent']
     ])issues.push(...await run(browser,...rig.slice(0,2),rig[2],rig[3],touch));
     assert.deepEqual(issues,[]);
 });

@@ -80,8 +80,8 @@ function footprint(q,f,s,keel=0,backside=s.backside){
   const c=cos(q.turn),v=sin(q.turn);
   const line=f.X.dot(f.line),skew=f.X.dot(f.up),radius=f.A.length();
   const length=s.board.length||2.3,trim=s.trim||0;
-  const wave=s.open||backside?null:swell(q.t,q.x);
-  const bore=wave&&!s.shoreward&&wave.developed>.48&&q.a<1.95?plunge(wave):null;
+  const wave=s.open||backside?null:swell(q.t,q.x,s);
+  const bore=wave&&!s.shoreward&&wave.developed>.48&&q.a<1.95?plunge(wave,true):null;
   // The foil trim controller balances its heave at the keel. Its bank
   // can be large enough to tap one corner while the central foil is
   // flying. The strip damper there needs a roll rate and local impact
@@ -239,7 +239,7 @@ function sample(s,q,pos,velocity,dt,finish,press){
   const wg=wet?waterLoad(q,f,b.catchNeed,surface):0;
   // No hull contact is needed for foil, wind or tow-line forces.
   const e=s.foil||s.driver?equipment(s,q,b,f,pos,velocity,keel-h,press&&(finish?press.mid:s.footDrift)):null;
-  const air=s.riderWind?riderAir(s,pos,velocity,q.t+(s.lead||0),press&&(finish?press.mid:s.footDrift)):null;
+  const air=s.riderWind?riderAir(s,pos,velocity,q.t+(s.lead||0),press&&(finish?press.mid:s.footDrift),f,q.turn):null;
   const p=s.position,v=s.velocity,n=f.n,external=air?(e?air.load.clone().add(e.force):air.load):e?.force;
   const jet=jetLoad(s,q.t,pos,velocity,n,dt,wet,f,q.turn,q.angular);
   const start=begin();
@@ -445,7 +445,7 @@ export function move(s,dt,initialLegRate=null){
     // unbounded normal projection becomes ill-conditioned here. Preserve
     // position and momentum for the handoff to the loose board and body.
     q.x=s.position.x;
-    const wave=swell(q.t,q.x);
+    const wave=swell(q.t,q.x,s);
     q.a=contactEdge(section(0,wave,true),wave);
     const rim=frame(q),offset=s.position.clone().sub(rim.p);
     s.gap=offset.length();

@@ -118,6 +118,10 @@ export function jetRun(r,c){
   probe(r,age);
   return age*packet[0];
 }
+export function jetLabelStretch(r,c){
+  probe(r,c*jetTime(r));
+  return packet[1];
+}
 export function jetSlope(r,c=0){
   const tau=jetTime(r);
   probe(r,c*tau);

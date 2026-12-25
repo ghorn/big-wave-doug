@@ -73,7 +73,7 @@ export function makeFoam(renderer=null){
     maps.set(s,region);clock=s.t;last=s;
     while(tick<target){
       ++tick;
-      const state=s.stage==='preview'?s:swell(tick/60,s.travel);
+      const state=s.stage==='preview'?s:swell(tick/60,s.travel,s);
       advance(state,reset);
     }
     // Account for any fractional motion since the last fixed tick.

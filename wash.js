@@ -116,9 +116,9 @@ export function wash(s,sharedMixture=false){
   }
   function update(age,center){
     time=t0+age;shift=waveSpeed()*age;
-    Object.assign(wave,swell(time,x0+center.x));
-    field=swell(time,0);
-    water=plunge(field);
+    Object.assign(wave,swell(time,x0+center.x,s));
+    field=swell(time,0,s);
+    water=plunge(field,true);
     cache.clear();
   }
   const splatter={},velocity=V(),normal=V(),out={velocity,normal};

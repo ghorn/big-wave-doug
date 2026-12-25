@@ -183,10 +183,22 @@ function foilBoard(print){
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
   }
-  const l=builder();
-  l.tube(t=>V(-.91+.43*t-.21*sin(t*PI),.102+.098*t+.055*sin(2*PI*t),.29*sin(PI*t)-.047*t),.006,carbon);
+  const l=builder(),rings=12,sides=8;
+  l.tube(t=>V(-.91+.43*t-.21*sin(t*PI),.102+.098*t+.055*sin(2*PI*t),.29*sin(PI*t)-.047*t),.006,carbon,rings,sides);
   const leash=l.mesh();board.add(leash);
-  return {board,leash,resize,hull:{foil:true,half,beam:.37,thickness:.14,keel}};
+  let rest;
+  function fitLeash(cuff){
+    const position=leash.geometry.attributes.position;
+    rest??=position.array.slice();
+    const delta=cuff.clone().sub(V(-.48,.2,-.047));
+    for(let i=0;i<position.count;i++){
+      const weight=blend(Math.floor(i/(sides+1))/rings);
+      position.setXYZ(i,rest[3*i]+delta.x*weight,rest[3*i+1]+delta.y*weight,rest[3*i+2]+delta.z*weight);
+    }
+    position.needsUpdate=true;
+    leash.geometry.computeBoundingSphere();
+  }
+  return {board,leash,resize,fitLeash,hull:{foil:true,half,beam:.37,thickness:.14,keel}};
 }
 
 // Keep the rig legible on the opposite tack. A small portion of fabric
@@ -204,7 +216,7 @@ function sightline(mesh,focus){
       #include <opaque_fragment>`);
   };
 }
-function windWing(scene,print){
+function windWing(scene,print,telltales=true){
   const frame=builder(print),cloth=builder(print),film=builder();
   const wing=new T.Group(),focus=V();
   wing.name='Hand wing';
@@ -288,13 +300,13 @@ function windWing(scene,print){
     }
     spread+=(nominal-area)/gradient;
   }
-  const marks=windMarks(scene,roots,print.threads);
+  const marks=telltales?windMarks(scene,roots,print.threads):null;
   let area=0,size=1;
   function resize(next){
     if(next!==area){
       area=next;
       size=sqrt(next/nominal);
-      marks.hide();
+      marks?.hide();
     }
     return size;
   }
@@ -518,7 +530,51 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane,size){
   wing.visible=true;
   // Follow the tilted torso, including rider scale and the lean on a jibe.
   rig.chest.localToWorld(focus.set(0,.36,0));
-  cloth.marks.draw(s,wing,group.position,s.apparentVector,upright);
+  cloth.marks?.draw(s,wing,group.position,s.apparentVector,upright);
+}
+
+// Static studio pose using the live deck, livery, canopy and grip solver.
+export function portraitGear(scene,winged,design){
+  const print=foilPrint(),foil=foilBoard(print);
+  const canopy=winged?windWing(scene,print,false):null;
+  const kit=kitFor(design);
+  foil.resize(kit);
+  const stance=winged?{side:1,tack:-1,feet:1}:undefined;
+  const cord=winged?new T.Mesh(new T.BufferGeometry(),new T.MeshStandardMaterial({color:carbon,roughness:.7})):null;
+  if(cord)cord.name='Wing wrist leash';
+  function pose({rig},t){
+    const {group,board,body,limbs}=rig;
+    print.dress(group.name);
+    rig.deck.visible=rig.leash.visible=false;
+    board.add(foil.board);
+    body.position.y+=.022;
+    const rear=limbs.find(l=>l.s<0);
+    const cuff=rear.ankle.clone().lerp(rear.shin.position,.13);
+    foil.fitLeash(board.worldToLocal(body.localToWorld(cuff)));
+    if(!canopy)return;
+    flyWing({t,stand:1,open:true,sheeting:.58,rearReach:.24,gap:.42,
+      apparentVector:V(8,0,2),speed:0},rig,canopy,stance.tack,0,-1,0,canopy.resize(kit.wing));
+    const wrist=limbs.find(l=>l.s===sign(stance.tack)).hand;
+    const start=group.worldToLocal(wrist.localToWorld(V(0,.025,0)));
+    const end=group.worldToLocal(canopy.wing.localToWorld(V(.71,.095,0)));
+    const bend=start.clone().lerp(end,.55).add(V(-.09,-.16,.025));
+    cord.geometry.dispose();
+    cord.geometry=new T.TubeGeometry(new T.CatmullRomCurve3([start,bend,end]),12,.006,6,false);
+    group.add(cord);
+  }
+  function detach(){
+    foil.board.removeFromParent();
+    canopy?.wing.removeFromParent();
+    cord?.removeFromParent();
+  }
+  function dispose(){
+    detach();
+    for(const root of [foil.board,canopy?.wing,cord])root?.traverse(o=>{
+      if(o instanceof T.Mesh){o.geometry.dispose();o.material.dispose();}
+    });
+    print.texture.dispose();
+  }
+  return {stance,pose,detach,dispose};
 }
 
 function towGear(scene,water,wakeWater){

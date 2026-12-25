@@ -12,7 +12,7 @@ runBrowser(async browser=>{
       await waitForTrace(page,30);
       await tick(30);
     };
-    for(const [old,name,spot] of [['Kai','Ryan','mavericks'],['Maya','Elsa','wedge'],['Chip','Fabriel','crissy']]){
+    for(const [old,name,spot] of [['Kai','Florida Ryan','mavericks'],['Maya','Elsa','wedge'],['Chip','Fabriel','crissy']]){
       await start('spot='+spot+'&surfer='+old);
       assert.equal(await page.textContent('#surferName'),name);
       await page.evaluate(old=>localStorage.setItem('doug.surfer',old),old);

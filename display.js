@@ -23,7 +23,7 @@ import {paintCoast} from './coast.js';
 import {deckAxis} from './balance.js';
 import {frame} from './dynamics.js';
 import {designKey} from './design.js';
-import {createDoug,tropicalSite} from './surfer.js';
+import {createDoug,tropicalSite,baySuit} from './surfer.js';
 import {makeSpraySystem,seabirds} from './spray.js';
 import {makeReef} from './reef.js';
 
@@ -124,7 +124,7 @@ export function poseRider(s,doug,stance){
   // Foil trim shifts pressure fore/aft. Vertical travel comes from the
   // same leg stroke that loads the board, including with the wing flagged.
   const legExtension=s.foil&&s.stand?s.legExtension:0;
-  doug.update({t:s.t+(s.waveOffset||0),lean:s.lean,balance,brace:Math.max(brace,reach),trim,stance,legExtension,
+  doug.update({t:s.t+(s.waveOffset||0),lean:s.lean,balance,airTuck:s.airTuck,brace:Math.max(brace,reach),trim,stance,legExtension,
     ...(s.tractionLimit!==undefined&&{footX:s.soleFore,footZ:s.soleLeft*s.handedness}),
     armSweep:(s.armSweep||0)*s.handedness*s.stand,
     twist:(s.airTwist||0)*s.handedness*s.stand,separation,crouch:.54+preload+flex-.19*reach-.09*(s.foil?0:trim)+.18*Math.abs(Math.asin(Math.sin(s.turn))),
@@ -178,15 +178,15 @@ export function display(canvas) {
   const impactSpray=contactSpray(surfGroup);
   const spray=makeSpraySystem(surfGroup,sea.uniforms),birds=seabirds(surfGroup);
   const gear=gearArt(scene,sea.mesh),windTracers=breeze(scene);
-  const riders=[[],[]];
+  const riders=[[],[],[]];
   let doug;
   function select(index,design=null){
     if(doug)scene.remove(doug.group);
-    const tropical=tropicalSite(activeBreak()),cache=riders[+tropical];
+    const site=activeBreak(),tropical=tropicalSite(site),bay=baySuit(site),cache=riders[bay?2:+tropical];
     const key=designKey(design);
     if(cache[index]?.key!==key){
       cache[index]?.model.dispose();
-      cache[index]={key,model:createDoug(T,index,tropical,design)};
+      cache[index]={key,model:createDoug(T,index,tropical,design,bay)};
     }
     doug=cache[index].model;
     scene.add(doug.group);

@@ -11,6 +11,7 @@ import {lbf} from './force-sample.js';
 import {polarPanel} from './polar-panel.js';
 import {feedback} from './power.js';
 import {begin,end as finishTiming,nextFrame} from './native.js';
+import {fpsMeter} from './fps-meter.js';
 import {makeStick,screenMode,multiTouchButtons} from './touch.js';
 import {makeGPS} from './gps.js';
 import {knot,getSetup,recordSuffix,fixedLaunch} from './conditions.js';
@@ -160,6 +161,7 @@ let fall,dialog='',returnTo='',notice=0,dirty=true;
 // A diagnostic view only. Keep it for the session, without saving it as
 // a ride preference or touching the simulation clock when paused.
 const polars=polarPanel($('forcePolars'),$('polarToggle'),link.searchParams);
+const fps=fpsMeter($('fpsMeter'),$('fpsToggle'),link.searchParams);
 const fields=[
   {id:'flow',name:'Water',key:'KeyV',render:view.setFlowVisible},
   {id:'wind',name:'Wind',key:'KeyN',render:view.setWindVisible},
@@ -470,6 +472,11 @@ window.addEventListener('keydown',e=>{
   const target=e.target instanceof Element?e.target:document.body;
   const code=e.key==='Enter'||e.code==='NumpadEnter'?'Enter':e.code;
   if(destinations.open||sheet.open&&target.closest('select')&&code!=='KeyP')return;
+  if(code==='KeyF'){
+    e.preventDefault();
+    if(!e.repeat)fps.toggle();
+    return;
+  }
   if(code==='KeyL'){
     e.preventDefault();
     if(!e.repeat)polars.toggle();
@@ -538,6 +545,7 @@ matchMedia('(orientation: landscape)').addEventListener('change',()=>{
 });
 touchControls.addEventListener('change',clearInputs);
 function away(){
+  if(fps.enabled)fps.reset();
   if(review.active)return review.pause();
   clearInputs();
   if((mode==='play'||mode==='fall')&&!sheet.open&&!destinations.open)show('pause');
@@ -712,6 +720,7 @@ function hud(){
   $('speedTarget').classList.toggle('danger',low);
 }
 function frame(now){
+  if(fps.enabled)fps.frame(now,!document.hidden&&!sheet.open&&!destinations.open&&!screenView.blocked&&!review.active);
   const dt=clamp((now-last)/1000,0,.25);last=now;
   if(now>notice)$('status').hidden=true;
   if(review.active){

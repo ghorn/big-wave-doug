@@ -1,7 +1,7 @@
 // Directional wave trains. conditions.js computes the spectrum when the
 // weather changes. Hull probes, the foil and the visible grid all sample it
 // in world coordinates with the same phase order and moving current.
-use crate::{cos, gate, hypot, pow, sin};
+use crate::{cos, gate, hypot, pow, ripple, sin};
 use core::ptr::{addr_of, addr_of_mut};
 
 // Crissy uses six free trains followed by three bound sum interactions.
@@ -37,6 +37,7 @@ pub extern "C" fn open_weather(onset: f64, gate: bool, start: f64, step: f64, cu
         ONSET = onset;
         GATE = gate;
         crate::gate::gate_enable(false);
+        ripple::open_ripple(0);
         REEF = reef;
         START = start;
         STEP = step;
@@ -318,6 +319,8 @@ fn elevation(terms: &Spectrum, x: f64, z: f64, t: f64) -> (f64, f64) {
     let (wind, swell) = envelopes(x, z, 0., 0.);
     let f = weights(x, z);
     let tangent = if unsafe { GATE } { z } else { x };
+    let ripple = ripple::Row::at(z);
+    let primary_gain = ripple.map_or(1., |row| 1. - row.blend.a);
     for (i, c) in trains(terms).iter().enumerate() {
         let r = ray(i);
         let a = if i == 5 { swell.a } else { wind.a };
@@ -333,13 +336,19 @@ fn elevation(terms: &Spectrum, x: f64, z: f64, t: f64) -> (f64, f64) {
                 v+=p.d[2]*co2-p.d[3]*2.*si*co;
             }
         }
-        y += a * (u + v);
+        let gain = if i == 0 { a * primary_gain } else { a };
+        y += gain * (u + v);
         let sigma = if unsafe { GATE } {
             c[6] - unsafe { CURRENT } * f.dot(r, f.d, 0)
         } else {
             c[5]
         };
-        acc += a * (u + 4. * v) * (sigma * sigma / 9.81);
+        acc += gain * (u + 4. * v) * (sigma * sigma / 9.81);
+    }
+    if let Some(row) = ripple {
+        let (level, acceleration) = row.mesh(ripple::clock(t)).height(&ripple::Axis::new(x));
+        y += level;
+        acc += acceleration;
     }
     (y, acc)
 }
@@ -405,9 +414,17 @@ fn sample(
     let mut surface_v = 0.;
     let mut surface_w = 0.;
     let (mut windrow_x, mut windrow_z, mut primary_k) = (0., 0., 0.);
+    let ripple_field = ripple::Row::at(z).map(|row| {
+        let axis = ripple::Axis::new(x);
+        let clock = ripple::clock(t);
+        (row, axis, clock, row.surface(axis, clock, vx, vz))
+    });
+    let blend = ripple_field.map_or(ripple::Blend::default(), |field| field.0.blend);
     for (i, c) in trains(terms).iter().enumerate() {
         let r = ray(i);
-        let g = if i == 5 { swell } else { wind };
+        let g = if i == 0 && ripple_field.is_some() {
+            Gain { a: 1. - blend.a, x: 0., z: -blend.dz, d2: -blend.dzz*vz*vz }
+        } else if i == 5 { swell } else { wind };
         let p = f.phase(r, c, tangent, t);
         let (co, si) = (cos(p), sin(p));
         let (co2, si2) = (2. * co * co - 1., 2. * si * co);
@@ -537,6 +554,46 @@ fn sample(
             surface_w += first * si + second * si2 * (1. - e * e);
             orbital += first * si * (fwd - rev) * inv + second * si2 * (fwd * fwd - rev * rev);
         }
+        if i == 0 && blend.dz != 0. {
+            // The Z splice acts on potential. Its derivative includes
+            // the old primary's potential as well as the new one.
+            let one = sigma*a*inv*si/k;
+            let two = sigma*b*3.*e*(1.+tkh)*(1.+tkh)*(1.+tkh)*inv/(3.-tkh*tkh)*si2/(2.*k);
+            v -= blend.dz*(one*(fwd+rev)+two*(fwd*fwd+rev*rev));
+            if submerged {
+                surface_v -= blend.dz*(one*(1.+e)+two*(1.+e*e));
+            }
+        }
+    }
+    let mut bed_w = 0.;
+    if let Some((row, axis, clock, field)) = ripple_field {
+        y += field.height;
+        dx += field.dx;
+        dz += field.dz;
+        dt += field.dt;
+        bias += field.bias;
+        acc += field.acc;
+        if submerged {
+            // Evaluate the finite-depth potential in the physical
+            // column, then reconcile free-surface and bed kinematics.
+            if local == 0. {
+                u += field.u;
+                v += field.v;
+                orbital += field.w;
+            } else {
+                let fluid = row.interior(axis, clock, z, local, height);
+                u += fluid.u;
+                v += fluid.v;
+                orbital += fluid.w;
+                bed_w = fluid.bed_w;
+            }
+            surface_u += field.u;
+            surface_v += field.v;
+            surface_w += field.w;
+        } else {
+            u += field.u;
+            v += field.v;
+        }
     }
     let cap = whitewater(acc, y, f);
     let white = cap
@@ -553,7 +610,7 @@ fn sample(
         surface_u += windrow_x * cap;
         surface_v += windrow_z * cap;
         let residual = dt + surface_u * dx + surface_v * dz - surface_w;
-        let bed = -hx * u - hz * v;
+        let bed = -hx * u - hz * v - bed_w;
         orbital += residual * wet * crate::exp(-d * primary_k) + (1. - wet) * bed;
     }
     [
@@ -643,6 +700,10 @@ pub extern "C" fn open_mesh(x: f64, z: f64, t: f64) {
     let g = unsafe { &mut *addr_of_mut!(GRID) };
     let is_gate = unsafe { GATE };
     let is_reef = unsafe { REEF };
+    let coherent = ripple::enabled();
+    let clock = if coherent { ripple::clock(t) } else { ripple::Pair::default() };
+    let mut wave_cols = [ripple::Axis::default(); N];
+    let mut wave_rows = [ripple::MeshRow::default(); N];
     let mut normal = [[MeshTrain::default(); TERMS]; N];
     let mut tangent = [[[0.; 2]; TERMS]; N];
     let mut ray_weights = [weights(x, z); N];
@@ -651,6 +712,12 @@ pub extern "C" fn open_mesh(x: f64, z: f64, t: f64) {
         let pz = z + g.coord[k] as f64;
         let w = weights(px, pz);
         ray_weights[k] = w;
+        if coherent {
+            wave_cols[k] = ripple::Axis::new(px);
+            if let Some(row) = ripple::Row::at(pz) {
+                wave_rows[k] = row.mesh(clock);
+            }
+        }
         for (i, c) in terms.iter().enumerate() {
             let r = ray(i);
             let front = w.normal_phase(r) - c[6] * t + c[7];
@@ -660,10 +727,11 @@ pub extern "C" fn open_mesh(x: f64, z: f64, t: f64) {
             } else {
                 c[5]
             };
+            let gain = if i == 0 { 1. - wave_rows[k].blend } else { 1. };
             normal[k][i] = MeshTrain {
                 phase: [cos(front), sin(front)],
-                height: w.level(r, 1),
-                harmonic: w.level(r, 2),
+                height: gain*w.level(r, 1),
+                harmonic: gain*w.level(r, 2),
                 acceleration: sigma * sigma / 9.81,
             };
             tangent[k][i] = [cos(across), sin(across)];
@@ -676,9 +744,14 @@ pub extern "C" fn open_mesh(x: f64, z: f64, t: f64) {
             let k = j * N + i;
             let world_x = x + g.coord[i] as f64;
             let (normal_axis, tangent_axis) = if is_gate { (i, j) } else { (j, i) };
-            let (height, acc) = mesh_elevation(
+            let (mut height, mut acc) = mesh_elevation(
                 &normal[normal_axis][..count], &tangent[tangent_axis][..count], world_x, world_z,
             );
+            if coherent && wave_rows[j].blend > 0. {
+                let (y, a) = wave_rows[j].height(&wave_cols[i]);
+                height += y;
+                acc += a;
+            }
             let r2 = g.fade[k] as f64;
             let fade = 1. / (1. + if is_gate { 0.163 * r2 * r2 } else { r2 });
             g.pos[k][1] = (fade * height) as f32;

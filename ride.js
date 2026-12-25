@@ -143,7 +143,7 @@ export function makeRide(preview=false,board={turn:1,drag:1,paddle:1},launchStat
     if(open)s.position.y=seaHeight(0,0,0,weather)+s.keel;
   }
   if(riderWind(gear))s.riderWind=riderWind(gear);
-  if((wing||s.riderWind==='body')&&weather.wind>0&&hasLocalWind(weather,site.id))s.trueAir=new Vector3();
+  if((wing||s.riderWind==='body'||s.riderWind==='pose')&&weather.wind>0&&hasLocalWind(weather,site.id))s.trueAir=new Vector3();
   if(wing){
     updateWind(s);
     const a=s.trueAir?Math.atan2(s.trueAir.z,s.trueAir.x):weather.angle*Math.PI/180;
@@ -269,6 +269,11 @@ function posture(s,dt,steer,power,toggle,back){
   const target=s.wantStand&&!s.kick?pressure*s.stand:0;
   const rate=22,u=s.trim-target,j=s.trimRate+rate*u,decay=exp(-rate*dt);
   s.trim=target+(u+j*dt)*decay;
+  if(s.riderWind==='pose'||s.riderWind==='poseStill'){
+    const loose=s.kick||s.rope||!s.wantStand;
+    const tuck=loose?0:Math.max(0,s.trim)*(1-Math.min(1,Math.abs(s.edge)))*s.stand;
+    s.airTuck=damp(s.airTuck||0,tuck,6,dt);
+  }
   s.trimRate=(s.trimRate-rate*j*dt)*decay;
 }
 

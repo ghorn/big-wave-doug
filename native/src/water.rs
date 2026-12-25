@@ -417,6 +417,13 @@ fn encode(x: f64) -> u8 {
 // The mesh never aliases the flux workspace during a physics prediction.
 const N: usize = 112 * NZ;
 static mut WATER: [f32; N * 21] = [0.; N * 21];
+// Optional co-deposit of signed X momentum per clear water density,
+// per surface area per second. Existing D supplies the Z component.
+static mut WATER_DEPOSIT_X: [f32; N] = [0.; N];
+#[no_mangle]
+pub extern "C" fn water_deposit_x_ptr() -> *mut f32 {
+    core::ptr::addr_of_mut!(WATER_DEPOSIT_X).cast()
+}
 #[no_mangle]
 pub extern "C" fn water_ptr() -> *mut f32 {
     core::ptr::addr_of_mut!(WATER).cast()
@@ -703,6 +710,7 @@ fn injected(source: &[f32], k: usize, depth: f64) -> f64 {
 fn advance<const BULK: bool>(
     old: &[f32],
     source: &[f32],
+    deposit_x: &[f32],
     layer: &[f32],
     grid: &mut [f32],
     nx: usize,
@@ -771,7 +779,10 @@ fn advance<const BULK: bool>(
                 out[0] -= sign;
                 h += rz * keep;
             }
-            let hu = c.h * c.u + rx*(west[j][4]-east[1])+rz*(south[1]-north[1]) - 0.5 * rx * c.h * (p(k + NZ) - p(k - NZ));
+            let mut hu = c.h * c.u + rx*(west[j][4]-east[1])+rz*(south[1]-north[1]) - 0.5 * rx * c.h * (p(k + NZ) - p(k - NZ));
+            if !deposit_x.is_empty() && source[k] > 0. && deposit_x[k] != 0. {
+                hu += dt * deposit_x[k] as f64;
+            }
             let hw = c.h * c.w + rx*(west[j][2]-east[2])+rz*(south[4]-north[2]) - 0.5 * rz * c.h * (p(k + 1) - p(k - 1))
                 + dt * injected(source, k, depth);
             let he = c.h * c.e + (rx * (west[j][3] - east[3]) + rz * (south[3] - north[3])) + dt * depth * source[3 * N + k] as f64;
@@ -827,7 +838,7 @@ pub extern "C" fn water_step(
     flow: f64,
     variable: bool,
 ) {
-    step_water::<false>(nx, shift, dt, dx, dz, depth, g, flow, variable, None);
+    step_water::<false>(nx, shift, dt, dx, dz, depth, g, flow, variable, None, &[]);
 }
 
 #[no_mangle]
@@ -835,13 +846,22 @@ pub extern "C" fn water_step_air(
     nx: usize, shift: i32, dt: f64, dx: f64, dz: f64, depth: f64, g: f64, flow: f64, variable: bool,
 ) {
     let gas = unsafe { &mut *core::ptr::addr_of_mut!(BUBBLES) };
-    step_water::<true>(nx, shift, dt, dx, dz, depth, g, flow, variable, Some(gas));
+    step_water::<true>(nx, shift, dt, dx, dz, depth, g, flow, variable, Some(gas), &[]);
+}
+
+#[no_mangle]
+pub extern "C" fn water_step_air_deposit(
+    nx: usize, shift: i32, dt: f64, dx: f64, dz: f64, depth: f64, g: f64, flow: f64, variable: bool,
+) {
+    let gas = unsafe { &mut *core::ptr::addr_of_mut!(BUBBLES) };
+    let lateral = unsafe { &*core::ptr::addr_of!(WATER_DEPOSIT_X) };
+    step_water::<true>(nx, shift, dt, dx, dz, depth, g, flow, variable, Some(gas), lateral);
 }
 
 #[allow(clippy::too_many_arguments)]
 fn step_water<const BULK: bool>(
     nx: usize, shift: i32, dt: f64, dx: f64, dz: f64, depth: f64,
-    g: f64, flow: f64, variable: bool, mut air: Option<&mut Bubbles>,
+    g: f64, flow: f64, variable: bool, mut air: Option<&mut Bubbles>, deposit_x: &[f32],
 ) {
     let field = unsafe { &mut *core::ptr::addr_of_mut!(WATER) };
     let (field, layer) = field.split_at_mut(20 * N);
@@ -934,7 +954,11 @@ fn step_water<const BULK: bool>(
             continue;
         }
         let incoming = injected(source, k, depth);
-        let loaded_u = (h * u + dt * h * px) / filled;
+        let mut loaded_x = h * u + dt * h * px;
+        if !deposit_x.is_empty() && source[k] > 0. && deposit_x[k] != 0. {
+            loaded_x += dt * deposit_x[k] as f64;
+        }
+        let loaded_u = loaded_x / filled;
         let loaded_w = (h * w + dt * (h * pz + incoming)) / filled;
         let loaded_c = sqrt(g * (filled + volume + incoming_gas));
         cx = cx.max(loaded_c + u.abs().max(loaded_u.abs()));
@@ -949,6 +973,7 @@ fn step_water<const BULK: bool>(
         advance::<BULK>(
             old,
             source,
+            deposit_x,
             layer,
             grid,
             nx,

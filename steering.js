@@ -14,11 +14,11 @@ const interval=1/12,margin=.20,steps=Math.round(.6*simulationHz);
 const predictions=new WeakMap();
 const snapshot=s=>({time:s.elapsed,x:s.position.x,y:s.position.y,z:s.position.z,
   yaw:s.turn,load:s.load,rope:!!s.rope,stand:s.wantStand,flag:s.flagged,pull:s.pullTime,
-  peak:s.peakDemand*s.stand/g,jetFeedback:s.jetFeedback,series:s.series});
+  peak:s.peakDemand*s.stand/g,jetFeedback:s.jetFeedback,detachedState:s.detachedState,series:s.series});
 function matches(p,s){
   return p.time===s.elapsed&&p.x===s.position.x&&p.y===s.position.y&&p.z===s.position.z&&
     p.yaw===s.turn&&p.load===s.load&&p.rope===!!s.rope&&p.stand===s.wantStand&&
-    p.flag===s.flagged&&p.pull===s.pullTime&&p.jetFeedback===s.jetFeedback&&p.series===s.series;
+    p.flag===s.flagged&&p.pull===s.pullTime&&p.jetFeedback===s.jetFeedback&&p.detachedState===s.detachedState&&p.series===s.series;
 }
 function copyRide(s){
   return {...s,forecast:true,position:s.position.clone(),velocity:s.velocity.clone(),

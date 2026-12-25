@@ -1,3 +1,4 @@
+import {climate} from './season.js';
 import {showWorkshop} from './workshop.js';
 import {hasSets,outerStart} from './arrival.js';
 import {designKey,activeDesign} from './design.js';
@@ -5,6 +6,8 @@ import {$,buttons} from './dom.js';
 import {readSetting,writeSetting,readJSON,writeJSON} from './storage.js';
 import {makeLineup,locals} from './lineup.js';
 import {getSetup,setSetup,presets,defaultSetup,fixedRig,fixedLaunch,allowedLaunches,weatherBounds} from './conditions.js';
+import {rippleMode,rippleRequest} from './ripple-mode.js';
+import {rippleAvailable} from './ripple-table.js';
 import {breaks,activeBreak,setBreak,courseLength} from './breaks.js';
 const feet=site=>Math.round(3.28084*site.meters)+' ft';
 
@@ -121,6 +124,9 @@ function update(site){
 export function makeBreakPicker({current,audition,onChange,temporaryRider=false}){
   const dialog=$('breaks'),confirm=$('confirmBreak'),close=$('cancelBreak');
   const conditions=$('weatherPresets');
+  const rippleStatus=document.createElement('span');
+  rippleStatus.className='rippleStatus';
+  rippleStatus.setAttribute('role','status');
   const local=document.createElement('label'),gusts=document.createElement('input');
   local.className='windOption';
   gusts.type='checkbox';gusts.id='localWind';
@@ -172,6 +178,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     const button=document.createElement('button');
     button.className='breakCard';
     button.dataset.site=site.id;
+    button.title=climate(site).note;
     const tag=site.open?presets(site)[0].weather.wind+' kt':feet(site);
     button.innerHTML='<div class="vista">'+poster(site)+'<b>'+tag+'</b><span class="check" aria-hidden="true">✓</span></div>'+
       '<div class="locale"><span>'+site.place+'</span><strong>'+site.name+'</strong><small>'+site.tag+' · <span class="courseMeters"></span></small></div>';
@@ -200,17 +207,18 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     locations.set(from,breaks[selected]);
     select(locations.get(mode).index);
   };
-  let page='setup',previewRider,previewSpot;
+  let page='setup',previewArt,previewSpot;
   function syncHome(rider,site,{gear,launch,time,weather},fixed,lockedLaunch,launchName){
     // Mirror the selected artwork without rendering a second Three.js scene.
-    lineup.portraits(site);
-    if(previewRider!==rider||previewSpot!==site){
+    const portrait=page==='setup'||page==='surfer'
+      ?lineup.portraits(site,draft.gear,draft.design,page==='surfer'):previewArt;
+    if(previewArt!==portrait){
       const art=$('previewSurfer'),ctx=art.querySelector('canvas').getContext('2d');
       ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);
-      ctx.drawImage(lineup.card.querySelector('canvas'),0,0);
+      ctx.drawImage(portrait,0,0);
       const styles=getComputedStyle(lineup.card);
       for(const k of ['--tint','--dark'])art.style.setProperty(k,styles.getPropertyValue(k));
-      previewRider=rider;
+      previewArt=portrait;
     }
     if(previewSpot!==site){
       $('previewLocation').innerHTML=poster(site,'preview-');
@@ -219,6 +227,10 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     }
     $('surferDetail').textContent=fixed?gearNames[gear]+' · '+launchLabel(gear,launch):
       site.open?gearNames[gear]+' · '+rider.feel:rider.feel+' · '+(gear==='surf'?rider.board:gearNames[gear]);
+    const {month,detail,note}=climate(site);
+    $('seasonMonth').textContent=month;
+    $('seasonWeather').textContent=detail;
+    menus.location.title=site.place+' · '+note;
     $('locationDetail').textContent=site.open?site.place+' · '+weather.waves+' m swell':site.place+' · '+feet(site)+' · '+site.tag;
     menus.gear.hidden=!!fixed;
     menus.launch.hidden=lockedLaunch;
@@ -295,15 +307,18 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     const launchName=middle?'Early paddle':launchLabel(gear,launch);
     const wing=gear==='wing',tow=launch==='tow',body=gear==='body',right=site.hand<0;
     const change=changes(fixed);
-    const verb=change.meter&&!change.rider&&!change.options?'Apply feedback':midRide?(!change.any?'Keep this ride':change.options?'End ride and switch':'Restart as '+rider.name):
-      (change.rider||dialog.dataset.focus==='surfer')&&!change.options&&page==='surfer'?'Select '+rider.name:'Apply setup';
+    const launchNow=midRide&&(change.rider||change.options);
+    // Pending ride changes share one primary action. Escape still
+    // discards a draft, and a submenu back arrow only changes pages.
+    close.hidden=launchNow;
+    const verb=launchNow?'Launch':change.meter&&!change.rider&&!change.options?'Apply feedback':'Apply setup';
     $('rideName').textContent=verb;
     confirm.hidden=!change.any;
     footer.hidden=page==='setup'&&!change.any;
     $('summaryPair').textContent=rider.name+' · '+site.name;
     $('summaryRig').textContent=[(activeDesign(gear,draft.design)?'Custom ':'')+gearNames[gear],launchName,time[0].toUpperCase()+time.slice(1)].join(' · ');
     if(page==='location')$('breakTitle').textContent=site.open?'Open water':'Breaking waves';
-    if(page==='surfer')lineup.describe(site.open,gearNames[draft.gear]);
+    if(page==='surfer')lineup.describe(site.open,draft.gear,gearNames[draft.gear]);
     $('riderMeta').textContent=rider.spot+' · '+(wing||gear==='foil'?'1.95 m foil board':rider.board);
     $('riderQuip').textContent=rider.quip;
     $('setupSpot').textContent=site.name;
@@ -359,6 +374,13 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       field.checked=!!weather.gateField;
       gusts.checked=!!weather[extra()];
       const match=weatherList.findIndex(p=>sameWeather(p.weather,weather));
+      if(rippleRequest&&site.id==='third'){
+        const mode=rippleMode(site.id,weather);
+        rippleStatus.textContent=!rippleAvailable?'Wave comparison unavailable':
+          mode?(mode===2?'Periodic ripple comparison':'Coherent mean-bed comparison'):
+          'Wave comparison applies to the Light breeze preset';
+        conditions.append(rippleStatus);
+      }else rippleStatus.remove();
       for(const button of conditions.querySelectorAll('button'))button.setAttribute('aria-pressed',String(+button.dataset.preset===match));
       if(page==='weather')$('breakTitle').textContent=match<0?'Custom weather':'Weather';
       for(const [key,,,format] of sliders){
@@ -460,7 +482,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     setSetup(withRider(draft,lineup.index));
     writeSetting('doug.break',site.id);
     update(site);
-    const restart=paddle||midRide&&change.rider&&!change.options;
+    const restart=paddle||midRide&&(change.options||change.rider);
     onChange(lineup.index,restart,paddle);
   }
   close.onclick=()=>dialog.close();

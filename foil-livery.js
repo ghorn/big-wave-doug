@@ -4,7 +4,7 @@
 import {CanvasTexture,SRGBColorSpace,Float32BufferAttribute,Color} from './vendor/three.module.min.js';
 
 const palettes={
-  Ryan:['#081c48','#0954a4','#f33429','#ffe25e'],
+  'Florida Ryan':['#081c48','#0954a4','#f33429','#ffe25e'],
   'Old Fat Laird':['#04283a','#00ceb8','#ffb200','#fff2c7'],
   Fabriel:['#091b3e','#174dd3','#ee2332','#fffbeb'],
   'Uncle Doug':['#062f42','#00b5aa','#f24819','#ffda5b'],

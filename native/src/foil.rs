@@ -706,7 +706,12 @@ pub extern "C" fn foil_transfer(
 // Coefficient times area is an assumption, shared across equipment.
 #[no_mangle]
 pub extern "C" fn body_windage(speed: f64, stand: f64, kg: f64) -> f64 {
-    0.5 * 1.225 * 0.38 * stand * speed / kg
+    body_resistance(speed, stand, kg, 0.38)
+}
+
+#[no_mangle]
+pub extern "C" fn body_resistance(speed: f64, stand: f64, kg: f64, drag_area: f64) -> f64 {
+    0.5 * 1.225 * drag_area * stand * speed / kg
 }
 
 #[no_mangle]

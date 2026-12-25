@@ -23,7 +23,7 @@ function copy(value){
 function checkpoint(s){
   const out={};
   for(const k in s)out[k]=k==='wake'?{...s.wake,history:s.wake.history.slice()}:
-    k==='board'||k==='weather'||k==='jetFeedback'?s[k]:copy(s[k]);
+    k==='board'||k==='weather'||k==='jetFeedback'||k==='detachedState'?s[k]:copy(s[k]);
   return out;
 }
 function advance(s,key){

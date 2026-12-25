@@ -106,16 +106,37 @@ function windAt(s,pos,time){
   return {angle,speed};
 }
 
+// Orthographic mesh silhouettes fitted in the rider's fore, tall and
+// lateral directions. The diagonal stores squared area (m⁴). Interpolate
+// area, keeping Cd = 1 as an explicit, uncalibrated pose-trial assumption.
+function projectedArea(s,relative,speed,f,turn){
+  const fore=f?f.line.clone().multiplyScalar(cos(turn)).addScaledVector(f.up,sin(turn)):V(cos(turn),0,-sin(turn));
+  const axis=s.balance?.lengthSq()>1e-10?s.balance.clone().normalize():V(0,1,0);
+  const side=V().crossVectors(fore,axis);
+  const vertical=clamp((relative.dot(axis)/speed)**2,0,1);
+  // At a degenerate projected heading average both horizontal directions.
+  const lateral=side.lengthSq()>1e-10?
+    clamp((relative.dot(side.normalize())/speed)**2,0,1-vertical):(1-vertical)/2;
+  const area=d=>Math.sqrt(d[0]*(1-vertical-lateral)+d[1]*vertical+d[2]*lateral);
+  const {airShape,tuckShape=airShape}=s.board;
+  const base=area(airShape);
+  return base+clamp(s.airTuck||0,0,1)*(area(tuckShape)-base);
+}
+
 // Standing rider at the combined center in plan view, no direct yaw arm.
 // Wing gear already includes body resistance, even while flagged.
-export function riderAir(s,pos,velocity,time,drift=null){
+export function riderAir(s,pos,velocity,time,drift=null,f=null,turn=s.turn){
   if(!s.riderWind||s.wing||s.stand<=0)return null;
   const kg=s.board?.kg||mass;
-  const {angle,speed}=s.riderWind==='still'?{angle:0,speed:0}:windAt(s,pos,time);
+  const {angle,speed}=s.riderWind==='still'||s.riderWind==='poseStill'?{angle:0,speed:0}:windAt(s,pos,time);
   const trueAir=V(speed*cos(angle),0,speed*sin(angle));
   const relative=trueAir.clone().sub(velocity);
   if(drift)relative.sub(drift);
-  const load=relative.clone().multiplyScalar(wasm.body_windage(relative.length(),s.stand,kg));
+  const relativeSpeed=relative.length();
+  const trial=s.riderWind==='pose'||s.riderWind==='poseStill';
+  const dragArea=trial&&s.board?.airShape&&relativeSpeed>0?
+    projectedArea(s,relative,relativeSpeed,f,turn):.38;
+  const load=relative.clone().multiplyScalar(wasm.body_resistance(relativeSpeed,s.stand,kg,dragArea));
   const budget=s.inspectFluidBudget&&!s.forecast?{
     wingWorldTranslationWkg:0,wingLossWkg:0,wingAmbientWkg:0,wingStrokeWkg:0,wingLegWkg:0,
     bodyWorldTranslationWkg:load.dot(velocity),bodyLossWkg:load.dot(relative),

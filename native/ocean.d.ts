@@ -4,6 +4,7 @@ export type Ocean = {
   approach_ptr(site: number): number;
   approach_station(site: number, x: number, c: number, width: number, vertical: number, roll: number, focus: number, decay: number): number;
   attached_tip(edge: number, time: number, h: number, a0: number, a1: number, b0: number, b1: number, along: number, phase: number): number;
+  body_resistance(speed: number, stand: number, kg: number, drag_area: number): number;
   body_windage(speed: number, stand: number, kg: number): number;
   canyon_incident(speed: number): void;
   current(y: number): number;
@@ -66,6 +67,9 @@ export type Ocean = {
   open_rays(): number;
   open_result(): number;
   open_ridge(a: number, kx: number, kz: number, start: number, end: number, depth: number, rise: number): void;
+  open_ripple(mode: number): void;
+  open_ripple_loaded(mode: number, length: number): boolean;
+  open_ripple_table(): number;
   open_sample(x: number, z: number, t: number, vx: number, vz: number, current: number): void;
   open_slopes(): number;
   open_spectrum(): number;
@@ -127,7 +131,9 @@ export type Ocean = {
   water_air_budget(): number;
   water_air_ptr(): number;
   water_at(x: number, z: number): number;
+  water_deposit_x_ptr(): number;
   water_ptr(): number;
   water_step(nx: number, shift: number, dt: number, dx: number, dz: number, depth: number, g: number, flow: number, variable: boolean): void;
   water_step_air(nx: number, shift: number, dt: number, dx: number, dz: number, depth: number, g: number, flow: number, variable: boolean): void;
+  water_step_air_deposit(nx: number, shift: number, dt: number, dx: number, dz: number, depth: number, g: number, flow: number, variable: boolean): void;
 };

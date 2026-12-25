@@ -9,6 +9,8 @@ import {wasm} from './native.js';
 import {defaultReef,useReef,transects,shoals,ridges} from './open-depth.js';
 import {wavenumber,ray,count,stride,sumBand} from './shoaling.js';
 import {activeBreak} from './breaks.js';
+import {rippleMode} from './ripple-mode.js';
+import {rippleAvailable} from './ripple-table.js';
 export const knot=1852/3600;
 const {PI,sin,cos,min,max}=Math;
 // True wind points downwind in the unmirrored simulation frame.
@@ -129,7 +131,7 @@ export function setSetup(entry,temporary=false){
 const trials=new URLSearchParams(globalThis.location?.search);
 const windage=trials.get('windage');
 export const sectional=trials.has('sectional');
-export const riderWind=gear=>(gear==='surf'||gear==='foil')&&(windage==='body'||windage==='still')?windage:null;
+export const riderWind=gear=>(gear==='surf'||gear==='foil')&&(windage==='body'||windage==='still'||windage==='pose'||windage==='poseStill')?windage:null;
 export function recordSuffix(){
   const setup=getSetup(),{gear,launch,weather:w}=setup;
   const key=designKey(activeDesign(gear,setup.design));
@@ -137,6 +139,12 @@ export function recordSuffix(){
   const paddle=gear==='surf'&&launch==='paddle';
   const setTags=[];
   if(trials.has('bulk')&&!activeBreak().open&&!activeBreak().shoreward)setTags.push('bulk');
+  if(!activeBreak().open&&!activeBreak().shoreward&&trials.has('carryJet')){
+    setTags.push('carry');
+    if(trials.has('bulk')&&trials.has('detachedStrike'))setTags.push('strike');
+  }
+  const ripple=rippleAvailable&&rippleMode(activeBreak().id,w);
+  if(ripple)setTags.push(ripple===1?'ripple-mean':'ripple-scatter');
   if(gear==='surf'&&sectional)setTags.push('sectional');
   if(riderWind(gear))setTags.push('windage-'+riderWind(gear));
   if(paddle&&setup.sets)setTags.push(setup.varied?'sets-varied':'sets');
@@ -245,6 +253,8 @@ function stageSpectrum(weather){
   const opposition=max(0,-weather.current*terms[0].x);
   wasm.open_weather(.235-.045*min(1,weather.wind/28)-.011*opposition,gate,start,step,weather.current*knot,site==='hookipa'&&!!transects.hookipa.spilling);
   if(gate&&terms[5].a>0&&(weather.gateField??gateTrial))wasm.gate_enable(enableField(weather,terms[5]));
+  const ripple=rippleMode(site,weather);
+  if(ripple&&rippleAvailable)wasm.open_ripple(ripple);
   if(ridges[site]){
     const {amplitude,kx,kz,channel}=ridges[site];
     wasm.open_ridge(amplitude,kx,kz,channel?.start??0,channel?.end??0,
@@ -272,7 +282,9 @@ export function seaGrid(x,z,t,weather){
   stageSpectrum(weather);
   wasm.open_mesh(x,z,t);
 }
-// Tangent plane of the dominant phase at a specified world station.
+// Incident guide tangent used by the camera and birds. The optional
+// coherent Third Avenue surface stays in seaSample and can have several
+// directions, especially where direct and returning waves interfere.
 export function primarySwell(weather,x=0,z=0){
   stageSpectrum(weather);
   wasm.open_primary(x,z);

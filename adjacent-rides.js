@@ -1,7 +1,7 @@
 import * as T from './vendor/three.module.min.js';
 import {activeBreak} from './breaks.js';
 import {clamp,smoothstep} from './math.js';
-import {createDoug,tropicalSite} from './surfer.js';
+import {createDoug,tropicalSite,baySuit} from './surfer.js';
 
 
 const recentDrops=14;
@@ -110,11 +110,11 @@ export function adjacentRides(scene,option,waterAt,pixels){
     }
     if(fade<.015)return;
 
-    const warm=tropicalSite(site);
-    if(!model||tropical!==warm||variant!==rider){
+    const warm=tropicalSite(site),bay=baySuit(site);
+    if(!model||tropical!==warm||model.group.userData.baySuit!==bay||variant!==rider){
       if(model){scene.remove(model.group);model.dispose()}
       tropical=warm;rider=variant;
-      model=createDoug(T,variant,tropical);
+      model=createDoug(T,variant,tropical,null,bay);
       model.group.name='Adjacent surfer';
       model.rig.submerged.visible=false;
       materials=new Set();
