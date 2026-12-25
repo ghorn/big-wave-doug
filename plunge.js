@@ -222,17 +222,28 @@ function attached(a,b,r,f,nx){
 const waterBuffer=new Float32Array(wasm.memory.buffer,wasm.water_ptr(),21*cells);
 // The cached simulation frames outlive a draw. Only stage the two
 // slices the mesh needs, and never overwrite them from a predictor.
+const optics=new URLSearchParams(globalThis.location?.search);
+export const bulkWater=optics.has('bulk');
+export const ventRafts=bulkWater&&optics.get('ventRafts')!=='0';
+const cloud=ventRafts?new Float32Array(wasm.memory.buffer,wasm.gas_slices(true),2*cells):null;
 let priorA,priorB;
 function visibleFrames(a,b,nx,f){
-  if(a!==priorA){waterBuffer.set(a.grid);priorA=a}
-  if(b!==priorB){waterBuffer.set(b.grid,4*cells);priorB=b}
+  if(a!==priorA){
+    waterBuffer.set(a.grid);
+    if(cloud){if(a.mixed)cloud.set(a.mixed.gas);else cloud.fill(0,0,cells)}
+    priorA=a;
+  }
+  if(b!==priorB){
+    waterBuffer.set(b.grid,4*cells);
+    if(cloud){if(b.mixed)cloud.set(b.mixed.gas,cells);else cloud.fill(0,cells)}
+    priorB=b;
+  }
   if(a.retired){
     limits.set(a.retired);limits.set(b.retired,112);
   }
   const address=waterBuffer.byteOffset;
   return {a:address,b:address+16*cells,leftA:a.left,leftB:b.left,nx,f,detached:!!a.retired};
 }
-export const bulkWater=new URLSearchParams(globalThis.location?.search).has('bulk');
 export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trackGas=bulkWater,gasSupply=1){
   const site=activeBreak(),nx=site.id==='wedge'?112:64;
   const profile=beds[site.id].profile,speed=waveSpeed(site);

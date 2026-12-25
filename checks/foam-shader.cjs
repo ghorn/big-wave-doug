@@ -45,15 +45,20 @@ async function compare(base){
   err.mean/=samples.frames*bytes.length;
   return {err,samples};
 }
-runBrowser(async browser=>{
+async function check(browser,query){
   const page=await ridePage(browser,false),errors=browserErrors(page);
   page.on('console',msg=>{if(msg.type()==='error')console.error(msg.text().slice(0,1400))});
-  await page.goto(site+'native.js');
+  await page.goto(site+'native.js'+query);
   const {err,samples}=await page.evaluate(compare,site);
-  console.log({err,samples});
+  console.log({query,err,samples});
   assert.deepEqual(errors,[]);
   assert(samples.frames===66&&samples.turbulent>10000&&samples.gas>.01&&samples.height>.01);
   assert(err.heights===0&&err.velocity===0);
   assert(err.bytes<=1&&err.mean<.001);
   assert(err.tracer<.0001&&err.gas<.0001);
+  await page.close();
+}
+runBrowser(async browser=>{
+  await check(browser,'');
+  await check(browser,'?bulk');
 });

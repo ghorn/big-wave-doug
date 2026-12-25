@@ -5,7 +5,7 @@ import {ARC,particles,current} from './eddies.js';
 import {foamAdvection} from './foam-advection.js';
 import {smooth} from './shape.js';
 import {swell} from './swell.js';
-import {plunge} from './plunge.js';
+import {plunge,ventRafts} from './plunge.js';
 import {sprayState} from './spray-state.js';
 import {wasm,begin,end} from './native.js';
 const {min,floor}=Math;
@@ -34,7 +34,9 @@ const plumes=[0,1].map(i=>new Float32Array(memory,
 rows.set(mean);fades.set(columnFade);fades.set(rowFade,W);
 let active;
 export function makeFoam(renderer=null){
-  const transport=renderer?foamAdvection(renderer,W,H,SCALE,mean,columnFade,rowFade):null;
+  const ventRows=ventRafts?wasm.gas_rows():0;
+  const flux=ventRows?plumes.map(layer=>layer.subarray(0,W*ventRows)):null;
+  const transport=renderer?foamAdvection(renderer,W,H,SCALE,mean,columnFade,rowFade,ventRows):null;
   let prev,gas,velocity,index=0,last=null,clock=-1,left=0,tick=0;
   const pixels=new Uint8ClampedArray(size);
   function activate(){
@@ -98,7 +100,7 @@ export function makeFoam(renderer=null){
     prev=fields[index];gas=plumes[index];
     if(transport){
       wasm.foam_forcing(index,a.length/8,f,s.developed,region.offset,nx,la,lb,mix);
-      transport.step(prev,dx,init);
+      transport.step(prev,dx,init,flux?.[index]);
     }else{
       wasm.foam_step(index,a.length/8,f,s.developed,region.offset,dx,dt,init,nx,la,lb,mix);
       pixels.set(packed);

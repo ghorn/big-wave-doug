@@ -77,9 +77,27 @@ const ROWS: usize = 85; // a < 1.6 rad
 type Streaks = [[f32; 3]; W * ROWS];
 static mut STREAKS: Streaks = [[0.; 3]; W * ROWS];
 
+// Snapshot G at the same two times and moving grid origins as the bore.
+// Staging stays separate from the hydrodynamic solver and replay history.
+static mut VENT_GAS: [[f32; N]; 2] = [[0.; N]; 2];
+static mut USE_VENT: bool = false;
+#[no_mangle]
+pub extern "C" fn gas_slices(active: bool) -> *mut f32 {
+    unsafe { USE_VENT = active; }
+    core::ptr::addr_of_mut!(VENT_GAS).cast()
+}
+#[no_mangle]
+pub extern "C" fn gas_rows() -> usize { ROWS }
+
+// Projected area per m³ of gas. The two-slope spectrum, observed
+// radius range and sensitivity are documented in checks/bubble-light.md.
+const R32: f64 = 0.002601347964142366;
+const VENT_AREA: f64 = 0.75 * GAS_VENT_RATE / R32;
 fn impact_drift(out: &mut Streaks, offset: f64, nx: usize, left_a: i32, left_b: i32, t: f64) {
     let wave = crate::shape::render_frame();
     let grid = unsafe { &*core::ptr::addr_of!(WATER) };
+    let vent = unsafe { USE_VENT };
+    let gas = unsafe { &*core::ptr::addr_of!(VENT_GAS) };
     out.fill([0.; 3]);
     let mut chart = [(0., 0., 0., 0.); ROWS];
     for (j, q) in chart.iter_mut().enumerate() {
@@ -108,8 +126,15 @@ fn impact_drift(out: &mut Streaks, offset: f64, nx: usize, left_a: i32, left_b: 
             for j in 0..NZ {
                 for n in 0..3 {
                     let p = k + 4 * j + n + 1;
-                    let l = grid[p] as f64;
-                    let r = grid[p + 4 * NZ] as f64;
+                    // The third channel is either the old mixing proxy or
+                    // the measured (in the solver) gas depth, never both.
+                    let (l, r) = if vent && n == 2 {
+                        let g = &gas[usize::from(base != 0)];
+                        let cell = index as usize * NZ + j;
+                        (g[cell] as f64, g[cell + NZ] as f64)
+                    } else {
+                        (grid[p] as f64, grid[p + 4 * NZ] as f64)
+                    };
                     layer[j][n] += weight * (l + (u - ix) * (r - l));
                     active |= l.abs() > 1e-7 || r.abs() > 1e-7;
                 }
@@ -143,7 +168,14 @@ fn impact_drift(out: &mut Streaks, offset: f64, nx: usize, left_a: i32, left_b: 
             out[j * W + i] = [
                 field(0) as f32,
                 (-field(1) / metric.max(0.65)) as f32,
-                field(2) as f32,
+                if vent {
+                    // Equivalent gas thickness per horizontal area times
+                    // escape rate. Project onto one metre of chart arc.
+                    // The X direction and the substrate are locally flat.
+                    let rise = if angle > 0. { r.h * sine / 7. } else { 0. };
+                    let projected = metric / sqrt(metric * metric + rise * rise);
+                    (field(2) * VENT_AREA * projected) as f32
+                } else { field(2) as f32 },
             ];
         }
     }
@@ -237,6 +269,7 @@ pub extern "C" fn foam_forcing(
     let a = unsafe { &mut *core::ptr::addr_of_mut!(FOAM) };
     let streaks = unsafe { &*core::ptr::addr_of!(STREAKS) };
     let far = [[0.; 3]; W];
+    let vent = unsafe { USE_VENT };
     let fields = &mut a.field[dest];
     for j in 0..H {
         let drift = if nx != 0 && j < ROWS {
@@ -249,7 +282,10 @@ pub extern "C" fn foam_forcing(
         let row = fields[4 * j * W..4 * (j + 1) * W].as_chunks_mut::<4>().0;
         for (i, &[ix, iy, energy]) in drift.iter().enumerate() {
             let [pu, pw, turbulent, head] = velocity[i];
-            let source = bubble_source(turbulent, energy);
+            // On GPU the reservoir history lives in ping-pong textures.
+            // Its unused host buffer stages direct surface area per second.
+            if vent && j < ROWS { a.plume[dest][j * W + i] = energy; }
+            let source = bubble_source(turbulent, if vent { 0. } else { energy });
             row[i] = [pu + ix, pw + iy, source as f32, elevation(a.fade[i] * fade_y, head)];
         }
     }
@@ -309,6 +345,7 @@ pub extern "C" fn foam_step(
     let transfer = rise * (fade - vent) / (rise - loss);
     let deposit = (1. - vent) / rise;
     let release = (1. - fade) / loss - transfer / rise;
+    let surface_feed = if unsafe { USE_VENT } { (1. - fade) / loss } else { 0. };
     let retain = exp(-0.88 * dt);
     // Read the tracer footprint once for all four interpolations, and
     // use fixed rows for the contiguous output and pixel writes.
@@ -366,11 +403,12 @@ pub extern "C" fn foam_step(
             // Bubbles surface from the turbulent layer, then persist as
             // white streaks following each recirculation. These rates are
             // tuned optical lifetimes, independent of hull aeration.
-            let source = bubble_source(turbulent, energy);
+            let source = bubble_source(turbulent, if surface_feed > 0. { 0. } else { energy });
             let x_drift = (edge * (du * retain + dt * u)) as f32;
             let y_drift = (edge * (dv * retain + dt * w)) as f32;
             plume[i] = (edge * (gas * vent + source * deposit)) as f32;
-            let surface = (edge * (bubbles * fade + gas * transfer + source * release)) as f32;
+            let surface = (edge * (bubbles * fade + gas * transfer + source * release
+                + surface_feed * energy as f64)) as f32;
             let height_delta = elevation(edge, head);
             next[i] = [x_drift, y_drift, surface, height_delta];
             // Both signs of zero encode to the same neutral pixel.

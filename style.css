@@ -446,3 +446,19 @@ body[data-mode=end] #sheet .secondary{margin-top:7px}
  body[data-mode=end] #sheet .secondary{margin-top:2px}
  body[data-mode=end] #sheet .secondary button{font-size:12px;padding:6px}
 }
+
+/* Late underwater title. Keep the head and hands in the middle of the
+   shot clear, with full-size pause and next-ride targets at the edge. */
+#verdict{
+  position:fixed;inset:0;pointer-events:none;
+  background:radial-gradient(ellipse at 50% 46%,transparent 22%,#08162036 63%,#010811a8);
+}
+#verdict span{position:absolute;clip-path:inset(50%);white-space:nowrap}
+#verdict svg{
+  color:#ff5847;fill:currentColor;stroke:none;fill-rule:evenodd;
+  position:absolute;top:71%;left:50%;width:auto;height:min(14.3vh,13vw,154px);
+  transform:translate(-50%,-50%) rotate(-3deg) skewX(-10deg) scale(var(--punch));
+  filter:drop-shadow(0 .55vh 0 #160f15) drop-shadow(0 .75vh 1vh #0108118c)
+}
+#verdict[data-kind=bail] svg{color:#ffbb40}
+body:has(#verdict:not([hidden])) :is(#immersion,#readout){visibility:hidden}

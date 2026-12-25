@@ -193,11 +193,17 @@ export function wipeout(view,s,front,trace=null,review=false) {
     if(free)separation.lerp(free.position.clone().sub(torso),1-exp(-dt*5));
     record();
   }
-  function advance(dt,steer=0,onStep=null){
+  function advance(dt,steer=0,onStep=null,beat=null){
     timer+=dt;
-    while(timer+1e-10>=fixedStep&&!complete()){
-      timer-=fixedStep;
+    while(!complete()){
+      const cost=beat?fixedStep/beat.rate:fixedStep;
+      if(timer+1e-10<cost)break;
+      timer-=cost;
       step(fixedStep,steer);
+      // Cue only after actual entry. A surface skim, the airborne
+      // portion and the separate extended-ascent study stay live.
+      beat?.observe(age,wet,hit,doll.velocity.y,
+        contact>0&&under&&!above&&outside&&depth>0&&covered>.53&&!watch);
       onStep?.(steer);
     }
   }

@@ -47,6 +47,8 @@ export type Ocean = {
   fragments_tint(): number;
   fragments_velocity(): number;
   fragments_xyz(): number;
+  gas_rows(): number;
+  gas_slices(active: boolean): number;
   gate_enable(on: boolean): void;
   gate_field(): number;
   jet_capacity(u: number, clock: number, h: number, supply: number, rz: number, jet: number, wedge: boolean, slab: number, breaking: number, shape: number, edge: number, c: number): number;

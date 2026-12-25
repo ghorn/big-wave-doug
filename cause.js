@@ -51,7 +51,7 @@ export function explain(s){
     'The submerged foil hit the bottom. Take a deeper line across the reef.');
   if(c.kind==='land')return result(c.place,'Reached land at '+mph(c.value),'Your route reached the shoreline or a bridge pier.');
   if(s.float){
-    if(c.kind==='bail')return result('Bailed out','Pushed off at '+c.t.toFixed(2)+' s','You pushed off the lounge. With no leash, it drifts away.');
+    if(c.kind==='bail')return result('Bailed','Pushed off at '+c.t.toFixed(2)+' s','You pushed off the lounge. With no leash, it drifts away.');
     if(end==='late')return result('Missed wave','Swell passed','Kick a little earlier to stay with the wave.');
     if(c.kind==='rest')return result('Floated clear',c.value.toFixed(1)+' s clear','You drifted out of the wave.');
     if(c.kind==='impact')return result('Hard landing',c.value.toFixed(1)+' m/s into water','The lounge bounced you off on landing.');
@@ -73,7 +73,7 @@ export function explain(s){
       kick:['Kicked the board away','You kicked the board away in the air.'],
       push:['Pushed off the board','You pushed the board aside.']
     }[c.action];
-    return result('Bailed out',move+' · '+c.t.toFixed(2)+' s',description+' The leash stayed attached.');
+    return result('Bailed',move+' · '+c.t.toFixed(2)+' s',description+' The leash stayed attached.');
   }
   const missed='Missed wave';
   if(c.kind==='rest')return result('Rode it out',c.value.toFixed(1)+' s prone',

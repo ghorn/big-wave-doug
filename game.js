@@ -25,6 +25,7 @@ import {makePilotRide,autopilot,shouldReset} from './pilot.js';
 import {makeRide,ride,onFoil,catchProgress,airborne as inFlight} from './ride.js';
 import {bail,holdTicks} from './bail.js';
 import {wipeout} from './fall.js';
+import {verdictOverlay} from './verdict.js';
 import {sample} from './trace.js';
 import {explain} from './cause.js';
 import {section} from './shape.js';
@@ -38,6 +39,7 @@ const inspectPumpWork=trace&&traceOptions.has('pumpWork');
 const inspectGripLoad=trace&&traceOptions.has('gripLoad');
 const fallTrace=trace?(window.dougFallTrace=[]):null;
 const canvas=$('scene'),sheet=$('sheet'),sound=window.surfAudio;
+const verdict=verdictOverlay(canvas,$('verdict'));
 const pages=sheetPages(sheet),tutorial=takeoffHelp({rideClock:traceOptions.get('readyStand')!=='late'});
 const options={front:0,audio:false,preview:1};
 const basicViews=['Wide view','Chase view','View from the shoulder'];
@@ -254,6 +256,7 @@ loadRecords();
 const mph=v=>Math.round(v*2.23694);
 const settled=()=>s.end==='late'||s.end==='land'||s.end==='rest';
 function set(m){
+  verdict.clear();
   mode=m;document.body.dataset.mode=m;
   polars.reset(m==='play'?s:null);
   // The arms can continue an airborne steering effort during release.
@@ -268,7 +271,8 @@ function set(m){
   $('trimPanel').hidden=true;
   if(m==='fall'){
     const {heading,metric}=explain(s);
-    $('phase').textContent=s.end==='bail'?heading:'Wipeout · '+heading;
+    $('phase').textContent=s.end==='bail'?'Board released':heading;
+    if(traceOptions.get('finish')!=='live')verdict.start(s.end==='bail'?'bail':s.cause?.kind||s.end);
     $('fallReading').textContent=metric;
   }
 }
@@ -788,13 +792,14 @@ function frame(now){
     }
     if(fall){
       const physical=begin();
-      fall.advance(tick,Number(held('left'))-Number(held('right')),noteTurn);
+      fall.advance(tick,Number(held('left'))-Number(held('right')),noteTurn,verdict.clock);
       finishTiming('simulation.fall',physical);
       const fx=fall.draw();
       $('wash').style.opacity=fx.splash;
       $('immersion').hidden=!fx.under;
       if(fx.under)write('immersion',fx.label);
       wet=fx.under;
+      verdict.draw();
       if(fx.done&&mode==='fall'){set('end');show('end')}
     }else{
       const drawStart=begin();

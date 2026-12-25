@@ -57,7 +57,20 @@ async function run(browser){
        }
      }
      gps.click();
-     if(innerHeight>=375&&rect('#trimPanel').bottom>innerHeight*.42)bad.push('too low');
+     // Protect a clear middle band. With the wind strip beside Flag, the old
+     // one-sided ceiling on the bottom of that strip would reject it off-center.
+     const hull=rect('.ridePanel'),wind=rect('#trimPanel');
+     if(hull.bottom>innerHeight*(innerHeight>=375?.34:.46))bad.push('stats cover wing');
+     if(wind.top<innerHeight*.72||wind.left<rect('#stance').right+5||
+       wind.right>rect('#stick').left-5)bad.push('wind strip outside thumb gap');
+     if(rect('#powerGauge canvas').width<100)bad.push('unreadable graph');
+     for(const id of ['#rideSetup','#lieDown','#powerGauge']){
+       if(rect(id).height<(id==='#rideSetup'?30:40))bad.push(id+' tap height');
+     }
+     for(const id of ['#rideBreak','#rideSurfer','#speed','#height','#vmg','#waterSpeed','#foilEstimate',
+       '#planeEstimate','#phase','#foilDepth','#sheetBar','#windSpeed','#sheetValue']){
+       if(!rect(id).width||!rect(id).height)bad.push('missing '+id);
+     }
      return [...new Set(bad)];
    });
    if(issues.length)errors.push([w,h,issues]);

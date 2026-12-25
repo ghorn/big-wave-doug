@@ -7,6 +7,10 @@ void main(){gl_Position=vec4(position.xy,0.,1.);}`;
 const fragmentShader=`
 uniform highp sampler2D forceField,prior,lines;
 uniform vec4 transfer;
+#ifdef VENT_RAFTS
+  uniform highp sampler2D rafts;
+  uniform float lifetime;
+#endif
 uniform vec3 dtFactors;
 uniform int shiftCells;
 uniform bool resetField;
@@ -35,6 +39,13 @@ void main(){
   }
   state.xy=edge*(old.xy*dtFactors.y+v.xy*dtFactors.z);
   state.z=edge*(old.z*transfer.y+old.w*transfer.z+v.z*transfer.w);
+  #ifdef VENT_RAFTS
+    // This air is already emerging. A second rise delay would
+    // shift the surface trace away from the simulated cloud.
+    if(ij.y<textureSize(rafts,0).y){
+      state.z+=edge*texelFetch(rafts,ij,0).r*lifetime;
+    }
+  #endif
   state.w=edge*(old.w*transfer.x+v.z*(1.-transfer.x)*.5);
   vec4 pixels=vec4(128.+78.*packDrift(state.xy),255.*state.z/(1.+state.z),128.+550.*v.w);
   packedField=roundEven(clamp(pixels,0.,255.))/255.;
@@ -42,7 +53,7 @@ void main(){
 
 // Each region owns independent ping-pong history. Switching between a
 // replay and a paused ride never needs to read pixels back to the CPU.
-export function foamAdvection(renderer,w,h,scale,mean,xFade,yFade){
+export function foamAdvection(renderer,w,h,scale,mean,xFade,yFade,rows=0){
   if(!renderer.getContext().getExtension('EXT_color_buffer_float'))return null;
   const targets=[0,1].map(()=>{
     const rt=new T.WebGLRenderTarget(w,h,{count:2,depthBuffer:false,generateMipmaps:false});
@@ -63,20 +74,23 @@ export function foamAdvection(renderer,w,h,scale,mean,xFade,yFade){
   const dt=1/60,rise=.24/.12,loss=1/1.6;
   const vent=Math.exp(-rise*dt),fade=Math.exp(-loss*dt);
   const transfer=rise*(fade-vent)/(rise-loss);
+  const rafts=rows?new T.DataTexture(null,w,rows,T.RedFormat,T.FloatType):null;
   const uniforms={
+    ...rafts&&{rafts:{value:rafts},lifetime:{value:(1-fade)/loss}},
     forceField:{value:forceField},lines:{value:lines},
     transfer:{value:new T.Vector4(vent,fade,transfer,(1-fade)/loss-transfer/rise)},
     dtFactors:{value:new T.Vector3(scale*dt,Math.exp(-.88*dt),dt)},
     prior:{value:targets[0].texture},shiftCells:{value:0},resetField:{value:true}
   };
-  const mat=new T.ShaderMaterial({glslVersion:T.GLSL3,vertexShader,fragmentShader,uniforms,
+  const mat=new T.ShaderMaterial({defines:rafts?{VENT_RAFTS:1}:{},glslVersion:T.GLSL3,vertexShader,fragmentShader,uniforms,
     depthTest:false,depthWrite:false,blending:T.NoBlending,toneMapped:false});
   const scene=new T.Scene(),camera=new T.Camera(),tri=new T.BufferGeometry();
   tri.setAttribute('position',new T.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3));
   const mesh=new T.Mesh(tri,mat);
   mesh.frustumCulled=false;scene.add(mesh);
   let dest=0;
-  function step(input,dx,init){
+  function step(input,dx,init,area){
+    if(rafts){rafts.image.data=area;rafts.needsUpdate=true}
     forceField.image.data=input;
     forceField.needsUpdate=true;
     uniforms.prior.value=targets[dest].texture;

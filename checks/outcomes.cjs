@@ -44,7 +44,7 @@ runBrowser(async browser=>{
  }));
  console.log(result);
  assert.equal(result.mode,'end');
- assert.equal(result.title,mode==='bail'?'Bailed out':'Wipeout');
+ assert.equal(result.title,mode==='bail'?'Bailed':'Wipeout');
  assert.match(result.reason,mode==='closeout'?/closeout/i:mode==='clear'?/hard landing/i:/jumped clear/i);
  assert.equal(/beat The Wedge/i.test(result.events),mode!=='closeout');
  if(mode==='bail')assert(result.above&&result.entry&&result.spray>0);

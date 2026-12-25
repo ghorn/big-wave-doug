@@ -62,7 +62,7 @@ async function check(browser,width,height,touch){
     for(let i=0;i<160&&document.body.dataset.mode==='fall';i++)step(12);
   });
   assert.equal(await page.getAttribute('body','data-mode'),'end');
-  assert.equal(await page.textContent('#heading'),'Bailed out');
+  assert.equal(await page.textContent('#heading'),'Bailed');
   assert(!(await page.locator('.controls').isVisible()));
   assert(!(await page.locator('.ridePanel').isVisible()));
   assert(await page.evaluate(()=>{

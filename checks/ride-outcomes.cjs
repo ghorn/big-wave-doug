@@ -4,7 +4,7 @@
 const {site,runBrowser,manualClock,waitForTrace,browserErrors}=require('./browser.cjs');
 const assert=require('node:assert/strict');
 runBrowser(async browser=>{
-  const seen=new Set();
+  const seen=new Set(),titles=new Set();
   for(const [ticks,action] of [[90,'stay'],[95,'stay'],[100,'stay'],[105,'stay'],[120,'clear'],[120,'bail']]){
     const page=await browser.newPage({viewport:{width:960,height:552}});
     const errors=browserErrors(page),key=page.keyboard;
@@ -43,12 +43,29 @@ runBrowser(async browser=>{
       // posture() samples the end of the PREVIOUS heave integration.
       // Trace records the trim just applied and the next pressure limit.
       const outOfRange=dougTrace.some((s,i,a)=>Math.abs(s.railTrim)>(i?a[i-1].railLimit:0)+1e-10);
-      for(let i=0;i<200&&document.body.dataset.mode==='fall';i++)step(24);
-      return {cause:last.cause,win:last.win,split:last.completedAt,mode:document.body.dataset.mode,
+      let cue=null;
+      for(let i=0;i<200&&document.body.dataset.mode==='fall';i++){
+        step(24);
+        const layer=document.getElementById('verdict');
+        if(!cue&&!layer.hidden){
+          const {age,hit,contact,under,depth}=dougFallTrace.at(-1);
+          cue={age,hit,contact,under,depth,word:layer.textContent.trim()};
+        }
+      }
+      const reset=document.getElementById('verdict').hidden;
+      return {cue,reset,cause:last.cause,win:last.win,split:last.completedAt,mode:document.body.dataset.mode,
         reason:reading.textContent,events:aftermath.textContent,premature,lost,outOfRange};
     });
     const {cause,win,reason,events}=result;
     console.log(ticks,action,result.split,cause?.kind,cause?.value,win?.kind,reason,events);
+    const cue=result.cue;
+    assert(result.reset);
+    if(cue){
+      assert(cue?.under&&cue.depth>0&&cue.contact>0);
+      assert(cue.hit?cue.age-cue.hit>=.78:cue.age-cue.contact>3);
+      assert.equal(cue.word,cause.kind==='impact'?'Slammed':action==='bail'?'Bailed':'Crushed');
+      titles.add(win?.kind||cause.kind);
+    }
     assert.equal(result.split,split.completedAt);
     assert(!result.premature&&!result.lost&&!result.outOfRange);
     assert.equal(result.mode,'end');
@@ -65,5 +82,6 @@ runBrowser(async browser=>{
     assert.deepEqual(errors,[]);
     await page.close();
   }
+  for(const key of ['launch','bail','closeout'])assert(titles.has(key),'No late '+key+' title');
   assert(seen.has('closeout')&&seen.has('impact'),'Exercise both trapped and failed landing trajectories');
 });

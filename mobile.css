@@ -578,36 +578,115 @@ body #sheet[open][data-card=help] #guide .keys{margin:14px 0 0;color:#ffcb61;fon
   .ridePanel:has(#trimPanel:not([hidden])) .rideIdentity>span:nth-child(n+3){display:none}
   .ridePanel:has(#trimPanel:not([hidden])) #speedTarget{padding-left:7px;font-size:10px}
 }
-@media(pointer:coarse) and (orientation:landscape) and (max-width:850px){
-  .windReading{width:56px}
-  #sheetBar{width:23px}
-}
 @media(pointer:coarse) and (orientation:landscape) and (max-width:835px){
   #powerGauge canvas{display:none}
   .powerSummary{display:grid;justify-items:start;gap:1px;white-space:nowrap;line-height:1.14;font-size:10px;color:#83faf0;text-transform:uppercase;letter-spacing:.4px}
   .powerSummary b{font-size:12px;color:white;letter-spacing:0;text-transform:none}
-  #powerGauge{min-width:60px;padding:0 6px}
+  #powerGauge{min-width:52px;padding:0 4px}
   .ridePanel:has(#waterGauge:not([hidden])) #trimPanel{gap:4px}
 }
-@media(pointer:coarse) and (orientation:landscape) and (max-width:670px){
-  body[data-mode=play] .ridePanel:has(#trimPanel:not([hidden])){--wingWidth:max(242px,43vw)}
-  .ridePanel:has(#trimPanel:not([hidden])) #readout,
-  .ridePanel:has(#trimPanel:not([hidden])) #speedTarget{padding-left:6px}
-  .ridePanel:has(#trimPanel:not([hidden])) #phase{font-size:9px}
-  .ridePanel:has(#trimPanel:not([hidden])) #speedTarget{font-size:9px}
-  .windReading{width:36px;text-align:center}
-  #sheetBar{display:none}
-  #windText{font-size:12px}
-  #sheetValue{grid-column:1/-1}
-  #lieDown{min-width:48px;font-size:11px;padding-inline:4px}
-  #powerGauge{min-width:52px;padding:0 4px}
+
+/* Landscape sailing HUD. Keep the board readings together in a narrow
+   rail and reserve the center of the screen for the sail and water. */
+@media (pointer:coarse) and (orientation:landscape){
+  body[data-mode=play] .ridePanel:has(#trimPanel:not([hidden])){
+    --wingWidth:clamp(236px,34vw,286px);
+    width:var(--wingWidth);gap:0;
+    grid-template-columns:minmax(0,1fr) auto;
+    grid-template-rows:auto auto auto;
+    background:linear-gradient(110deg,#052437e8,#063849c4);
+    border:1px solid #b0eef146;border-radius:11px;box-shadow:0 3px 10px #00203850;
+  }
+  body[data-mode=play] .ridePanel:has(#trimPanel:not([hidden])) .stats{
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    min-width:0;width:100%;gap:1px 6px;padding:3px 7px 2px;
+    overflow:visible;font-size:10px;
+  }
+  .ridePanel:has(#trimPanel:not([hidden])) .rideIdentity{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 5px;
+    align-items:center;gap:6px;
+    min-height:30px;width:100%;margin:-1px 0 0;padding:2px 5px;text-align:left;
+    white-space:normal;font-size:12px;line-height:1.13;border-radius:7px;
+    background:#05263a80;
+  }
+  .ridePanel:has(#trimPanel:not([hidden])) .rideIdentity>span{display:flex;min-width:0;gap:3px}
+  .ridePanel:has(#trimPanel:not([hidden])) .rideIdentity>span:nth-child(n+3){display:none}
+  .ridePanel:has(#trimPanel:not([hidden])) .rideIdentity::after{width:4px;height:4px}
+  .ridePanel:has(#trimPanel:not([hidden])) .rideIdentity svg{width:12px;height:12px}
+  .ridePanel:has(#trimPanel:not([hidden])) .metric strong{font-size:18px;line-height:1}
+  .ridePanel:has(#trimPanel:not([hidden])) .metric span{font-size:9px;letter-spacing:.25px}
+  .ridePanel:has(#trimPanel:not([hidden])) #vmg{min-width:0}
+  .ridePanel:has(#trimPanel:not([hidden])) #waterGauge{font-size:10.5px;padding-bottom:1px;margin-top:0}
+  .ridePanel:has(#trimPanel:not([hidden])) .waterLabels{gap:3px}
+  .ridePanel:has(#trimPanel:not([hidden])) :is(#foilEstimate,#planeEstimate)::before{margin-inline:1px 2px}
+  .ridePanel:has(#trimPanel:not([hidden])) .waterTrack{height:4px;margin-top:2px}
+  .ridePanel:has(#trimPanel:not([hidden])) .progress{height:2px}
+  .ridePanel:has(#trimPanel:not([hidden])) #readout{
+    grid-column:1;grid-row:2;align-self:center;padding:1px 3px 0 7px;
+  }
+  .ridePanel:has(#trimPanel:not([hidden])) #phase{font-size:10px;letter-spacing:.35px;line-height:1.15}
+  .ridePanel:has(#trimPanel:not([hidden])) #speedTarget{
+    grid-column:2;grid-row:2;justify-self:end;align-self:center;padding:1px 53px 0 3px;
+    white-space:normal;font-size:10px;line-height:1.15;
+  }
+  .ridePanel:has(#trimPanel:not([hidden])) #trimPanel{
+    grid-column:1/-1;grid-row:3;align-self:center;justify-self:stretch;justify-content:space-between;display:flex;gap:4px;
+    position:relative;margin:0;padding:0 52px 1px 4px;background:none;box-shadow:none;
+  }
+  .ridePanel:has(#trimPanel:not([hidden])) .windDial{width:19px;height:22px;flex:none}
+  .ridePanel:has(#trimPanel:not([hidden])) .windDial svg{width:19px;height:19px}
+  .ridePanel:has(#trimPanel:not([hidden])) .windReading{
+    width:auto;grid-template-columns:22px auto;column-gap:4px;align-items:center;text-align:left;
+  }
+  .ridePanel:has(#trimPanel:not([hidden])) #windText{font-size:11px;line-height:1.15}
+  .ridePanel:has(#trimPanel:not([hidden])) #windText span:first-child{
+    position:static;clip-path:none;width:auto;height:auto;font-size:9px;opacity:.92;
+  }
+  .ridePanel:has(#trimPanel:not([hidden])) #sheetBar{display:block;width:20px}
+  .ridePanel:has(#trimPanel:not([hidden])) #sheetValue{grid-column:auto;font-size:10px}
+  .ridePanel:has(#trimPanel:not([hidden])) #lieDown{
+    position:absolute;right:3px;bottom:1px;min-width:45px;min-height:38px;font-size:11px;padding:3px 4px;
+  }
+  .ridePanel:has(#trimPanel:not([hidden])) #powerGauge{height:38px;margin-left:auto}
+}
+@media (pointer:coarse) and (orientation:landscape) and (max-width:815px){
+  .ridePanel:has(#trimPanel:not([hidden])) #waterGauge{font-size:10px}
+  .ridePanel:has(#trimPanel:not([hidden])) .waterLabels{gap:2px}
+  .ridePanel:has(#trimPanel:not([hidden])) :is(#foilEstimate,#planeEstimate)>span{display:none}
+}
+/* Wind controls sit next to the flag button. The FPS and field legends
+   also use this gap, so keep trim in the instrument cluster with those on. */
+@media (pointer:coarse) and (orientation:landscape) and (min-width:565px){
+  body[data-mode=play]:not(:has(:is(#fpsMeter,#flowKey):not([hidden]))) .ridePanel:has(#trimPanel:not([hidden])){
+    padding-bottom:4px;
+    #speedTarget{padding-right:8px}
+    #trimPanel{
+      position:fixed;left:calc(max(5vw,var(--ls)) + var(--action) + 12px);
+      right:calc(max(4vw,var(--rs)) + var(--dial) + 12px);bottom:var(--bs);
+      width:fit-content;max-width:calc(100vw - max(5vw,var(--ls)) - max(4vw,var(--rs)) - var(--action) - var(--dial) - 24px);
+      height:46px;padding:2px 7px 2px 2px;gap:6px;border:1px solid #b0eef146;
+      background:linear-gradient(115deg,#052437dc,#063849bd);box-shadow:0 3px 10px #00203850;
+    }
+    #lieDown{position:static;order:-1;min-width:49px;min-height:40px;font-size:12px;padding-inline:6px}
+    .windDial{width:23px;height:23px}
+    .windDial svg{width:22px;height:22px}
+    .windReading{grid-template-columns:31px auto;flex:none}
+    #windText{font-size:13px}
+    #windText span:first-child{font-size:10px}
+    #sheetBar{width:30px}
+    #sheetValue{font-size:11px}
+    #powerGauge{height:41px;min-width:0;margin:0;padding:0 0 0 7px}
+    #powerGauge canvas{display:block;width:clamp(116px,16vw,148px);max-width:100%}
+    #powerGauge .powerSummary{display:none}
+    @media(max-width:660px){
+      #trimPanel{gap:4px;padding-right:4px}
+      #windText span:first-child{position:absolute;clip-path:inset(50%);width:1px;height:1px}
+      .windReading{grid-template-columns:23px auto}
+      #sheetBar{width:22px}
+    }
+  }
 }
 
-@media(pointer:coarse) and (orientation:landscape) and (max-height:345px){
-  .ridePanel:has(#trimPanel:not([hidden])) .metric strong{font-size:17px}
-  .ridePanel:has(#trimPanel:not([hidden])) .metric span{font-size:8px}
-  .ridePanel:has(#trimPanel:not([hidden])) #waterGauge{font-size:10px;padding-bottom:2px}
-}
 @media(pointer:coarse) and (orientation:landscape) and (max-height:308px) and (max-width:570px){
   body[data-mode=play]:has(#trimPanel:not([hidden])) #gps[aria-expanded=true]{right:calc(var(--rs) + 184px)}
 }
