@@ -16,12 +16,14 @@ struct Batch {
     position: [[f32; 3]; N],
     velocity: [[f32; 3]; N],
     appearance: [[f32; 4]; N],
+    packets: [[f32; 14]; PACKETS],
     swell: [[f64; 3]; HISTORY],
 }
 static mut SPRAY: Batch = Batch {
     position: [[0.; 3]; N],
     velocity: [[0.; 3]; N],
     appearance: [[0.; 4]; N],
+    packets: [[0.; 14]; PACKETS],
     swell: [[0.; 3]; HISTORY],
 };
 macro_rules! ptr {
@@ -36,6 +38,11 @@ ptr!(fragments_xyz, position);
 ptr!(fragments_velocity, velocity);
 ptr!(fragments_tint, appearance);
 ptr!(fragments_source, swell);
+ptr!(fragments_packets, packets);
+#[no_mangle]
+pub extern "C" fn fragments_per_launch() -> usize {
+    DROPS
+}
 #[no_mangle]
 pub extern "C" fn fragments_capacity() -> usize {
     N
@@ -51,6 +58,16 @@ impl Stream {
 
 #[no_mangle]
 pub unsafe extern "C" fn fragments_step(wx: f64, wz: f64) -> usize {
+    emit::<false>(wx, wz)
+}
+#[no_mangle]
+pub unsafe extern "C" fn fragments_launch() -> usize {
+    emit::<true>(0., 0.)
+}
+
+// Same launch reconstruction for reference and vertex shader. Only the
+// flight of passive visual fragments is eligible for GPU evaluation.
+unsafe fn emit<const PACKET: bool>(wx: f64, wz: f64) -> usize {
     let s = render_frame();
     let batch = &mut *core::ptr::addr_of_mut!(SPRAY);
     let mut n = 0;
@@ -85,7 +102,9 @@ pub unsafe extern "C" fn fragments_step(wx: f64, wz: f64) -> usize {
         let (y, z) = r.bare(PI + c, past.t, past.dev);
         let p = r.parcel(c);
         let (vy, tangent) = (p.vy, p.speed);
-        let vy0 = vy + 1.55 * (rng.random() - 0.4);
+        // Match the root-corrected vertical velocity used by the curtain.
+        let vy0 = vy + r.root_shear(c, p.stretch) * p.stretch
+            + 1.55 * (rng.random() - 0.4);
         let vz0 = tangent + 1.65 * (rng.random() - 0.23);
         let vx0 = 1.81 * (rng.random() - 0.5);
         let mass = (0.65 + 0.35 * rng.random())
@@ -95,8 +114,8 @@ pub unsafe extern "C" fn fragments_step(wx: f64, wz: f64) -> usize {
         let spread = 0.6 + 0.3 * sin(1.5 * r.u + past.t * 1.53);
         // Use the local normal for a release from the *outer* wet skin.
         let normal = 1. / sqrt(vy * vy + p.stretch * p.stretch);
-        let depth = r.wet_depth(p);
-        let offset = 0.10 + 1.84 * depth;
+        let (offset, _) = r.emission(p, c);
+        let across = -offset * vy * normal;
         let shed = (tip - c).max(0.);
         let leading = 1. - smooth(shed / 0.22);
         // Expand the spray cone where free fall has stretched the
@@ -104,9 +123,22 @@ pub unsafe extern "C" fn fragments_step(wx: f64, wz: f64) -> usize {
         // in the fluid ledger. Angular dispersion and opacity are fits.
         let fray = leading * p.thinning();
         let (oy, oz) = (
-            y + offset * (p.stretch + leading * vy * 0.62) * normal,
-            z + offset * (leading * tangent * 0.62 - vy) * normal,
+            y + offset * p.stretch * normal + r.root_offset(c, p, across),
+            z + across,
         );
+        if PACKET {
+            // Two 16-bit halves survive a numeric Float32 upload exactly.
+            // Keep the RNG at the start of the first drop, even on a seek.
+            batch.packets[n] = [
+                x as f32, oy as f32, oz as f32, age as f32,
+                vx0 as f32, vy0 as f32, vz0 as f32, mass as f32,
+                size as f32, (spread * (1. + 1.45 * fray)) as f32, fray as f32,
+                if leading > 0.5 { 1. } else { 0. },
+                (rng.0 >> 16) as f32, (rng.0 & 0xffff) as f32,
+            ];
+            n += 1;
+            continue;
+        }
         for j in 0..DROPS {
             let f = (j as f64 + rng.random()) / DROPS as f64;
             let a = age - 0.115 * f;

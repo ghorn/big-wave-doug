@@ -1,6 +1,7 @@
 import {seededRandom} from './random.js';
 import * as T from './vendor/three.module.min.js';
 import {airVelocity} from './conditions.js';
+import {hasLocalWind,localAir} from './local-wind.js';
 
 // Sparse virtual tracers, distinct from the apparent-wind ribbons on the
 // wing. Uniform advection gives an exact path x(t) = x(0) + wind * t.
@@ -60,8 +61,11 @@ export function breeze(scene){
   return (s,p,hull)=>{
     mesh.visible=!!(hull&&s.wing&&s.position&&s.weather.wind>0);
     if(!mesh.visible)return;
+    // Recycle the plotting seeds with the prevailing wind, and draw
+    // each rider-centered streak in the actual local wind direction.
     const wind=airVelocity(s.weather,uniforms.wind.value);
     uniforms.shift.value.copy(wind).multiplyScalar(s.elapsed).sub(s.position);
+    if(hasLocalWind(s.weather))localAir(s.weather,s.position.x,s.position.z,s.elapsed,wind);
     // The same offset maps absolute particle positions to both camera
     // frames. On a break p.z already includes the translating wave.
     uniforms.rider.value.copy(p);

@@ -382,3 +382,94 @@
  #breaks #timeSet button{padding:4px 22px 4px 4px;justify-content:space-between}
  #breaks #timeSet i{flex:none;width:57%;height:clamp(56px,16cqh,92px);border-radius:10px 4px 4px 10px}
 }
+
+/* A wind modifier stays on when changing the underlying sea state. */
+:is(.windOption,.gateOption,#neighborRow,#setRow,#timingRow,#startStations label){
+  display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;
+  min-height:0;border-radius:11px;border:1px dashed #95d6dd90;
+  color:#d1eef8;background:#123e52;font-weight:700;
+  font-size:clamp(12px,2.15cqw,17px);line-height:1.07}
+:is(.windOption,.gateOption,#neighborRow,#setRow,#timingRow,#startStations label):has(:checked){border-style:solid;border-color:#ffd071;color:#ffda8d}
+#weatherPresets .windOption:nth-child(odd){grid-column:1/-1}
+:is(.windOption,.gateOption,#neighborRow,#setRow,#timingRow,#startStations label) input{accent-color:#ffbf47;width:1.1em;height:1.1em;margin:0}
+:is(.windOption,.gateOption,#neighborRow,#setRow,#timingRow,#startStations label):focus-within{outline:2px solid #fff}
+@container ride-settings (max-width:450px) and (min-height:245px){
+  #weatherPresets .windOption:nth-child(even){grid-column:span 2}
+}
+
+/* Seven sea states plus two independent modifiers at the Gate. */
+#weatherPresets:has(.gateOption) button:nth-child(7){grid-column:1/-1}
+@container ride-settings (max-height:208px) or (max-width:450px){
+  #weatherPresets:has(.gateOption){grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+  #weatherPresets:has(.gateOption) :is(button:nth-child(7),.windOption){grid-column:auto}
+  #weatherPresets:has(.gateOption) :is(.gateOption,.windOption){gap:4px;padding-inline:4px}
+}
+/* Workshop. The drawing shares dimensions with the hull and foil solvers. */
+#shapeBoard,#resetShape,#finLayout button{
+ display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #77d5dd95;
+ color:#bff9ef;background:#12465b;border-radius:12px;font-weight:800;font-size:clamp(13px,2vw,17px);line-height:1;
+ padding:7px 12px;min-height:38px
+}
+#shapeBoard svg{width:22px;height:22px}
+#resetShape:disabled{opacity:.42;cursor:default}
+#breaks #workshop{
+ grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);grid-template-rows:minmax(0,1fr);
+ max-height:405px;max-width:920px;gap:clamp(10px,3cqw,32px);
+ margin:auto;position:relative;top:50%;transform:translateY(-50%)
+}
+.draftBoard{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:clamp(4px,2cqh,12px)}
+.draftCard{
+ min-height:0;border:1px solid #72ccd555;border-radius:18px;
+ background:linear-gradient(#e1f8ff0e 1px,transparent 1px),linear-gradient(90deg,#e1f8ff0e 1px,transparent 1px),#09283e;
+ background-size:20px 20px;display:grid;grid-template-rows:auto minmax(0,1fr) auto;
+ justify-items:center;align-items:center;padding:clamp(4px,2cqh,14px) 8px
+}
+#shapeCaption{font-weight:700;color:#9af1e3;font-size:clamp(12px,2.1cqw,18px)}
+#shapeMetric{color:#ffc34e;font-size:clamp(16px,3cqw,26px);font-weight:900;line-height:1.1}
+#shapeDrawing{width:100%;height:100%;overflow:visible;fill:#a1eee7;stroke:#fafffd;stroke-width:1.6;stroke-linejoin:round}
+#shapeDrawing .axis{fill:none;stroke:#388aac;stroke-dasharray:5 4}
+#shapeDrawing .blade{fill:#ffa92d;stroke:#ffde92}
+#shapeDrawing .sail{fill:#ff7452;stroke:#ffcfb0}
+#finLayout{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+#finLayout button{padding-inline:0;font-size:clamp(11px,1.95cqw,16px);line-height:1.05}
+#finLayout button[aria-pressed=true]{background:#a3f4ea;color:#082539}
+#shapeInputs{display:grid;min-height:0;grid-auto-rows:minmax(0,1fr)}
+#shapeInputs label{display:grid;grid-template-columns:1fr auto;align-content:center;align-items:center;
+ font-size:clamp(12px,2.1cqw,17px);line-height:1.1;font-weight:650}
+#shapeInputs label span:last-child{color:#9bf0e4;font-variant-numeric:tabular-nums;text-align:right}
+#shapeInputs input{min-width:0;width:100%;height:clamp(20px,10cqh,36px);grid-row:2;grid-column:1/-1;
+ margin:0;accent-color:#91eee5;cursor:pointer;touch-action:none}
+@container ride-settings (max-width:490px) and (min-height:310px){
+ #breaks #workshop{grid-template-columns:1fr;grid-template-rows:minmax(0,43%) minmax(0,1fr);max-height:570px}
+}
+@container ride-settings (max-height:229px) or ((max-width:490px) and (max-height:405px)){
+ #shapeInputs label{grid-template-columns:5.4em minmax(0,1fr) 5.25em;gap:3px;font-size:clamp(11px,2.1cqw,14px)}
+ #shapeInputs input{grid-area:auto;height:100%;max-height:38px}
+ #finLayout button{min-height:29px;padding-block:4px}
+}
+@media(max-height:360px),(max-width:485px){
+ #shapeBoard,#resetShape{min-height:30px;padding:5px 8px;font-size:13px}
+ #shapeBoard svg{display:none}
+ #breaks[data-page=workshop] h2{font-size:clamp(17px,5vw,23px)}
+}
+#breaks:is([data-page=gear],[data-page=workshop]) h2{line-height:1.3}
+
+#sessionChoices,#startStations{
+ display:flex;align-items:center;justify-content:center;gap:6px
+}
+#sessionChoices{flex-wrap:wrap;margin-top:6px}
+#sessionChoices label{min-height:36px;padding:4px 12px;max-width:100%}
+#sessionChoices:not(:has(label:not([hidden]))),#startStations[hidden],#startStations label[hidden]{display:none}
+#startStations{
+ border:0;margin:7px 0 0;padding:0;min-width:0
+}
+#startStations label{
+ flex:1;min-width:0;justify-content:center;min-height:44px;text-align:center;line-height:1.15
+}
+#startStations input{flex:none}
+@container ride-settings (max-width:430px) or (max-height:250px){
+ #sessionChoices label,#startStations label{padding-inline:6px;font-size:12px;gap:4px;min-height:36px}
+}
+@container ride-settings (max-height:175px){
+ #launchSet button,#sessionChoices label{min-height:32px}
+}

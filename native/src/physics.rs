@@ -10,10 +10,10 @@ const MASS: f64 = 88.;
 const BODY: u32 = 1;
 const BOOGIE: u32 = 2;
 const LOUNGE: u32 = 3;
-type Scratch = [f64; 80];
+type Scratch = [f64; 92];
 // Single-threaded wasm, no callbacks except pure Math imports. JS copies
 // returned scalars before reusing these slots on the next evaluation.
-static mut OUT: Scratch = [0.; 80];
+static mut OUT: Scratch = [0.; 92];
 #[no_mangle]
 pub extern "C" fn physics_ptr() -> *mut f64 {
     core::ptr::addr_of_mut!(OUT).cast()
@@ -72,8 +72,11 @@ impl Lift {
     }
 }
 // Dynamic pressure capacity projected onto the resultant lift direction.
+fn planing_area(len: f64) -> f64 {
+    0.38 * pow(len / 2.3, 1.18)
+}
 fn capacity(len: f64, kg: f64, foam: f64, contact: f64) -> f64 {
-    let area = 0.38 * pow(len / 2.3, 1.18);
+    let area = planing_area(len);
     0.5 * RHO * area * 0.155 / kg * (1. - 0.77 * foam) * contact
 }
 #[no_mangle]
@@ -134,6 +137,15 @@ pub extern "C" fn physics_forces(
     ux: f64,
     uy: f64,
     uz: f64,
+    fin_wet: f64,
+    fin_advance: f64,
+    fin_port: f64,
+    fin_center: f64,
+    fin_starboard: f64,
+    fin_offset: f64,
+    fin_port_shift: f64,
+    fin_center_shift: f64,
+    fin_starboard_shift: f64,
 ) {
     let relative = v(rx, ry, rz);
     let line = v(lx, ly, lz);
@@ -151,6 +163,9 @@ pub extern "C" fn physics_forces(
     let prone = prone != 0;
     let mut b = Loads::default();
     let mut lift;
+    let mut fin_moment = 0.;
+    let mut free_fin = 0.;
+    let mut panels = [0.; 3];
     if mode == 0 {
         // A loaded rail resists gravity across the path. Its grip falls off
         // as the forward stream slows. The lever arm transmits a yaw moment.
@@ -184,32 +199,78 @@ pub extern "C" fn physics_forces(
         b.edge = fore * k * forward;
         let arm = (0.31 + 0.021 * trim) * len;
         b.tail = slip - arm * omega;
-        let fin_pressure = pressure * (1. + 1.5 * sq(edge));
-        let attached = sq(fin_pressure) / (sq(fin_pressure) + 85. * 85.);
-        let bite = if prone {
-            0.08
+        let bite_at = |speed: f64, pressure: f64| {
+            let fin_pressure = pressure * (1. + 1.5 * sq(edge));
+            let attached = sq(fin_pressure) / (sq(fin_pressure) + 85. * 85.);
+            (if prone {
+                0.08
+            } else {
+                (0.12 + 0.95 * stand) * attached
+            }) * speed * pressure / (pressure + 20.) * quality
+        };
+        let bite = bite_at(speed, pressure);
+        let fin_force = |slip: f64| -bite * slip / hypot(1., slip / 1.8);
+        if fin_offset > 0. && fin_wet >= 0. {
+            // Keep the fully wet force centroid. Resolve local rigid-body
+            // velocity and centroid shifts of the submerged planforms.
+            let side = arm - fin_advance / 3.;
+            let center = side + fin_advance;
+            let positions = [fin_port_shift - side, fin_center_shift - center, fin_starboard_shift - side];
+            let load = |x: f64, z: f64, wet: f64| {
+                let longitudinal = (forward - z * omega).max(0.);
+                let u = slip + x * omega;
+                let b = bite_at(longitudinal, longitudinal * longitudinal * quality);
+                -b * u / hypot(1., u / 1.8) * (wet / 3.)
+            };
+            panels = [
+                load(positions[0], fin_offset, fin_port),
+                load(positions[1], 0., fin_center),
+                load(positions[2], -fin_offset, fin_starboard),
+            ];
+            b.fin = panels[0] + panels[1] + panels[2];
+            fin_moment = positions[0] * panels[0] + positions[1] * panels[1] + positions[2] * panels[2];
+            free_fin = b.fin;
+        } else if fin_advance > 0. && fin_wet >= 0. {
+            // Preserve the stock fully wetted centroid while using the
+            // fore-aft separation between the center fin and the side pair.
+            let side = arm - fin_advance / 3.;
+            let center = side + fin_advance;
+            let side_load = fin_force(slip - side * omega) / 3.;
+            panels = [
+                fin_port * side_load,
+                fin_center * fin_force(slip - center * omega) / 3.,
+                fin_starboard * side_load,
+            ];
+            b.fin = panels[0] + panels[1] + panels[2];
+            fin_moment = -side * (panels[0] + panels[2]) - center * panels[1];
+            free_fin = b.fin;
         } else {
-            (0.12 + 0.95 * stand) * attached
-        } * speed
-            * pressure
-            / (pressure + 20.)
-            * quality;
-        b.fin = -bite * b.tail / hypot(1., b.tail / 1.8);
+            b.fin = fin_force(b.tail);
+            if fin_wet >= 0. {
+                b.fin *= fin_wet;
+                free_fin = b.fin;
+            }
+            fin_moment = -arm * b.fin;
+        }
+        // Contact is the available fraction of water beneath the hull.
+        // The rail, fin and tail terms already include that fraction
+        // through pressure/quality. Crossflow and twist must also vanish
+        // as a finite sheet ends, independently of the immersion depth.
         let aft = 0.11 * len;
         b.skid = slip - aft * omega;
         b.plow = if prone {
             0.
         } else {
-            -0.075 * stand * b.skid.abs() * b.skid
+            -0.075 * stand * b.skid.abs() * b.skid * contact
         };
         b.lateral = across.scale(b.fin + b.plow);
-        b.twist = -(0.22 + 0.02 * wet + if prone { 0.64 } else { 0. }) * omega;
+        b.twist = -(0.22 + 0.02 * wet + if prone { 0.64 } else { 0. }) * omega * contact;
         b.pull = if prone {
-            hand * (0.48 + 0.62 * effort) * len / 3.
+            hand * (0.48 + 0.62 * effort) * len / 3. * contact
         } else {
             0.
         };
-        b.moment = b.edge - arm * b.fin - aft * b.plow + b.twist + b.pull;
+        b.moment = b.edge + fin_moment - aft * b.plow + b.twist + b.pull;
         let lift_speed = if prone {
             speed
         } else {
@@ -227,7 +288,7 @@ pub extern "C" fn physics_forces(
         } else {
             0.
         };
-        b.thrust = nose.scale(pull);
+        b.thrust = nose.scale(pull * contact);
         // Rear pressure exposes a narrow strip of the tail to form drag.
         // Banking vents the high side. Wetted dimensions are tuning estimates.
         let rocker = 0.5 * (1. - trim);
@@ -243,11 +304,11 @@ pub extern "C" fn physics_forces(
             0.
         };
         let push = 0.42 * transfer * (1. - smooth((wet - 3.2) / 1.3)) * sq(wet);
-        b.limb = friction * limbs + push;
+        b.limb = (friction * limbs + push) * contact;
         b.hull = b.tail_drag
             + b.limb
             + friction
-                * ((glide + 0.161 * (1. - 0.34 * dry) * sq(1. - stand)) * sq(wet) + 0.026 * wet);
+                * ((glide + 0.161 * (1. - 0.34 * dry) * sq(1. - stand)) * sq(wet) + 0.026 * wet) * contact;
         lift.capacity *= 1. + 0.12 * trim;
         lift.ratio = lift.capacity / lift.required.max(0.01);
         lift.minimum /= sqrt(1. + 0.12 * trim);
@@ -255,11 +316,11 @@ pub extern "C" fn physics_forces(
             ((0.09 + 0.13 * rocker) * sq(lift.capacity.min((load - buoyancy).max(0.))) * stand
                 + (0.10 + 0.21 * sq(rear)) * sq(b.side))
                 / (sq(wet) + 2.)
-                + 0.022 * sq(slip);
-        b.foam = (0.019 * foam + 0.036 * sq(foam)) * sq(wet);
+                + 0.022 * sq(slip) * contact;
+        b.foam = (0.019 * foam + 0.036 * sq(foam)) * sq(wet) * contact;
         let fraction = volume * RHO / kg;
         b.immersion =
-            stand * (0.026 * sq(fraction) + 0.75 * ((-freeboard).max(0.) + sheet)) * sq(wet);
+            stand * (0.026 * sq(fraction) + 0.75 * ((-freeboard).max(0.) + sheet)) * sq(wet) * contact;
         b.drag = relative.scale(-(b.hull + b.induced + b.foam + b.immersion) / wet.max(0.001));
     } else if mode == LOUNGE {
         let q = 0.5 * RHO / kg * quality;
@@ -397,6 +458,9 @@ pub extern "C" fn physics_forces(
     ]);
     lift.store(out);
     out[38] = -rise;
+    across.scale(free_fin).store(out, 77);
+    out[80] = if fin_wet >= 0. && mode == 0 { fin_moment } else { 0. } / inertia(len);
+    out[81..84].copy_from_slice(&panels);
 }
 
 // Waterline interpolation uses the mesh's displacement table. The same
@@ -520,6 +584,13 @@ pub extern "C" fn physics_step(
     turn: f64,
     omega: f64,
     rate: f64,
+    wet_area: f64,
+    arm: f64,
+    volume_arm: f64,
+    plane_arm: f64,
+    bank_rate: f64,
+    wet_port: f64,
+    waterplane: f64,
 ) {
     let out = unsafe { &mut *core::ptr::addr_of_mut!(OUT) };
     let rail = V::load(out, 0);
@@ -538,15 +609,58 @@ pub extern "C" fn physics_step(
     // The split patch already includes immersion at each rail (heave.js).
     if !split { response.planing *= depth / (0.012 + depth); }
     let steady = response.buoyancy + response.planing;
-    let damping = 2. * sqrt(steady / depth.max(0.012)) + 5. * vn.abs();
+    // A grazing corner can intercept only its own stream of water.
+    // The old slam coefficient represents the nominal planing area.
+    // The steady lift already contains the displaced/planing fraction.
+    let entry = if split { (wet_area / planing_area(len)).min(1.) } else { 1. };
+    // A single immersed corner can displace water at zero mean draft.
+    // Only the sectional hydrostatic term has an actual tangent stiffness.
+    // Retain the effective depth scale for rider and dynamic pressure.
+    let stiffness = if split && waterplane >= 0. && volume > 0. {
+        let other = (response.buoyancy - response.hull_buoyancy).max(0.) + response.planing;
+        response.hull_buoyancy / volume * waterplane + other / depth.max(0.012)
+    } else { steady / depth.max(0.012) };
+    let damping = 2. * sqrt(stiffness) + 5. * vn.abs() * contact * entry;
     let wet = highest > keel && contact > 0.;
-    let normal = if wet {
-        (steady - vn * damping).max(0.)
+    let touch = if wet {
+        smooth((highest - keel) / 0.004)
     } else {
         0.
     };
-    let touch = if wet {
-        smooth((highest - keel) / 0.004)
+    let normal = if split && arm > 0. {
+        // Use the same two pressure stations as the hull table. Positive
+        // bank lowers the port station. The immersed rider stays centered.
+        // Allocate linear damping by steady load and quadratic impact by
+        // wetted beam. Preserve the symmetric translating calibration.
+        let beam = response.hull_buoyancy + response.planing;
+        let moment = volume_arm * response.hull_buoyancy + plane_arm * response.planing;
+        let port = (0.5 * (beam + moment / arm)).clamp(0., beam);
+        let body = (response.buoyancy - response.hull_buoyancy).max(0.);
+        let speed = arm * bank_rate;
+        let linear = if steady > 0. { 2. * sqrt(stiffness) / steady } else { 0. };
+        let impact = 5. * contact * entry;
+        let support = |w: f64, speed: f64, part: f64| {
+            touch * (w - speed * (linear * w + impact * part * speed.abs())).max(0.)
+        };
+        let left = support(port, vn - speed, wet_port);
+        let right = support(beam - port, vn + speed, 1. - wet_port);
+        let center = support(body, vn, 0.);
+        out[81] = left;
+        out[82] = right;
+        out[83] = center;
+        out[84] = arm * (left - right);
+        out[85] = (left + right) * arm;
+        out[86] = (left - touch * port) * (vn - speed)
+            + (right - touch * (beam - port)) * (vn + speed)
+            + (center - touch * body) * vn;
+        out[87] = touch * moment;
+        left + right + center
+    } else if wet {
+        // The half-hull support estimate uses the mean strip height.
+        // It can be nonzero at the instant a single rocker sample wets.
+        // Apply the same contact onset as tangential hull forces so a
+        // dry-to-wet transition cannot supply a finite normal impulse.
+        (steady - vn * damping).max(0.) * if split { touch } else { 1. }
     } else {
         0.
     };
@@ -558,8 +672,12 @@ pub extern "C" fn physics_step(
             .plus(thrust, touch)
             .plus(drag, touch);
     }
-    force = force.add(v(fx, fy, fz));
-    let alpha = touch * out[26] + yaw_moment / inertia(len);
+    // The fin can remain submerged as the rails leave the water.
+    // The hull terms already include touch times the fin load. Supply
+    // only the missing fraction, including its equal lever-arm moment.
+    let fin_only = V::load(out, 77).scale(1. - touch);
+    force = force.add(fin_only).add(v(fx, fy, fz));
+    let alpha = touch * out[26] + (1. - touch) * out[80] + yaw_moment / inertia(len);
     let p = v(px, py, pz);
     let initial = v(vx, vy, vz);
     let h = if finish != 0 { dt } else { 0.5 * dt };
@@ -586,7 +704,7 @@ pub extern "C" fn physics_step(
         // per unit mass. Equipment work is split by its source in the caller.
         out[59] = normal * avg.dot(normal_axis) * dt;
         out[60] = touch * avg.dot(rail) * dt;
-        out[61] = touch * avg.dot(lateral) * dt;
+        out[61] = (touch * avg.dot(lateral) + avg.dot(fin_only)) * dt;
         out[62] = touch * avg.dot(thrust) * dt;
         out[63] = touch * avg.dot(drag) * dt;
         out[64] = inertia(len) * alpha * (0.5 * (omega + angular)) * dt;

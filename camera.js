@@ -132,7 +132,7 @@ export function ridingCamera(camera,waterAt){
   let priorMode;
   const anchor=new T.Vector3(),aim=new T.Vector3();
   const inside=new T.Vector3();
-  let previous=null,tube=0,wall=0;
+  let previous=null,tube=0,wall=0,member=0;
   return function follow(s,mode,dt,p,windSide=s.wingSide){
     const wasSwell=watchingSwell;
     watchingSwell=s.open&&s.stage!=='preview'&&mode===(s.wing?4:3);
@@ -201,7 +201,9 @@ export function ridingCamera(camera,waterAt){
     const eyeZ=front?mix(4,3,over):mix(2.67,-.62,over);
     const targetZ=front?0:mix(1.18,.18,portrait);
     const targetY=mix(1.2,.45,over);
-    if(reset)anchor.copy(p);
+    // The new trough is a wavelength away, not a camera move.
+    if(reset||member!==s.series)anchor.copy(p);
+    member=s.series;
     anchor.lerp(p,1-Math.exp(-19*dt));
     previous=s;
     camera.fov=65+portrait*11+1.2*(s.trim||0);
@@ -480,5 +482,81 @@ export function ridingCamera(camera,waterAt){
     priorMode=mode;
     camera.updateProjectionMatrix();
     camera.lookAt(aim);
+  };
+}
+
+// A third-person boom can cut a curling sheet twice, even while both the
+// lens and the rider look dry. Test the rendered triangles after framing.
+// Withdraw along the rider ray to preserve the bearing and screen position.
+// Leave genuine cover close to the body to the normal transmission pass.
+export function clearSight(camera,limit){
+  const focus=new T.Vector3(),boom=new T.Vector3(),ray=new T.Vector3(),axis=new T.Vector3();
+  const rotation=new T.Quaternion();
+  const lift=followAxis(16,1.18);
+  let previous=null,lastMode=-1,fraction=1,elevation=0;
+  const probe=v=>limit(focus.x,focus.y,focus.z,v.x,v.y,v.z);
+  return (s,mode,dt,chest)=>{
+    const cut=previous!==s||lastMode!==mode;
+    previous=s;lastMode=mode;
+    // A released tow never sets caughtAt. Keep the last frame of a
+    // crash continuous, as it also seeds the separate wipeout camera.
+    const riding=s.caughtAt||(s.tow&&!s.driver);
+    if(s.open||s.wing||s.shoreward||mode===4||!riding){
+      fraction=1;elevation=lift(0,dt,true);return;
+    }
+    chest.localToWorld(focus.set(0,.26,0));
+    const eye=camera.position;
+    boom.subVectors(eye,focus);
+    const distance=boom.length();
+    let safe=probe(boom),target=0;
+    // A close boom can still sit inside the overturning sheet on the
+    // offshore slope. Try a higher ray before zooming below usable range.
+    // Only lift the chase on this crossing and during its chart return.
+    const crossing=s.backside||s.returnAt&&s.elapsed-s.returnAt<.64;
+    if(mode===1&&(crossing||elevation)){
+      axis.set(0,1,0).cross(boom).normalize();
+      // On a descending ridge the water can reach the lower part of
+      // the rider before the torso ray is obstructed. Start a small
+      // lift there so the lens has time to swing on the falling face.
+      if(crossing&&s.velocity?.y<0&&safe>=.99){
+        const low=limit(focus.x,focus.y-.55,focus.z,boom.x,boom.y+.55,boom.z);
+        target=.17*smooth((2.65-low*distance)/1.25);
+      }
+      if(crossing&&safe<1&&safe*distance<3.2){
+        // Look for the nearest ray that leaves room for the entire boom.
+        // The native ray shortcut for nearly transverse eyes cannot
+        // establish clearance. Skip those directions.
+        for(let i=1;i<=5;i++){
+          const angle=i*.14;
+          ray.copy(boom).applyAxisAngle(axis,-angle);
+          if(Math.abs(ray.x)<1.1)break;
+          if(probe(ray)>=.99){target=angle;break}
+        }
+      }
+      elevation=lift(target,dt,cut);
+      if(elevation>1e-4){
+        rotation.setFromAxisAngle(axis,-elevation);
+        boom.applyQuaternion(rotation);
+        eye.copy(focus).add(boom);
+        // Rotate the shot about the torso. A lookAt reset would shift
+        // the rider's position in frame and undo the existing aim lead.
+        camera.quaternion.premultiply(rotation);
+        safe=probe(boom);
+      }
+    }else{
+      elevation=lift(0,dt,true);
+    }
+    // Fast approach and damped return to avoid snapping back to the wide view.
+    const recovery=cut?1:1-(1-fraction)*Math.exp(-dt*4);
+    // Apply minimum range after damping, even when follow() moves closer.
+    const closest=Math.min(1,2.25/distance);
+    // A sheet can enter the line of sight at the rider end first.
+    // Limit the zoom rate in that case and accept brief real cover.
+    const approach=cut?0:fraction-2.7*dt;
+    fraction=Math.max(closest,approach,Math.min(safe,recovery));
+    if(fraction>.999){fraction=1;return}
+    eye.lerp(focus,1-fraction);
+    camera.fov+=16*(1-fraction);
+    camera.updateProjectionMatrix();
   };
 }

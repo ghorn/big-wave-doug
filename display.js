@@ -1,18 +1,20 @@
+import {contactSpray} from './entry-splash.js';
 import {bankAngle} from './contact.js';
 import {breeze} from './breeze.js';
 import {velocityField} from './velocity-field.js';
 import {transmissionView} from './transmission.js';
 import {drinkPose} from './refreshment.js';
-import {begin,end} from './native.js';
+import {begin,end,wasm} from './native.js';
 import {makeFlock} from './flock.js';
 import {sceneLight} from './daylight.js';
 import {gearArt} from './gear-art.js';
 import {offshore} from './offshore.js';
 import {seaSample} from './conditions.js';
 import {traffic} from './traffic.js';
+import {adjacentRides} from './adjacent-rides.js';
 import {rearPoint} from './rear.js';
 import {activeBreak,waveSpeed} from './breaks.js';
-import {frameResult,ridingCamera} from './camera.js';
+import {frameResult,ridingCamera,clearSight} from './camera.js';
 import * as T from './vendor/three.module.min.js';
 import {makeSea,surface} from './sea.js';
 import {profile,slopeAt,section,smooth} from './shape.js';
@@ -20,6 +22,7 @@ import {clamp,mix} from './math.js';
 import {paintCoast} from './coast.js';
 import {deckAxis} from './balance.js';
 import {frame} from './dynamics.js';
+import {designKey} from './design.js';
 import {createDoug,tropicalSite} from './surfer.js';
 import {makeSpraySystem,seabirds} from './spray.js';
 import {makeReef} from './reef.js';
@@ -87,7 +90,13 @@ export function poseRider(s,doug,stance){
   // line leaves it, blend to the actual heave trajectory to avoid
   // towing the rider through the lip with the moving art mesh.
   if(!s.open&&!s.backside&&!s.kick&&s.position){
-    const release=s.pastEdge>0?1:s.stage==='ride'&&(s.caughtAt||s.wing||s.tow)?smooth((s.a-1.48)/.55)*smooth(s.velocity.y/2):0;
+    // In free flight the chart can be metres away sideways as well as
+    // vertically. Stay with the physical keel through descent and rejoin
+    // the local ripple surface only as the gap closes.
+    const air=smooth((s.gap-.04)/.5);
+    const ascent=s.stage==='ride'&&(s.caughtAt||s.wing||s.tow)?smooth((s.a-1.48)/.55)*smooth(s.velocity.y/2):0;
+    const release=s.pastEdge>0?1:Math.max(air,ascent);
+    group.position.x=(s.position.x-s.travel)*air;
     group.position.y=mix(group.position.y,s.position.y,release);
     group.position.z=mix(group.position.z,s.position.z-waveSpeed()*(s.elapsed-(s.lead||0))+r.rz+r.shift,release);
   }
@@ -115,7 +124,9 @@ export function poseRider(s,doug,stance){
   // Foil trim shifts pressure fore/aft. Vertical travel comes from the
   // same leg stroke that loads the board, including with the wing flagged.
   const legExtension=s.foil&&s.stand?s.legExtension:0;
-  doug.update({t:s.t,lean:s.lean,balance,brace:Math.max(brace,reach),trim,stance,legExtension,
+  doug.update({t:s.t+(s.waveOffset||0),lean:s.lean,balance,brace:Math.max(brace,reach),trim,stance,legExtension,
+    ...(s.tractionLimit!==undefined&&{footX:s.soleFore,footZ:s.soleLeft*s.handedness}),
+    armSweep:(s.armSweep||0)*s.handedness*s.stand,
     twist:(s.airTwist||0)*s.handedness*s.stand,separation,crouch:.54+preload+flex-.19*reach-.09*(s.foil?0:trim)+.18*Math.abs(Math.asin(Math.sin(s.turn))),
     roll,pitch,stand:s.stand,grab:s.grab,sip:s.sip,glass:s.float?drinkPose(s,group):null,brake:s.brake,effort:s.effort,stroke:s.stroke,riding:s.stage==='preview'||(s.body?s.gliding:!!s.caughtAt),turnInput:s.edge||s.hand||0});
   return p;
@@ -138,7 +149,7 @@ export function display(canvas) {
   const surfGroup=new T.Group(),bayGroup=new T.Group();
   scene.add(surfGroup,bayGroup);
   let bay;
-  const sea=makeSea(surfGroup,land);
+  const sea=makeSea(surfGroup,land,renderer);
   function fieldLayer(kind){
     let layer,enabled=false,options;
     return {
@@ -163,26 +174,33 @@ export function display(canvas) {
     currentField.draw(s,p);
   }
   const lineup=traffic(surfGroup,sea.mesh);
+  const adjacent=adjacentRides(surfGroup,new URLSearchParams(location.search).get('lineupRides'),sea.waterAt,()=>canvas.height);
+  const impactSpray=contactSpray(surfGroup);
   const spray=makeSpraySystem(surfGroup,sea.uniforms),birds=seabirds(surfGroup);
   const gear=gearArt(scene,sea.mesh),windTracers=breeze(scene);
   const riders=[[],[]];
   let doug;
-  function select(index){
+  function select(index,design=null){
     if(doug)scene.remove(doug.group);
-    const tropical=tropicalSite(activeBreak());
-    doug=(riders[+tropical][index]??=createDoug(T,index,tropical));
+    const tropical=tropicalSite(activeBreak()),cache=riders[+tropical];
+    const key=designKey(design);
+    if(cache[index]?.key!==key){
+      cache[index]?.model.dispose();
+      cache[index]={key,model:createDoug(T,index,tropical,design)};
+    }
+    doug=cache[index].model;
     scene.add(doug.group);
   }
   select(3);
   const light=sceneLight(scene),flock=makeFlock(bayGroup);
   const reef=makeReef(T);
   function ocean(s,p,hull=null) {
+    impactSpray(hull||s.body&&!s.end?s:null);
     light(s);
     // Once the board separates during a wipeout it has no shared draft.
     const {submerged}=doug.rig, depth=s.sink||0;
     submerged.visible=!s.body&&depth>0&&!!hull;
     submerged.material.uniforms.draft.value=depth;
-    if(!hull)gear.hide(s);
     windTracers(s,p,hull);
     bayGroup.visible=s.open;surfGroup.visible=!s.open;
     if(s.open){
@@ -191,19 +209,21 @@ export function display(canvas) {
       bay.update(s,p);
       end('water.open',start);
       flock.update(s);
-      if(!hull)updateFlow(s,p);
+      if(!hull){gear.hide(s);updateFlow(s,p)}
       return;
     }
     const waves=begin();
     sea.update(s,p,s.body?null:hull);
     end('water.break',waves);
     const sprayStart=begin();
-    spray.update(s,canvas.height);
+    spray.update(s,canvas.height,canvas.width);
     end('spray.update',sprayStart);
     birds(s);
-    if(!hull){lineup(s,p,camera,canvas.height);updateFlow(s,p)}
+    if(!hull){gear.hide(s);lineup(s,p,camera,canvas.height);adjacent?.(s,p,camera);updateFlow(s,p)}
   }
   const transmit=transmissionView(renderer,scene,sea);
+  const deck=new T.Vector3();
+  const clear=clearSight(camera,wasm.sea_boom);
   const follow=ridingCamera(camera,sea.waterAt);
   function draw(s,mode,dt,title=null) {
     // Convert the wave-local view to shore coordinates once. This
@@ -219,10 +239,16 @@ export function display(canvas) {
     if(title)title.frame(camera,s,mode,dt,doug,stance?.side);
     else{
       if(camera.view?.enabled)camera.clearViewOffset();
-      follow(s,mode,dt,p,stance?.side);
+      // For an ordinary heave bounce the wave contact can be several
+      // metres behind the deck even though no kick-out was triggered.
+      const airborne=!s.open&&!s.foil&&!s.kick&&!s.backside&&s.gap>.04;
+      const tracking=airborne?deck.copy(p).lerp(doug.group.position,smooth((s.gap-.04)/.5)):p;
+      follow(s,mode,dt,tracking,stance?.side);
+      clear(s,mode,dt,doug.rig.chest);
       if(s.end==='rest'||s.end==='late')frameResult(camera,s.handedness);
     }
     if(!s.open)lineup(s,p,camera,canvas.height);
+    adjacent?.(s,p,camera);
     updateFlow(s,p);
     transmit(camera,doug.rig,s);
     const submit=begin();

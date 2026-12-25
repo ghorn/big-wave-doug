@@ -6,6 +6,8 @@ mod eddies;
 mod fragments;
 mod math;
 mod open;
+mod gate;
+mod canyon;
 mod shape;
 mod wake;
 

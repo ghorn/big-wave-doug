@@ -5,8 +5,9 @@ import {activeBreak,waveSpeed} from './breaks.js';
 import {disturbance} from './eddies.js';
 import {Vector3} from './vendor/three.module.min.js';
 import {mass,density,g,weightTransfer,physics,riderMode} from './draft.js';
-import {smooth,section,runAt,runout,jetTime,jetPacket,jetInverse,jetRun,backScale,backHeight,flatWater} from './shape.js';
-import {roller,contactEdge} from './plunge.js';
+import {smooth,section,runAt,runout,jetTime,jetPacket,jetInverse,jetRun,backScale,rounded,crownTangent,rootBend,backHeight,flatWater} from './shape.js';
+import {roller,contactEdge,plunge} from './plunge.js';
+import {carryJet} from './detached.js';
 import {rearScale,reach} from './rear.js';
 import {seaSample} from './conditions.js';
 import {swell} from './swell.js';
@@ -37,13 +38,30 @@ function surfaceAt(x,a,t,r){
   // Continue the carrier into the same ballistic jet as the visible
   // surface. Round only its junction with the incoming face. A short
   // vertical tangent keeps the chart regular where the lip changes sign.
-  const seam=smooth(bend/.65);
-  const z=b<0?runout(b,r):
+  const seam=smooth(bend/rootBend);
+  let z=b<0?runout(b,r):
     -runAt(b,r)+(1-seam)*lip*bend/(1+.8*bend)+seam*jetRun(r,bend);
-  const ridge=r.spillAge!=null?0:2.6*Math.exp(-((lip/3.5)**2));
+  // Only a folding chart needs the extra vertical tangent. Extending
+  // it onto the rounded shoulder used to leave a step down to the
+  // rear surface right at the crown.
+  const ridge=crownTangent(r,lip);
   const rim=(1-seam)*ridge*(max(0,b-2.5)**2/(2*(PI-2.5))+bend);
-  const curl=.58*bend*bend*(1-(1-seam)*Math.exp(-((lip/4)**2)));
-  return V(x,b<0?flatWater(z,r):r.h*(1-cos(b)-curl)+rim,waveSpeed()*t+z);
+  const curlFactor=Math.exp(-((lip/4)**2));
+  const curl=.58*bend*bend*(1-(1-seam)*curlFactor);
+  let y=b<0?flatWater(z,r):r.h*(1-cos(b)-curl)+rim;
+  // Match the two one-sided curvatures at the attached/jet join.
+  // This bump holds both position and tangent at the apex, and vanishes
+  // through second order well inside the existing ballistic blend.
+  const band=rootBend/8;
+  if(bend>0&&bend<band&&r.edge>PI){
+    const feather=.5*bend*bend*(1-bend/band)**3*smooth((r.edge-PI)/band);
+    const span=PI-2.5;
+    const attachedY=-r.h+ridge/span;
+    const flyingY=-1.16*r.h*(1-curlFactor)-3*ridge*span/rootBend**2;
+    y+=feather*(attachedY-flyingY);
+    z+=feather*(1.6*lip-2*r.bowl);
+  }
+  return V(x,y,waveSpeed()*t+z);
 }
 
 // Estimate accessible liquid mass under a planing footprint by conserving
@@ -133,7 +151,7 @@ export function flow(q,f){
   // for this sample, so rapid set-height changes remain approximate.
   const r=section(0,swell(q.t,q.x),true,false,loadProbe);
   const projected=f.A.length()/jetTime(r);
-  return current+(projected-current)*smooth((q.a-PI)/.65);
+  return current+(projected-current)*smooth((q.a-PI)/rootBend);
 }
 
 // Effective gravity for displacement is the pressure gradient of the
@@ -162,11 +180,13 @@ function readLift(){
 // Test tanks may prescribe a uniform stream, bypassing the eddy field.
 // Shared by the hull and the surface-flow inspector. A water probe
 // must not evaluate rider loads or write the WASM force buffer.
-export function sampleWater(s,q,f,uniform){
+// The inspector sees the field at a point. The hull also averages small
+// eddies over its footprint and estimates the finite available mass.
+export function sampleWater(s,q,f,uniform,point=false){
   let stream=uniform??(s.backside?-f.T.dot(f.up):flow(q,f));
   const {T,line,up}=f;
   const wave=s.open?null:swell(q.t,q.x);
-  const eddy=uniform!=null||s.backside||s.open?{u:0,v:0}:disturbance(q.t,wave.pocket,q.a,s.board.length||2.3,wave.developed);
+  const eddy=uniform!=null||s.backside||s.open?{u:0,v:0}:disturbance(q.t,wave.pocket,q.a,point?0:s.board.length||2.3,wave.developed);
   // A plunging roller entrains water shoreward and sheds lateral
   // eddies. The turbulence and aeration use the same moving boundary
   // as the visible front. This velocity affects forces through slip.
@@ -176,17 +196,18 @@ export function sampleWater(s,q,f,uniform){
     eddy.v-=s.foam*(5.3+1.52*sin(.66*X+5.28*phase));
   }
   const r=s.open?null:section(0,wave,true,false,loadProbe);
+  if(carryJet&&r&&r.spillAge==null&&r.edge>PI)r.edge=plunge(wave).attached(r);
   if(!s.open&&!s.backside&&!s.shoreward&&uniform==null){
     // Positive Z moves toward shore. The tangent basis points uphill.
     const bore=roller(wave,q.a,r);
     eddy.u+=bore.u;
     eddy.v-=bore.w;
   }
-  const board=s.board,length=board.length||2.3;
-  const edge=s.open||s.backside?Infinity:q.a>3.65?contactEdge(r,wave):r.edge;
+  const board=s.board,length=point?0:board.length||2.3;
+  const edge=s.open||s.backside?Infinity:q.a>3.65?contactEdge(r,wave,true):r.edge;
   let contact=1;
   if(!s.open&&!s.shoreward){
-    const throwLength=jetRun(r,r.edge-PI);
+    const drift=2.85*smooth((q.t-2.1)/3)-1.65;
     if(s.backside){
       const d=reach(r,(PI-q.a)*rearScale),along=max(0,-d);
       const flight=jetInverse(r,along);
@@ -195,42 +216,72 @@ export function sampleWater(s,q,f,uniform){
       // The pitched jet accelerates on the *projecting* side. Do not
       // advect the whole offshore shoulder with the falling sheet.
       if(uniform==null){
-        const drift=2.85*smooth((q.t-2.1)/3)-1.65;
-        const span=max(0,backScale(r));
-        const root=drift*smooth(span/length)*Math.exp(-max(0,d)/max(length,span));
-        const jet=waveSpeed()+jetPacket(r,flight).speed;
-        const entrain=smooth(along/(.39*length))*smooth(throwLength/(.39*length));
-        stream+=f.up.z*(root+(jet-root)*entrain);
+        const span=backScale(r);
+        if(r.edge<=PI){
+          if(span>0)stream+=drift*rounded(r)*Math.exp(-max(0,d)/span)*up.z;
+        }else{
+          // The casting lip has a negative backScale and no rounded
+          // drift. Bring the launch point toward the phase speed as
+          // the root opens. Fade that inflow offshore over the root
+          // run. The width is a closure, not a measured shear length.
+          const exposed=smooth((r.edge-PI)/rootBend);
+          const width=jetRun(r,rootBend);
+          const c=waveSpeed();
+          const launch=c*exposed*smooth(1-max(0,d)/max(.001,width));
+          // Project onto the outer carrier. It already supplies the
+          // normal motion. Beyond the blend, the water retains both
+          // components of the parcel's velocity along the tangent.
+          const free=smooth(flight/rootBend);
+          const parcel=jetPacket(r,flight);
+          stream+=up.z*launch+free*(up.z*(c+parcel.speed-launch)+up.y*parcel.vy);
+        }
       }
-      contact=sheetContact(PI+flight,r,length,board.kg||mass);
+      if(!point)contact=sheetContact(PI+flight,r,length,board.kg||mass);
     }else{
-      // A continuous shoulder has no free edge. Only a projected sheet
-      // loses wetted area as the nose sweeps past its physical end.
-      const patch=.39*length;
-      const fraction=min(1,max(0,(edge-q.a)*f.A.length()/patch));
-      // When the radius at the crown is smaller than a loaded
-      // half-patch, the keel bridges it even before the lip throws.
-      const radius=max(0,backScale(r))**2/max(.01,r.h);
-      const exposed=1-smooth(radius/patch)*(1-smooth(throwLength/patch));
-      contact=sheetContact(q.a,r,length,board.kg||mass)*(1-exposed*(1-fraction));
+      // At the rounded crown both coordinate systems see the same
+      // shoreward flow. Remove the chart's changing horizontal speed
+      // before adding the orbital drift used by the rear surface.
+      if(uniform==null&&q.a>2.5){
+        const w=smooth((q.a-2.5)/(PI-2.5))*rounded(r);
+        stream+=w*(-T.dot(up)+drift*up.z-stream);
+        eddy.u*=1-w;eddy.v*=1-w;
+      }
+      if(point){
+        contact=+(q.a<=edge);
+      }else{
+        // A continuous shoulder has no free edge. Only a projected sheet
+        // loses wetted area as the nose sweeps past its physical end.
+        const throwLength=jetRun(r,r.edge-PI);
+        const patch=.39*length;
+        const fraction=min(1,max(0,(edge-q.a)*f.A.length()/patch));
+        // When the radius at the crown is smaller than a loaded
+        // half-patch, the keel bridges it even before the lip throws.
+        const radius=max(0,backScale(r))**2/max(.01,r.h);
+        const exposed=1-smooth(radius/patch)*(1-smooth(throwLength/patch));
+        contact=sheetContact(q.a,r,length,board.kg||mass)*(1-exposed*(1-fraction));
+      }
     }
   }
   const water=f.water??sum(T,up,stream+eddy.v).addScaledVector(line,eddy.u);
   return {water,eddy,stream,edge,contact};
 }
 
-export function forces(s,q,f,uniform,compact=false){
+/** @param {{port:number, center:number, starboard:number, advance:number, offset?:number,
+ * portShift?:number, centerShift?:number, starboardShift?:number}} [fins] */
+export function forces(s,q,f,uniform=undefined,compact=false,finWet=-1,fins){
   const {water,eddy,stream,edge,contact}=sampleWater(s,q,f,uniform);
   const {v,line,up,load}=f;
   const prone=s.stage==='paddle'||s.stage==='prone', board=s.board;
   const length=board.length||2.3;
   const relative=v.clone().sub(water);
   const heading=q.turn??s.turn,omega=q.angular??s.angular;
-  const start=begin();
+  const start=begin(),finScale=board.fins?.factor??1;
   wasm.physics_forces(riderMode(s),+prone,+!!s.legacy,weightTransfer(s),length,board.kg||mass,
     board.turn,board.drag,board.paddle,s.stand,s.edge,s.trim||0,s.effort,s.stroke,s.hand,s.grab,
     s.brake||0,s.foam,s.reserve||0,s.freeboard,s.buoyancy,s.displacement,s.sheet||0,load,contact,
-    heading,omega,relative.x,relative.y,relative.z,line.x,line.y,line.z,up.x,up.y,up.z);
+    heading,omega,relative.x,relative.y,relative.z,line.x,line.y,line.z,up.x,up.y,up.z,finWet*finScale,
+    fins?.advance??0, (fins?.port??0)*finScale, (fins?.center??0)*finScale, (fins?.starboard??0)*finScale,
+    fins?.offset??0,fins?.portShift??0,fins?.centerShift??0,fins?.starboardShift??0);
   end('physics.forces',start);
   // The heave solver consumes force vectors in place. The diagnostic and
   // constrained paths need their own copies across successive samples.

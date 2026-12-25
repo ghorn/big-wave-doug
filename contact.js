@@ -21,9 +21,13 @@ export function stepContact(s,dt,normalAccel,handAccel,t){
   const kg=s.board.kg||mass;
   wasm.deck_contact(dt,normalAccel,handAccel,boardMass(s)/kg,
     s.negativeTime,s.footGap,s.footSpeed,s.replant,s.replantRate);
-  s.deckG=physics[70];s.negativeTime=physics[71];
   s.footGap=physics[72];s.footSpeed=physics[73];
   s.replant=physics[74];s.replantRate=physics[75];
+  recordDemand(s,physics[70],physics[71],t);
+}
+
+export function recordDemand(s,demand,time,t){
+  s.deckG=demand;s.negativeTime=time;
   s.negativePeak=s.negativeTime?Math.min(s.negativePeak,s.deckG):0;
   if(s.negativeTime+1e-10>=grace){
     s.end='separated';
@@ -40,5 +44,6 @@ export function deckContact(s,w,across,dt){
   const x=-Math.sin(pitch),y=Math.sin(bank)*Math.cos(pitch),z=Math.cos(bank)*Math.cos(pitch);
   const dot=v=>z*f.n.dot(v)+y*across.dot(v)+(x?x*e.nose.dot(v):0);
   const up=z*f.n.y+y*across.y+(x?x*e.nose.y:0);
-  stepContact(s,dt,dot(force)+g*up,e?dot(e.wing)+dot(e.towForce):0,q.t+(s.lead||0)+dt*.5);
+  const onBody=(w.air?dot(w.air.load):0)+(e?dot(e.wing)+dot(e.towForce):0)+(w.jet?w.jet.body*dot(w.jet.force):0);
+  stepContact(s,dt,dot(force)+g*up,onBody,q.t+(s.lead||0)+dt*.5);
 }

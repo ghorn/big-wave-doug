@@ -2,7 +2,7 @@
 import * as T from './vendor/three.module.min.js';
 import {seaHeight} from './conditions.js';
 const limit=T.MathUtils.clamp;
-export function titleCamera(canvas,enabled){
+export function titleCamera(canvas,enabled,review=false){
   const launch=document.querySelector('.launch'),brand=document.querySelector('.brand');
   const nav=document.querySelector('nav'),keys=document.querySelector('.controls');
   let area,azimuth=0,elevation=0,zoom=1,panX=0,panY=0,lastAngle,lo=-Infinity,hi=Infinity;
@@ -83,7 +83,28 @@ export function titleCamera(canvas,enabled){
   const pivot=new T.Vector3(),box=new T.Box3(),part=new T.Box3();
   const vp=new T.Matrix4(),clip=new T.Matrix4();
   let hand=1,baseTilt=.15;
+  // The replay has no title card to avoid. The user can inspect any side
+  // of a wave, including the back, without changing the regular chase rig.
+  function orbit(camera,focus,mirror){
+    hand=mirror;
+    const range=7/zoom;
+    camera.clearViewOffset();
+    camera.fov=56;
+    camera.updateProjectionMatrix();
+    pivot.copy(focus);
+    camera.position.setFromSphericalCoords(range,Math.PI/2-baseTilt-elevation,.79+azimuth).add(pivot);
+    camera.lookAt(pivot);
+    const unit=range/Math.max(1,innerHeight);
+    camera.translateX(-panX*hand*unit);
+    camera.translateY(panY*unit-.062*range);
+    camera.updateMatrixWorld();
+  }
   function frame(camera,s,mode,dt,doug,wingSide){
+    if(review){
+      pivot.copy(doug.group.position);
+      pivot.y+=s.stand?.69:.26;
+      return orbit(camera,pivot,s.handedness);
+    }
     const w=innerWidth,h=innerHeight;
     const safe=area??=space(w,h);
     const wide=mode===0;
@@ -146,5 +167,5 @@ export function titleCamera(canvas,enabled){
     camera.setViewOffset(w,h,w*(.5+.25*(max.x+min.x))-(w/2+hand*(x-w/2))/k,
       h*(.5-.25*(max.y+min.y))-y/k,w/k,h/k);
   }
-  return {frame,cancel,reset};
+  return {frame,cancel,reset,orbit};
 }

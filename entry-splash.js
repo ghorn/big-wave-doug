@@ -1,3 +1,5 @@
+import {waveSpeed} from './breaks.js';
+import {section} from './shape.js';
 import {seededRandom} from './random.js';
 import * as T from './vendor/three.module.min.js';
 
@@ -144,5 +146,34 @@ export function entrySplash(scene){
     scene.remove(points);
     geometry.dispose();material.dispose();
   }
-  return {emit,advance,draw,clear,get count(){return count}};
+  return {emit,advance,draw,clear,hide(){points.visible=false},get count(){return count}};
+}
+
+// Reuse the water-entry spray model at the moving point of jet impact.
+// Particles travel in shore coordinates, independent of rider slowdown.
+export function contactSpray(scene){
+  const shift=new T.Vector3();
+  let cloud,last,source;
+  return s=>{
+    if(!s||source!==s.jetSpray||s.elapsed<last){
+      cloud?.clear();cloud=null;
+      source=s?.jetSpray;
+      last=-Infinity;
+    }
+    if(!source||last===s.elapsed)return;
+    for(const event of source){
+      if(event.t<=last)continue;
+      if(cloud)cloud.advance(event.t-last);
+      else cloud=entrySplash(scene);
+      cloud.emit(event.position,event.direction,event.current,event.relative,event.impulse,.14);
+      last=event.t;
+    }
+    if(!cloud)return;
+    cloud.advance(s.elapsed-last);
+    last=s.elapsed;
+    const r=section(0,s,false,true);
+    shift.set(s.travel,0,waveSpeed()*(s.elapsed-s.lead)-r.rz-r.shift);
+    cloud.draw(shift);
+    if(!cloud.count&&s.elapsed-source.at(-1).t>1){cloud.clear();cloud=null}
+  };
 }

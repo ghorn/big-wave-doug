@@ -32,6 +32,10 @@ export function trackLoad(s,normal,forceWithoutSupport,gravity,dt,axis){
 export function deckAxis(group,world){
   const axis=world.clone().applyQuaternion(group.quaternion.clone().invert());
   axis.z*=group.scale.z;
+  return limitDeckLean(axis);
+}
+
+export function limitDeckLean(axis){
   const radial=Math.hypot(axis.x,axis.z);
   if(radial<1e-7)return axis.set(0,1,0);
   // Limit extreme tilts relative to the deck, particularly under the lip.

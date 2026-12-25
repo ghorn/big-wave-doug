@@ -5,6 +5,9 @@ import {geometry,sheetVelocity,sampleWater} from './dynamics.js';
 import {rearPoint} from './rear.js';
 import {density,g,mass,balanceHeight,tailShare} from './draft.js';
 import {wasm,begin,end} from './native.js';
+import {readPitchBudget,readWaterBudget} from './foil-budget.js';
+import {openFoilTipDepth} from './foil-tip.js';
+import {designValue,stockDesign} from './design.js';
 const out=new Float64Array(wasm.memory.buffer,wasm.foil_ptr(),32);
 function shape(index){
   wasm.foil_shape(index);
@@ -17,27 +20,61 @@ export function polar(section,angle,aspect=section.span**2/section.area){
   wasm.foil_polar(section.camber,section.cd0,section.cm,section.stall,angle,aspect);
   return polarAt(0);
 }
-const a1=sections.front.area*polar(sections.front,.1-sections.front.camber).cl*10;
-const a2=sections.tail.area*polar(sections.tail,.1).cl*10;
-// Reference maximum lift area, derived once from the two 360° section
-// polars. Also scales leg travel continuously, never a takeoff or fall condition.
-const peakLiftArea=(()=>{
+// Reference lift slopes drive the inverse-lift attitude request. The
+// maximum supported lift sets the displayed stall speed and leg authority.
+function liftProfile(front,setting){
+  const a1=front.area*polar(front,.1-front.camber).cl*10;
+  const a2=sections.tail.area*polar(sections.tail,.1).cl*10;
   let peak=0;
   for(let i=0;i<=300;i++){
     const a=i*Math.PI/1800;
-    peak=Math.max(peak,sections.front.area*polar(sections.front,a).cl+
-      sections.tail.area*polar(sections.tail,a-.026).cl);
+    peak=Math.max(peak,front.area*polar(front,a).cl+
+      sections.tail.area*polar(sections.tail,a-setting).cl);
   }
-  return peak;
-})();
-export function hydro(s,q,b,f,velocity,keel,nose,across,rig){
+  return {a1,a2,peak};
+}
+function clearSolver(front,mast,setting){
+  /** @type {typeof wasm.foil_hydro} */
+  const solve=(...args)=>wasm.foil_hydro_clear_span(...args,front.area,front.span,front.chord,mast,setting);
+  return solve;
+}
+const stock={...liftProfile(sections.front,.026),mast:.85,span:sections.front.span,solve:wasm.foil_hydro,
+  clear:clearSolver(sections.front,.85,.026)};
+// Design objects are immutable. Share the prepared polar and geometry
+// between the committed rider, forecasts and replay checkpoints.
+const profiles=new WeakMap();
+function customProfile(design){
+  let profile=profiles.get(design);
+  if(profile)return profile;
+  const frontArea=designValue(design,'frontArea'),aspect=designValue(design,'aspect');
+  const tailAngle=designValue(design,'tailAngle'),mast=designValue(design,'mast')/100;
+  const stockFront=frontArea===stockDesign.frontArea&&aspect===stockDesign.aspect;
+  if(stockFront&&tailAngle===stockDesign.tailAngle&&mast===stock.mast){
+    profiles.set(design,stock);
+    return stock;
+  }
+  const area=frontArea/10000,span=Math.sqrt(area*aspect);
+  const front=stockFront?sections.front:{...sections.front,area,span,
+    chord:sections.front.chord*((area/span)/(sections.front.area/sections.front.span))};
+  const setting=tailAngle===stockDesign.tailAngle ? .026 : -tailAngle*Math.PI/180;
+  /** @type {typeof wasm.foil_hydro} */
+  const solve=(...args)=>wasm.foil_hydro_custom(...args,front.area,front.span,front.chord,mast,setting);
+  profile={...liftProfile(front,setting),mast,span:front.span,solve,clear:clearSolver(front,mast,setting)};
+  profiles.set(design,profile);
+  return profile;
+}
+export function hydro(s,q,b,f,velocity,keel,nose,across,rig,resolveWing=undefined){
   const start=begin(),n=f.n,bank=s.foilBank||0;
+  const design=s.board?.design;
+  const profile=design&&typeof design==='object'?customProfile(design):stock;
+  const {mast:mastHeight,a1,a2,peak,span}=profile;
+  const solve=s.open&&s.clearSpan===true?profile.clear:profile.solve;
   const slope=Math.asin(Math.min(1,Math.max(-1,nose.y)));
   // Retain pitch relative to the horizon when the water underneath
   // changes angle. The section calculation uses the local water frame.
   const attitude=(s.foilAttitude??slope)-slope;
   const shift=-.1*s.trim*s.stand,cos=Math.cos(bank),sin=Math.sin(bank);
-  const depth=.85*cos-keel;
+  const mastX=shift-.299,depth=mastHeight*cos-keel-mastX*Math.sin(attitude);
   // For the location probe only, use the last solved bank and the
   // center of the wetted mast. Loads and rotational velocity use this
   // step's bank and iterate to the mast pressure center in Rust.
@@ -66,22 +103,46 @@ export function hydro(s,q,b,f,velocity,keel,nose,across,rig){
     return flow.contact*(1-.56*s.foam);
   }
   const v=velocity.clone(),tail=velocity.clone(),mast=velocity.clone();
-  const wet=station(v,shift+.02,.85);
-  const aftWet=station(tail,shift-.755,.85);
-  const mastWet=station(mast,shift-.299,.85-.5*Math.max(0,Math.min(.85,depth/cos)));
+  const wet=station(v,shift+.02,mastHeight);
+  const aftWet=station(tail,shift-.755,mastHeight);
+  const mastWet=station(mast,mastX,mastHeight-.5*Math.max(0,Math.min(mastHeight,depth/cos)));
   tail.sub(v);mast.sub(v);
   const forward=v.dot(nose),k=.5*density/(s.board?.kg||mass);
-  wasm.foil_hydro(k,forward,v.dot(across),v.dot(n),q.angular,
+  const inspect=s.inspectFluidBudget&&!s.forecast;
+  const pitchProbe=s.inspectPumpWork&&!s.forecast;
+  const inspectNative=inspect||pitchProbe;
+  const air=q.foilAir??(s.ventilation||0);
+  const evaluate=(centerOnly=false)=>solve(k,forward,v.dot(across),v.dot(n),q.angular,
     rig.wing.dot(across),s.edge,s.trim,s.stand,keel,wet,g*n.y,
-    rig.wing.dot(n),rig.towForce.dot(n),g,tailShare(s.trim*s.stand)/tailShare(0),a1,a2,attitude,s.foilPitchRate||0,s.ventilation||0,s.trimSolution?.pitchError||0,Math.atan2(across.y,n.y),s.pumpTrim||0,
+    rig.wing.dot(n),rig.towForce.dot(n),g,tailShare(s.trim*s.stand)/tailShare(0),a1,a2,attitude,s.foilPitchRate||0,air,s.trimSolution?.pitchError||0,Math.atan2(across.y,n.y),s.pumpTrim||0,
     tail.dot(nose),tail.dot(across),tail.dot(n),aftWet,
-    mast.dot(nose),mast.dot(across),mast.dot(n),mastWet);
+    mast.dot(nose),mast.dot(across),mast.dot(n),mastWet,centerOnly);
+  // Resolve the old control-model pressure arms from its center-flow
+  // load before applying yaw transport. Both passes share the same water.
+  if(resolveWing){
+    evaluate(true);
+    resolveWing(out[3],forward);
+  }
+  if(inspectNative)wasm.foil_budget_enable(true);
+  evaluate();
+  if(inspectNative)wasm.foil_budget_enable(false);
   const support=Math.max(0,g-rig.wing.y-rig.towForce.y);
-  const stall=Math.sqrt(support/(k*peakLiftArea*Math.max(.2,Math.cos(out[6])*n.y+Math.sin(out[6])*across.y)));
+  const stall=Math.sqrt(support/(k*peak*Math.max(.2,Math.cos(out[6])*n.y+Math.sin(out[6])*across.y)));
   const foil=nose.clone().multiplyScalar(out[0]).addScaledVector(across,out[1]).addScaledVector(n,out[2]);
   const sections={main:polarAt(12),stabilizer:polarAt(16),mast:polarAt(20)};
+  // The current bank and chord depth come from this solve, rather than
+  // the previous bank used to seed the center-flow station locations.
+  let airRate=out[26],frontCover;
+  if(s.open&&q.weather&&f.p&&out[27]>0){
+    frontCover=openFoilTipDepth(f,nose,across,q.t,s.weather,out[6],shift+.02,out[8],span,mastHeight);
+    airRate=wasm.foil_air_rate(frontCover,out[27],air);
+  }
   end('physics.hydrofoil',start);
-  return {foil,foilRelative:v,forward,stall,slope,accel:out[25],airRate:out[26],center:out[3],foilWet:out[4],fin:out[5],lift:out[2],bank:out[6],pitch:out[7],
+  const foilAir={
+    tip:frontCover??(out[8]-.5*span*Math.abs(Math.sin(out[6]))),forward:out[27]
+  };
+  return {foilAir,...s.inspectClearance&&!s.forecast&&{frontCover},...pitchProbe&&{pitchBudget:readPitchBudget()},...inspect&&{waterBudget:readWaterBudget(velocity,nose,across,n,out[6],
+    q.angular,s.foilPitchRate||0)},foil,foilRelative:v,forward,stall,slope,accel:out[25],airRate,center:out[3],foilWet:out[4],fin:out[5],lift:out[2],bank:out[6],pitch:out[7],
     aoa:sections.main.alpha,foilDepth:out[8],foilMoment:out[9],roll:out[10],pitchMoment:out[11],sections,leeway:out[24]};
 }
 export function equilibrium(e,n,force,gravity,s,dt){

@@ -15,6 +15,13 @@ const ORIGIN: f64 = (SIZE - 1) as f64 / 2.;
 const N: usize = 384;
 static mut DATA: [[u8; 4]; TEXELS] = [[0; 4]; TEXELS];
 static mut WEIGHT: [f32; TEXELS] = [0.; TEXELS];
+// Same compact wave packets for the browser rasterizer. One instance
+// per surviving release. See wake-atlas.js for the six vec4 attributes.
+static mut PACKETS: [[f32; 24]; N] = [[0.; 24]; N];
+#[no_mangle]
+pub extern "C" fn wake_packets() -> *mut f32 {
+    core::ptr::addr_of_mut!(PACKETS).cast()
+}
 static mut RELEASES: [[f64; 22]; N] = [[0.; 22]; N];
 // First 19 columns feed spray_tails directly. The remaining values
 // describe the footprint in the local water-relative track frame.
@@ -128,7 +135,7 @@ fn transport(source: [f64; 22], dev: f64, travel: f64, p: &mut [f64; 23]) {
 }
 // R = submerged turbulence, G = entrained air, BA = signed slopes of
 // short gravity-wave packets. Amplitude and bandwidth are visual fits.
-unsafe fn stamp(p: [f64; 23], a: f64, length: f64, beam: f64) {
+unsafe fn stamp(p: [f64; 23], a: f64, length: f64, beam: f64, instances: Option<&mut usize>) {
     let [age, edge, power, _, _, push, mast, broad, forward, speed, _, _, line, px, pa, skew, radius, _, _, tx, ty, cross, span] =
         p;
     let border = px.abs().max(ACROSS * (pa - a).abs());
@@ -179,6 +186,20 @@ unsafe fn stamp(p: [f64; 23], a: f64, length: f64, beam: f64) {
     let ey = ty * radius / (ACROSS * SCALE);
     let nx = (tx * skew - ty * line) / SCALE;
     let ny = tx * radius / (ACROSS * SCALE);
+    if let Some(n) = instances {
+        if left <= right && top <= bottom {
+            PACKETS[*n] = [
+                left as f64, (right + 1) as f64, top as f64, (bottom + 1) as f64,
+                ox, oy, ex, ey,
+                nx, ny, reach, strength,
+                0.52 * push * forward, broad, front, rim,
+                width + 0.2, group, width_rms * width_rms, wave_k,
+                span + cp * age, tx, ty, extent,
+            ].map(|v| v as f32);
+            *n += 1;
+        }
+        return;
+    }
     // Clip each scanline before rasterizing a skinny diagonal track.
     let inverse = if ex.abs() > 1e-6 { 1. / ex } else { 0. };
     let half = inverse.abs() * reach;
@@ -237,7 +258,8 @@ unsafe fn stamp(p: [f64; 23], a: f64, length: f64, beam: f64) {
     }
 }
 // Mode 0 paints the whole wake. Modes 1 and 2 expose the very same
-// projection and transport for single-release diagnostics.
+// projection and transport for single-release diagnostics. Mode 3 packs
+// the same footprints for instanced drawing and returns the draw count.
 #[no_mangle]
 pub unsafe extern "C" fn wake_paint(
     mode: u32,
@@ -247,7 +269,8 @@ pub unsafe extern "C" fn wake_paint(
     a: f64,
     dev: f64,
     travel: f64,
-) {
+) -> usize {
+    let mut instances = 0;
     if mode == 0 {
         core::slice::from_raw_parts_mut(core::ptr::addr_of_mut!(DATA).cast::<[u8; 4]>(), TEXELS)
             .fill([0, 0, 128, 128]);
@@ -261,9 +284,10 @@ pub unsafe extern "C" fn wake_paint(
         }
         // The current chart alone owns the 2D foam atlas. Ballistic
         // droplets from both sides keep flying through the transition.
-        if mode == 0 && rear(i) == rear(0) {
-            stamp(p, a, length, beam)
+        if (mode == 0 || mode == 3) && rear(i) == rear(0) {
+            stamp(p, a, length, beam, (mode == 3).then_some(&mut instances))
         }
         TRACK[i] = p;
     }
+    instances
 }

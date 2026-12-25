@@ -113,7 +113,10 @@ function tank(speed){
   const pressure=.5*density*speed**2;
   const bladesN=pressure*(sections.front.area*loads.sections.main.cd*loads.foilWet+
     sections.tail.area*loads.sections.stabilizer.cd);
-  const mastN=pressure*sections.mast.chord*loads.foilDepth*loads.sections.mast.cd;
+  // In this upright tank the mast is 319 mm aft of the front blade.
+  // Their depths differ when the deck pitches about the trim point.
+  const length=Math.max(0,Math.min(sections.mast.span,loads.foilDepth+.319*Math.sin(pitch)));
+  const mastN=pressure*sections.mast.chord*length*loads.sections.mast.cd;
   assert(hullN>0&&foilN>0);
   const fs=splitForce(loads.foil.clone().multiplyScalar(kg),loads.foilRelative,f.n);
   assert(Math.abs(fs.lift-lbf(kg*g))<1e-6&&Math.abs(fs.drag-lbf(foilN))<1e-6);

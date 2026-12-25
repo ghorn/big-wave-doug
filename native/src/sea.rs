@@ -56,10 +56,66 @@ const LAST: usize = 122;
 const ROUND: usize = 6;
 const SHELL: usize = 20;
 const BACK: usize = 35;
+// Metres in front of the incoming trough. Nine common samples span
+// the board and the wake where the active set member changes.
+const JOIN_FRONT: usize = 22;
+const JOIN_REAR: usize = 17;
+const JOIN_STEPS: usize = 8;
+const JOIN_START: f64 = 12.5;
+const JOIN_END: f64 = 7.5;
+#[inline]
+fn join_z(n: usize) -> f64 {
+    mix(JOIN_START, JOIN_END, n as f64/JOIN_STEPS as f64)
+}
 const EXTRA: usize = ROUND + SHELL + BACK;
 #[no_mangle]
 pub extern "C" fn sea_width() -> usize {
     WIDTH
+}
+#[no_mangle]
+pub extern "C" fn sea_bed_rows() -> usize {
+    BASE + 1
+}
+
+// The jetty reflection travels against the peel. In its narrow overlap
+// a single regular column can span the entire drop. Add the variation
+// of the falling edge to the sampling measure, then normalize again.
+// The number of triangles, simulation grid and section law stay fixed.
+const PROBES: usize = 448;
+const STEP: f64 = 1. / 16.;
+struct Reflected {
+    start: f64,
+    extra: [f64; PROBES + 1],
+}
+impl Reflected {
+    fn new(x: f64) -> Self {
+        // Cover the reflected return's leading and trailing flanks
+        // (9.4 and 17.5 m in the section model).
+        let start = x - 10.;
+        let mut extra = [0.; PROBES + 1];
+        let mut last = 0.;
+        for i in 0..=PROBES {
+            let r = crate::shape::section(start + STEP * i as f64, false).0;
+            // Ignore the part of a free jet below the nominal trough.
+            let age = (r.edge - PI).min(sqrt(2. / 0.58));
+            if i > 0 {
+                let da = (age - last).abs();
+                let fall = 0.58 * r.h * da * (age + last);
+                let run = if da > 0. { da * r.jet_slope() } else { 0. };
+                // Render budget: roughly one extra column per metre of
+                // edge motion in excess of the horizontal spacing.
+                let excess = (length(fall, run) - STEP).max(0.);
+                extra[i] = extra[i - 1] + excess * 2. / (WIDTH - 1) as f64;
+            }
+            last = age;
+        }
+        Self { start, extra }
+    }
+    fn cumulative(&self, x: f64) -> f64 {
+        let v = ((x - self.start) / STEP).clamp(0., PROBES as f64);
+        let i = (v as usize).min(PROBES - 1);
+        mix(self.extra[i], self.extra[i + 1], v - i as f64)
+    }
 }
 
 // Invert a smooth density distribution rather than centring the entire
@@ -68,6 +124,7 @@ pub extern "C" fn sea_width() -> usize {
 // The tail covers the whitewater return. Keep the mapping monotone when
 // these regions overlap. No camera or board state enters the wave solver.
 struct Sampling {
+    reflected: Option<Reflected>,
     focus: f64,
     spread: f64,
     loss: f64,
@@ -83,10 +140,12 @@ impl Sampling {
             + 0.254 * curve(x, 12.)
             + 0.425 * curve(d, self.spread)
             + 0.117 * curve(d + self.loss, 24. + self.spread)
+            + self.reflected.as_ref().map_or(0., |r| r.cumulative(x))
     }
     fn new(spill: bool) -> Self {
         let w = crate::shape::render_frame();
         let mut sampler = Sampling {
+            reflected: w.secondary_peak().map(Reflected::new),
             focus: -w.pocket,
             spread: if spill { 44. } else { 12.5 },
             loss: if spill { 0. } else { 31. },
@@ -127,11 +186,15 @@ struct Mesh {
     liquid: [[f32; 2]; LEN],
     // Per-column offsets, jet speed relative to the crest and face height.
     // The material can reconstruct shore coordinates without resampling shape.
-    skin: [[f32; 4]; WIDTH],
+    skin: [[f32; 4]; WIDTH * 3],
     // Source coordinates for the low-frequency shoulder normal only.
     // Retain every original short ripple in the positions and contact data.
     shoulder_yz: [[f32; 2]; BACK * WIDTH],
+    flat_y: [f32; TROUGH * WIDTH],
     contacts: [[f64; 5]; WIDTH],
+    // Corresponding column in the rendered surface, for locating the
+    // outer edge of each wetted nose without a second inverse search.
+    contact_at: [usize; WIDTH],
 }
 static mut OUT: Mesh = Mesh {
     pos: [[0.; 3]; LEN],
@@ -141,9 +204,11 @@ static mut OUT: Mesh = Mesh {
     hit: [[0.; 3]; LEN],
     jet: [[0.; 2]; LEN],
     liquid: [[0.; 2]; LEN],
-    skin: [[0.; 4]; WIDTH],
+    skin: [[0.; 4]; WIDTH * 3],
     shoulder_yz: [[0.; 2]; BACK * WIDTH],
+    flat_y: [0.; TROUGH * WIDTH],
     contacts: [[0.; 5]; WIDTH],
+    contact_at: [0; WIDTH],
 };
 
 macro_rules! address {
@@ -180,8 +245,33 @@ fn length(x: f64, y: f64) -> f64 {
 // Foam texture and two consecutive pressure grids are owned by the field
 // solver. Read their displacement and entrained-air channels without copies.
 use crate::water::{bilinear, layer_row, layer_weight, sample_foam, FOAM_LEN, LAYER_DX, NZ};
+// Last material label removed from the attached strip, one field for
+// each time slice. The maximum width is that of the existing Wedge grid.
+const LIMIT: usize = 112;
+static mut RETIRED: [[f64; LIMIT]; 2] = [[f64::NEG_INFINITY; LIMIT]; 2];
+#[no_mangle]
+pub extern "C" fn released_ptr() -> *mut f64 {
+    addr_of_mut!(RETIRED).cast()
+}
+
+// A re-expanding prescribed fold must not recover labels now in free
+// flight. Blend the lost length, not absolute dates. -infinity denotes
+// an unbroken/no-history neighbour, with zero missing length.
+#[no_mangle]
+pub extern "C" fn attached_tip(
+    edge: f64, time: f64, h: f64, a0: f64, a1: f64, b0: f64, b1: f64,
+    along: f64, phase: f64,
+) -> f64 {
+    if edge <= PI { return edge; }
+    let scale = jet_time(h);
+    let gap = |last: f64| (edge - PI - (time - last).max(0.) / scale).max(0.);
+    let removed = mix(mix(gap(a0), gap(a1), along), mix(gap(b0), gap(b1), along), phase);
+    (edge - removed).max(PI)
+}
+
 #[derive(Copy, Clone)]
 struct Grids {
+    detached: bool,
     foam: usize,
     offset: f64,
     a: usize,
@@ -192,6 +282,7 @@ struct Grids {
     f: f64,
 }
 static mut CURRENT: Grids = Grids {
+    detached: false,
     foam: 0,
     offset: 0.,
     a: 0,
@@ -202,6 +293,7 @@ static mut CURRENT: Grids = Grids {
     f: 0.,
 };
 struct Water<'a> {
+    limits: Option<&'a [[f64; LIMIT]; 2]>,
     foam: &'a [f32],
     offset: f64,
     a: &'a [f32],
@@ -216,6 +308,9 @@ impl Grids {
     // same fixed Wasm memory. A spilling break has no pressure grids.
     unsafe fn view(&self) -> Water<'_> {
         Water {
+            limits: if self.detached && self.nx != 0 {
+                Some(&*addr_of!(RETIRED))
+            } else {None},
             foam: if self.foam == 0 {
                 &[]
             } else {
@@ -281,7 +376,7 @@ fn aeration(energy: f64) -> f64 {
     1. - exp(-energy * 0.57)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Column {
     pub x: f64,
     pub u: f64,
@@ -304,6 +399,7 @@ pub struct Column {
     pub breaking: f64,
     pub slab: f64,
     pub spill: bool,
+    pub crown_tangent: f64,
 }
 #[derive(Clone, Copy)]
 struct Point {
@@ -311,6 +407,10 @@ struct Point {
     z: f64,
     height: f64,
     air: f64,
+    // The contact, arc length and material attributes all use this
+    // same release. Only the free, plunging sheet carries a parcel.
+    emitted: Option<Parcel>,
+    throw: f64,
 }
 // Seconds of free fall per radian of curl in the local crest frame.
 #[inline]
@@ -347,13 +447,13 @@ fn packet(u: f64, t: f64, h: f64, rz: f64, jet: f64, wedge: bool, slab: f64, age
     let mut grad = 0.056 * 0.75 * cos(a) - 0.026 * 0.58 * cos(b);
     let mut cross = 0.;
     if wedge {
-        let seam = 132. - u - 4.5 * launch;
+        let seam = crate::shape::reflected_seam(u, launch);
         let g = exp(-seam * seam / (17.5 * 17.5));
         let part = 0.7 + 0.3 * cos(0.145 * seam);
         let r = ((launch - 1.8) / 3.).clamp(0., 1.);
         cross = g * part * smooth(r);
         let dc =
-            4.5 * g * smooth(r) * (-2. * seam * part / (17.5 * 17.5) - 0.0435 * sin(0.145 * seam))
+            crate::shape::RETURN_SPEED * g * smooth(r) * (-2. * seam * part / (17.5 * 17.5) - 0.0435 * sin(0.145 * seam))
                 - g * part * 2. * r * (1. - r);
         ratio += 0.79 * 0.12 * cross;
         grad += 0.79 * 0.12 * dc;
@@ -441,6 +541,41 @@ impl Column {
         let swell = 0.71 * sin(0.66 * self.u - 1.82 * t) + 0.29 * sin(1.22 * self.u + 1.39 * t);
         mass * scale * (0.32 + (0.62 + 0.54 * self.slab) * self.breaking) * (1. + 0.096 * swell)
     }
+    // Pair the two faces of a finite sheet. Air increases its visible
+    // thickness but contributes no water to the discharge. The small
+    // corrugations label emitted water, including at the turning rim.
+    fn skin(&self, tip: Parcel) -> Skin {
+        let mass = smooth((self.shape - 0.45) / 0.34).max(smooth((self.edge - PI) / 0.4));
+        let scale = sqrt(self.h / 6.).clamp(0.82, 1.86);
+        let u = self.u;
+        let launch = self.release_clock - (self.edge - PI) * jet_time(self.h);
+        let finger = 0.5 + 0.29 * sin(2.02 * u + 2.24 * launch)
+            + 0.21 * sin(4.5 * u - 3.16 * launch);
+        Skin {
+            mass, scale, crown: self.crown(self.release_clock + 1.),
+            nose: mass * (0.064 * scale + (0.75 + 0.55 * finger) * self.wet_depth(tip)),
+        }
+    }
+    fn thickness(&self, skin: &Skin, parcel: Parcel, c: f64, v: f64) -> f64 {
+        let launch = self.release_clock - jet_time(self.h) * c;
+        let u = self.u;
+        let ridge = 0.071 * sin(2.31 * u - 3.21 * launch)
+            + 0.043 * sin(4.07 * u + 4.23 * launch)
+            + 0.088 * sin(1.07 * u + 2.13 * launch);
+        let root = 1. - smooth(c / 1.87);
+        let water = skin.mass * (0.093 * skin.scale + 1.61 * self.wet_depth(parcel));
+        let envelope = mix(water, skin.crown, root) * (1. + ridge * smooth(c / 0.56));
+        mix(2. * skin.nose, envelope, smooth(v / 0.32))
+    }
+    // Spray leaves the air-facing side, including the changing radius
+    // of the rim. Keep an optical depth and a separate water fraction.
+    pub(crate) fn emission(&self, p: Parcel, curl: f64) -> (f64, f64) {
+        let b = self.edge - PI;
+        let skin = self.skin(self.parcel(b));
+        let depth = self.thickness(&skin, p, curl, 1. - curl / b.max(1e-8));
+        let air = sat(1. - self.wet_depth(p) / depth.max(1e-8));
+        (depth, air)
+    }
     // The rearHeight/rearChop profile shared by the back mesh and
     // board spray. Return the height and the long-wave slope dy/dz.
     #[inline]
@@ -502,22 +637,101 @@ impl Column {
     pub(crate) fn flat_run(&self, a: f64) -> f64 {
         -8. * a + (8. - self.flat_base()) * a / (1. + 4. * a * a)
     }
+    // Two representations of the same stretch of water meet at 10 m
+    // ahead of the next trough. Invert the front's spacing there so it
+    // uses exactly the rear's samples, even with a laterally varying bank.
+    #[inline]
+    fn join_angle(&self, z: f64) -> f64 {
+        let mut a = -z/8.;
+        for _ in 0..3 {
+            let q = 4.*a*a;
+            let f = (8.-self.flat_base())/(1.+q);
+            let rate = -8. + self.shift*0.14;
+            a -= ((rate+f)*a-z)/(rate+f*(1.-q)/(1.+q));
+        }
+        a
+    }
     #[inline]
     pub(crate) fn back_scale(&self) -> f64 {
         (1. - self.shape) * self.width + self.arc - self.rz * self.shape
     }
     #[inline]
+    // Distant member of a set. The visible upper envelope suffices
+    // outside the active chart. Compute the rounded front by inverting
+    // its own horizontal run. A spent bore has no overhanging sheet.
+    fn far_rise(&self, z: f64, t: f64) -> f64 {
+        let root = -self.run(PI, 0., -1.);
+        if z <= root {
+            return self.shoulder_detail(z,t).2;
+        }
+        if z >= 0. { return 0.; }
+        let (mut lo, mut hi)=(0.,PI);
+        for _ in 0..10 {
+            let a=0.5*(lo+hi);
+            if self.run(a,sin(a),cos(a)) < -z {lo=a} else {hi=a}
+        }
+        self.h*(1.-cos(0.5*(lo+hi)))
+    }
     fn rim(&self, t: f64) -> f64 {
         0.082 * sin(3.6 * self.u + t * 5.5)
             + 0.155 * sin(1.33 * self.u + t * 2.73)
             + 0.036 * sin(7.52 * self.u - t * 3.9)
     }
 
+    // Shared elevation in the wet shoulder and in the finite jet strip.
+    // Relative to the nominal crest, at fixed wave phase.
+    #[inline]
+    fn root_height(&self, a: f64) -> f64 {
+        if self.crown_tangent <= 0. || a <= 2.5 || a >= PI + 0.65 { return 0.; }
+        let b = a.min(PI) - 2.5;
+        let bend = (a - PI).max(0.);
+        (1. - smooth(bend / 0.65)) * self.crown_tangent
+            * (b * b / (2. * (PI - 2.5)) + bend)
+    }
+
+    // Linear extension through each cross section of the root.
+    // The local shear (y,z) -> (y + k*z,z) has unit determinant.
+    // Wet depth and skin width both project by the same factor.
+    #[inline]
+    pub(crate) fn root_shear(&self, c: f64, stretch: f64) -> f64 {
+        if c >= 0.65 || self.crown_tangent <= 0. { return 0.; }
+        let u = c / 0.65;
+        let d = 1. - smooth(u) - 6. * u * (1. - u) * ((PI - 2.5) / 2. + c) / 0.65;
+        self.crown_tangent * d / (jet_time(self.h) * stretch)
+    }
+
+    // Move a finite distance across the shell using the curved root,
+    // not a tangent extended through the entire thickness. Linear seed
+    // plus one Newton step on the emitted label. dz is nonnegative.
+    pub(crate) fn root_offset(&self, c: f64, parcel: Parcel, dz: f64) -> f64 {
+        if c >= 0.65 || self.crown_tangent <= 0. || dz == 0. { return 0.; }
+        let t = jet_time(self.h);
+        let mut q = c + dz / (t * parcel.stretch);
+        let next = self.parcel(q.min(0.65));
+        q = q.min(0.65);
+        q -= (q*next.speed - c*parcel.speed - dz/t) / next.stretch.max(0.5);
+        self.root_height(PI + q.max(c)) - self.root_height(PI + c)
+    }
+
     // shape.profile at full detail, including the chop in the mean-flow
     // frame. Keep the unshifted run for the pressure-field coordinates.
     fn point(&self, a: f64, t: f64, developed: f64, rim: f64, water: &Water) -> Point {
+        self.point_on_chart(a, t, developed, rim, water, None)
+    }
+
+    fn point_on_chart(
+        &self,
+        a: f64,
+        t: f64,
+        developed: f64,
+        rim: f64,
+        water: &Water,
+        angles: Option<[f64; 2]>,
+    ) -> Point {
         let u = self.u;
         let (mut y, mut z, run, f, c);
+        let mut emitted = None;
+        let mut throw = 0.;
         if a < 0. {
             run = self.flat_run(a);
             z = self.rz + run;
@@ -535,8 +749,7 @@ impl Column {
             f = 0.;
             c = 1.;
         } else if a <= PI {
-            f = sin(a);
-            c = cos(a);
+            [f, c] = angles.unwrap_or_else(|| [sin(a), cos(a)]);
             run = -self.run(a, f, c);
             z = self.rz + run + self.shift;
             y = self.h * (1. - c);
@@ -553,12 +766,19 @@ impl Column {
                 f = sin(PI);
                 c = -1.;
             } else {
-                z = self.rz + run + self.jet_run(curl) + self.shift;
+                let drop = self.parcel(curl);
+                throw = curl * jet_time(self.h) * drop.speed;
+                emitted = Some(drop);
+                z = self.rz + run + throw + self.shift;
                 y = self.h * (2. - 0.58 * curl * curl);
                 f = sin(a);
                 c = cos(a);
             }
         }
+        // Same root fillet as the contact sheet in dynamics.js.
+        // Apply to both skins and their spray sources, then let the
+        // ballistic trajectory take over. Horizontal throw is untouched.
+        y += self.root_height(a);
         if a > -0.96 {
             let k = smooth((a + 0.96) / 1.75);
             let r = smooth((a - 2.12) / 1.86) * developed * rim;
@@ -590,13 +810,104 @@ impl Column {
                 z += d * f
             }
         }
-        Point { y, z, height, air }
+        Point { y, z, height, air, emitted, throw }
     }
+    // The pressure-layer displacement is zero above this chart angle.
+    // Cache the immutable upper point but keep the live surface tracer.
+    pub(crate) fn upper_profile(&self, a: f64, t: f64, developed: f64) -> Option<UpperPoint> {
+        if a < 1.6 {
+            return None;
+        }
+        let (y, z) = self.bare(a, t, developed);
+        Some(UpperPoint { y, z, sin: sin(a), cos: cos(a) })
+    }
+
+    pub(crate) fn trace_upper_profile(&self, a: f64, p: UpperPoint) -> (f64, f64) {
+        let grids = unsafe { CURRENT };
+        let d = unsafe { grids.view() }.tracer(self.d, a);
+        if d == 0. {
+            (p.y, p.z)
+        } else {
+            (p.y + d * p.cos, p.z + d * p.sin)
+        }
+    }
+
     pub fn profile(&self, a: f64, t: f64, developed: f64) -> (f64, f64) {
         let grids = unsafe { CURRENT };
         let p = self.point(a, t, developed, self.rim(t), &unsafe { grids.view() });
         (p.y, p.z)
     }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct UpperPoint {
+    y: f64,
+    z: f64,
+    sin: f64,
+    cos: f64,
+}
+
+struct Skin {
+    mass: f64,
+    scale: f64,
+    crown: f64,
+    nose: f64,
+}
+
+// Synchronous probes in the local crown frame. No reads from a display
+// frame, hence safe for midpoint, steering forecasts and headless replays.
+// Pairs correspond to the return rows of Mesh::crest. Ignore tracer and
+// capillary displacement here, as for the ride's low-pass wave carrier.
+static mut STRIP: [[f64; 8]; SHELL + 1] = [[0.; 8]; SHELL + 1];
+#[no_mangle]
+pub extern "C" fn jet_strip_ptr() -> *const f64 {
+    addr_of!(STRIP).cast()
+}
+// Cross-sectional capacity normal to the falling strip. At a folding
+// root the geometric envelope can be thinner than the potential liquid
+// discharge. Only what fits can leave the prescribed carrier as a jet.
+// Share the exact thickness kernel with the mesh and the collision strip.
+#[no_mangle]
+pub extern "C" fn jet_capacity(
+    u: f64, clock: f64, h: f64, supply: f64, rz: f64, jet: f64, wedge: bool,
+    slab: f64, breaking: f64, shape: f64, edge: f64, c: f64,
+) -> f64 {
+    let r = Column { u, release_clock: clock, h, supply, rz, jet, wedge,
+        slab, breaking, shape, edge, ..Column::default() };
+    let b = (edge - PI).max(0.);
+    if b == 0. { return 0.; }
+    let tip = r.parcel(b);
+    let skin = r.skin(tip);
+    r.thickness(&skin, r.parcel(c), c, 1. - c / b)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn jet_strip(
+    u: f64, clock: f64, h: f64, supply: f64, rz: f64, jet: f64, wedge: bool,
+    slab: f64, breaking: f64, shape: f64, edge: f64, crown_tangent: f64, end: f64,
+) -> usize {
+    let r = Column { u, release_clock: clock, h, supply, rz, jet, wedge,
+        slab, breaking, shape, edge, crown_tangent, ..Column::default() };
+    let b = (edge - PI).max(0.);
+    let tip = r.parcel(b);
+    let skin = r.skin(tip);
+    for j in 0..=SHELL {
+        // A requested sampling interval may end at a rounded vertex
+        // coordinate. Keep its sample positions distinct from the
+        // physical extent that sets jet width and liquid capacity.
+        let v = (SHELL - j) as f64 / SHELL as f64;
+        let c = (1. - v) * (end - PI).max(0.);
+        let v = if edge == end {v} else {1. - c / b.max(1e-12)};
+        let p = if j == SHELL && edge == end { tip } else { r.parcel(c) };
+        let spacing = length(p.stretch, p.vy).max(1e-8);
+        let depth = r.thickness(&skin, p, c, v);
+        STRIP[j] = [
+            r.root_height(PI + c) - 0.58 * h * c * c,
+            jet_time(h) * c * p.speed, p.vy, p.speed,
+            r.wet_depth(p).min(depth), depth, p.stretch / spacing, -p.vy / spacing,
+        ];
+    }
+    SHELL
 }
 
 impl Mesh {
@@ -646,6 +957,7 @@ impl Mesh {
         breaking: f64,
         cap: f64,
         depth: f64,
+        emitted: Option<Parcel>,
     ) {
         self.pos[k] = [r.x as f32, y as f32, z as f32];
         self.field[k] = [
@@ -664,7 +976,7 @@ impl Mesh {
         };
         self.jet[k] = [(c * jet_time(r.h)) as f32, if outer { 1. } else { 0. }];
         self.liquid[k] = if c > 0. && !r.spill && k / WIDTH <= LAST + ROUND + SHELL {
-            let p = r.parcel(c);
+            let p = emitted.unwrap_or_else(|| r.parcel(c));
             [p.speed as f32, p.thinning() as f32]
         } else { [0.; 2] };
     }
@@ -677,10 +989,38 @@ impl Mesh {
         developed: f64,
         water: &Water,
         flats: &[f64; TROUGH],
+        samples: &[[f64; 3]; LAST - TROUGH + 1],
+        returns: &[f64; EXTRA],
         count: &mut usize,
         x: f64,
+        pair: Option<&Train>,
     ) {
         let (mut r, age) = crate::shape::section(x, false);
+        if let Some(bounds) = water.limits {
+            if r.edge > PI {
+                let q = r.u / LAYER_DX;
+                let row = |slot: usize, left: f64| {
+                    let d = q - left;
+                    if d < 0. || d >= (water.nx - 1) as f64 {
+                        return [f64::NEG_INFINITY; 2];
+                    }
+                    let i = d as usize;
+                    [bounds[slot][i], bounds[slot][i + 1]]
+                };
+                let [a0, a1] = row(0, water.left_a);
+                let [b0, b1] = row(1, water.left_b);
+                // All columns are registered to integer beach stations.
+                let along = q - crate::floor(q);
+                r.edge = attached_tip(r.edge, r.release_clock, r.h, a0, a1, b0, b1, along, water.f);
+            }
+        }
+        let past=pair.and_then(|w| w.before.map(|p| (p.section(x,true).0,p.t-1.,w.previous_spacing)));
+        let join = past.as_ref().map(|_| {
+            let first = r.join_angle(JOIN_START)-flats[JOIN_FRONT];
+            let end = JOIN_FRONT+JOIN_STEPS;
+            let scale = r.join_angle(JOIN_END)/flats[end];
+            (first,scale)
+        });
         let launch = if spill {
             0.
         } else {
@@ -692,6 +1032,10 @@ impl Mesh {
             launch as f32,
             (2. * r.h) as f32,
         ];
+        // Additional texture rows are the inner outline of the live fold.
+        // A zero optical path marks dormant and spilling columns.
+        self.skin[i + WIDTH] = [0.; 4];
+        self.skin[i + 2 * WIDTH] = [0.; 4];
         let front = if spill {
             crate::spray::spill_edge(&r, time, age).0
         } else {
@@ -702,11 +1046,14 @@ impl Mesh {
         let mut flight = positive(r.edge - PI);
         let mut reach = r.jet_run(flight);
         let mut clear = 1.;
+        let mut remaining = 0.;
         let mut tip = Point {
             y: 0.,
             z: 0.,
             air: 0.,
             height: 0.,
+            emitted: None,
+            throw: 0.,
         };
         for j in 0..=LAST {
             if j == BASE + 1 && water.nx != 0 && r.edge > PI + 1.22 {
@@ -733,6 +1080,7 @@ impl Mesh {
                     free
                 };
                 if edge != free {
+                    remaining = (free - edge) * jet_time(r.h);
                     flight = positive(edge - PI);
                     reach = r.jet_run(flight);
                 }
@@ -743,26 +1091,55 @@ impl Mesh {
                 } else {
                     0.
                 };
-                if edge < free && r.x.abs() < 38. {
+                if edge < free {
                     let age = edge - PI;
                     let speed = sqrt(1.16 * 9.81 * r.h) * age;
                     let wet = smooth((free - edge) * 1.16 * r.h * age / 0.48);
+                    self.contact_at[*count]=i;
                     self.contacts[*count] = [r.x, p.y, p.z, speed, wet];
                     *count += 1;
                 }
             }
+            let mut angles = None;
             let a = if j < TROUGH {
-                flats[j]
+                if let Some((offset,scale)) = join {
+                    if j < JOIN_FRONT {
+                        flats[j]+offset*(j as f64/JOIN_FRONT as f64)
+                    } else if j <= JOIN_FRONT+JOIN_STEPS {
+                        r.join_angle(join_z(j-JOIN_FRONT))
+                    } else {
+                        flats[j]*scale
+                    }
+                } else {flats[j]}
+            } else if r.edge == PI || (water.nx != 0 && j <= BASE) {
+                let [a, sin_a, cos_a] = samples[j - TROUGH];
+                angles = Some([sin_a, cos_a]);
+                a
             } else if water.nx == 0 {
                 r.edge * (j - TROUGH) as f64 / (LAST - TROUGH) as f64
-            } else if j <= BASE {
-                (j - TROUGH) as f64 / 16.
             } else {
                 // Keep the high-curvature shoulder independent of lip advance.
                 let v = (j - BASE) as f64 / (LAST - BASE) as f64;
                 1.5 + (PI - 1.5) * v * (1.7 - 0.7 * v) + (r.edge - PI) * v * v * v
             };
-            tip = r.point(a, time, developed, rim, water);
+            tip = r.point_on_chart(a, time, developed, rim, water, angles);
+            if j<TROUGH {
+                if let Some((ref old,t,spacing))=past {
+                    let z=tip.z-r.rz-r.shift;
+                    let local = z-spacing;
+                    // As for the shoulder below, use the carrier for
+                    // lighting and keep the full ripple in the mesh.
+                    let blend=smooth((z-2.)/(JOIN_END-2.));
+                    let (detail,_,carrier) = if local <= -old.run(PI,0.,-1.) {
+                        old.shoulder_detail(local,t)
+                    } else {
+                        let h=old.far_rise(local,t)+tip.y;
+                        (h,0.,h)
+                    };
+                    self.flat_y[i+j*WIDTH]=mix(tip.y,carrier,blend) as f32;
+                    tip.y=mix(tip.y,detail,blend);
+                }
+            }
             let k = i + j * WIDTH;
             let age = positive(a - PI);
             let margin = if r.spill {
@@ -771,7 +1148,7 @@ impl Mesh {
                 positive(PI - a) * 6.
                     + length(
                         0.58 * r.h * (flight * flight - age * age),
-                        reach - if age > 0. { r.jet_run(age) } else { 0. },
+                        reach - tip.throw,
                     )
             };
             self.vertex(
@@ -784,6 +1161,7 @@ impl Mesh {
                 r.breaking,
                 smooth((a - 2.37) / 0.72),
                 depth,
+                tip.emitted,
             );
             self.hit[k] = [
                 tip.air as f32,
@@ -791,7 +1169,7 @@ impl Mesh {
                 (r.broken * smooth((a + 1.62) / 1.48)) as f32,
             ];
         }
-        self.crest(i, &r, tip, time, developed, rim, clear, water);
+        self.crest(i, &r, tip, time, developed, rim, clear, remaining, water, returns, pair);
     }
 
     // Close the finite-thickness jet around a rounded nose and return down
@@ -805,7 +1183,10 @@ impl Mesh {
         dev: f64,
         rim: f64,
         clear: f64,
+        remaining: f64,
         water: &Water,
+        returns: &[f64; EXTRA],
+        pair: Option<&Train>,
     ) {
         let mut k = i + LAST * WIDTH;
         for j in 1..=EXTRA {
@@ -815,8 +1196,7 @@ impl Mesh {
             // A spilling crown spends every return row on the rideable back.
             let front = self.cap[k][1] as f64;
             for j in 1..=EXTRA {
-                let q = j as f64 / EXTRA as f64;
-                let l = 37. * q + 86. * q * q + 285. * pow(q, 9.);
+                let l = returns[j - 1];
                 let a = PI + l / r.back_scale();
                 let p = r.point(a, t, dev, rim, water);
                 k += WIDTH;
@@ -830,73 +1210,96 @@ impl Mesh {
                     r.breaking * (1. - smooth(l / 9.)),
                     1. - smooth(l / 7.),
                     front,
+                    None,
                 );
             }
             return;
         }
-        let u = r.u;
         let b = r.edge - PI;
-        let mass = smooth((r.shape - 0.45) / 0.34).max(smooth(b / 0.4));
+        let lip = r.parcel(b);
+        let skin = r.skin(lip);
+        let mass = skin.mass;
         let (mut last_y, mut last_z, mut distance, mut barrel) = (tip.y, tip.z, 0., 0.);
         if mass == 0. {
             for _ in 0..ROUND + SHELL {
                 k += WIDTH;
-                self.vertex(k, r, tip.y, tip.z, r.edge, 0., r.breaking, 1., 0.);
+                self.vertex(k, r, tip.y, tip.z, r.edge, 0., r.breaking, 1., 0., None);
             }
         } else {
-            let scale = sqrt(r.h / 6.).max(0.82).min(1.86);
-            // Estimate the effective liquid flux per metre from the same
-            // thickness and fall speed used in the contact calculation.
-            // The smooth root is still attached to the thick parent swell.
-            // Distinguish liquid thickness from the visible aerated skin.
             let flow = jet_time(r.h);
-            barrel = r.crown(t);
-            let jet = r.parcel(b).stretch * flow;
-            let finger = 0.5 + 0.29 * sin(2.02 * u + 2.24 * t) + 0.21 * sin(4.5 * u - 3.16 * t);
-            let wet_depth = |c: f64| r.wet_depth(r.parcel(c));
-            let nose = mass * (0.064 * scale + (0.75 + 0.55 * finger) * wet_depth(b));
+            barrel = skin.crown;
+            let jet = lip.stretch * flow;
+            let nose = skin.nose;
             let free = smooth(clear / (nose + 0.05));
             let up = -1.16 * r.h * b;
             let forward = jet;
             let len = length(up, forward);
             let dy = up / len;
             let dz = forward / len;
+            // The inside touches first. The ventilated outer skin still
+            // has a short distance to fall. Trace that continuation to
+            // the receiving triangles, limited by the oldest emission
+            // actually present. No extra liquid flux or impulse. Leave
+            // the solved outer strip registered at its original label.
+            let outer_y=tip.y+2.*nose*dz+r.root_offset(b, lip, -2.*nose*dy);
+            let outer_z=tip.z-2.*nose*dy;
+            let mut flight=0.;
+            if remaining>0. && outer_y>self.bed(i,outer_z) {
+                let gap=|dt:f64| outer_y+dt*(lip.vy-4.905*dt)-self.bed(i,outer_z+dt*lip.speed);
+                if gap(remaining)>0. { flight=remaining; }
+                else {
+                    let mut top=remaining;
+                    for _ in 0..10 {
+                        let mid=0.5*(flight+top);
+                        if gap(mid)>0. { flight=mid; } else { top=mid; }
+                    }
+                }
+            }
             for j in 1..=ROUND {
                 let v = j as f64 / ROUND as f64;
                 let axial = nose * free * sin(PI * v);
                 let radial = nose * (1. - cos(PI * v));
-                let z = tip.z + dz * axial - dy * radial;
-                let mut y = tip.y + dy * axial + dz * radial;
+                // Fold the last two fringe segments down the outboard
+                // side, preserving the free semicircle as immersion goes
+                // to zero. The other segments round off the impact foot.
+                let closed = if flight>0. { smooth(flight * -lip.vy / (2.*nose*dz).max(1e-5)) } else { 0. };
+                let ratio = if j<ROUND { j as f64/(ROUND-1) as f64 } else { 1. };
+                let r2 = mix(radial,2.*nose*ratio,closed);
+                let dt=if j<ROUND { flight*ratio*ratio } else { 0. };
+                let z = tip.z + dz * axial - dy * r2 + dt*lip.speed;
+                let mut y = tip.y + dy * axial + dz * r2 + r.root_offset(b, lip, dz * axial - dy * r2) + dt*(lip.vy-4.905*dt);
                 if clear < 0.6 {
                     y = y.max(self.bed(i, z))
                 }
                 k += WIDTH;
-                self.vertex(k, r, y, z, r.edge, 0., r.breaking, 1., 2. * nose);
+                self.vertex(k, r, y, z, r.edge, 0., r.breaking, 1., 2. * nose, Some(lip));
                 // Continue the material coordinate around the half circle.
                 // All rows coincide in emission time at this rim.
                 self.jet[k][1] = v as f32;
             }
             last_y = self.pos[k][1] as f64;
             last_z = self.pos[k][2] as f64;
+            // Before projection all return rows share the crown sample.
+            // Keep their separate shell offsets and UVs even at zero age.
+            let root_sample = (b == 0.).then(|| r.point(PI, t, dev, rim, water));
             for j in 1..=SHELL {
                 let v = j as f64 / SHELL as f64;
                 let c = b * (1. - v);
-                let p = r.point(PI + c, t, dev, rim, water);
-                let ny = r.parcel(c).stretch * flow;
+                let p = root_sample.unwrap_or_else(|| r.point(PI + c, t, dev, rim, water));
+                let parcel = p.emitted.unwrap_or(lip);
+                let ny = parcel.stretch * flow;
                 let nz = 1.16 * r.h * c;
-                // A sheet thins with its local material speed (Q = d v).
-                // Travel time determines the phase of the incoming ribs.
-                let launch = t - flow * c;
-                let ridge = 0.071 * sin(2.31 * u - 3.21 * launch)
-                    + 0.043 * sin(4.07 * u + 4.23 * launch)
-                    + 0.088 * sin(1.07 * u + 2.13 * launch);
-                let root = 1. - smooth(c / 1.87);
-                let water = mass * (0.093 * scale + 1.61 * wet_depth(c));
-                let envelope = mix(water, barrel, root) * (1. + ridge * smooth(c / 0.56));
-                let depth = mix(2. * nose, envelope, smooth(v / 0.32));
+                let depth = r.thickness(&skin, parcel, c, v);
+                // Sample the same corrected parcel at the root, mid-flight
+                // and wet tip. The aerated offset belongs to the outside.
+                if j == SHELL / 2 {
+                    self.skin[i + 2 * WIDTH] = [p.y as f32, p.z as f32, depth as f32, 0.];
+                } else if j == SHELL {
+                    self.skin[i + WIDTH] = [p.y as f32, p.z as f32, tip.y as f32, tip.z as f32];
+                }
                 let offset = depth / length(ny, nz);
                 let z = p.z + nz * offset;
-                let mut y = p.y + ny * offset;
+                let mut y = p.y + ny * offset + r.root_offset(c, parcel, nz * offset);
                 if clear < 0.6 {
                     y = y.max(self.bed(i, z))
                 }
@@ -904,7 +1307,7 @@ impl Mesh {
                 last_y = y;
                 last_z = z;
                 k += WIDTH;
-                self.vertex(k, r, y, z, r.edge + b * v, distance, r.breaking, 1., depth);
+                self.vertex(k, r, y, z, r.edge + b * v, distance, r.breaking, 1., depth, Some(parcel));
                 self.hit[k] = [0., 0., 0.];
             }
         }
@@ -934,11 +1337,30 @@ impl Mesh {
         let ridge = -r.run(PI, sin(PI), -1.);
         let rear = crate::shape::section(r.x, true).0;
         let age = t - 1.;
+        let next=pair.map(|w| (w.after.section(r.x,true).0,w.after.t-1.,w.spacing));
         for j in 1..=BACK {
-            let v = j as f64 / BACK as f64;
-            let l = 8. * v + 35. * v * v + 350. * pow(v, 7.);
-            let z = ridge - l;
-            let (surface, _, carrier) = rear.shoulder_detail(z, age);
+            let l = if let Some((_,_,spacing)) = next {
+                // Same nine z coordinates as the following front. Stretch
+                // the remaining rows monotonically to the crown and horizon.
+                let root = last_z-r.rz-r.shift + spacing;
+                if j < JOIN_REAR {
+                    returns[j-1]*(root-JOIN_START)/returns[JOIN_REAR-1]
+                } else if j <= JOIN_REAR+JOIN_STEPS {
+                    root-join_z(j-JOIN_REAR)
+                } else {
+                    let end=JOIN_REAR+JOIN_STEPS;
+                    let v=(j-end) as f64/(BACK-end) as f64;
+                    root-JOIN_END + 34.*v + (returns[BACK-1]-root+JOIN_END-34.)*pow(v,18.)
+                }
+            } else {returns[j-1]};
+            let z = if next.is_some(){last_z-l-r.rz-r.shift}else{ridge-l};
+            let (mut surface, _, mut carrier) = rear.shoulder_detail(z, age);
+            if let Some((ref ahead,t,spacing))=next {
+                let remote=last_z-l-r.rz-r.shift+spacing;
+                let rise=ahead.far_rise(remote,t);
+                surface+=rise;
+                carrier+=rise;
+            }
             let blend = smooth(l / (3.4 + 1.6 * r.shelf));
             let y = mix(last_y, surface, blend);
             // Differentiate the carrier at the Z where it was sampled.
@@ -959,6 +1381,7 @@ impl Mesh {
                 r.breaking,
                 1. - smooth((l - 2.) / 8.),
                 barrel + l * 0.38,
+                None,
             );
             // Negative labels give metres behind the root. The rear
             // shoulder has no flight time or jet velocity.
@@ -968,10 +1391,12 @@ impl Mesh {
     }
 
     #[inline]
-    fn normal_point(&self, k: usize) -> [f32; 3] {
+    fn normal_point(&self, k: usize, prior: bool) -> [f32; 3] {
         let mut p = self.pos[k];
         const START: usize = LEN - BACK * WIDTH;
-        if k >= START && self.jet[k][0] < 0. {
+        if prior && k < TROUGH*WIDTH {
+            p[1]=self.flat_y[k];
+        } else if k >= START && self.jet[k][0] < 0. {
             [p[1], p[2]] = self.shoulder_yz[k - START];
         }
         p
@@ -979,7 +1404,7 @@ impl Mesh {
 
     // Finite differences use already rounded f32 positions, matching
     // PlaneGeometry's winding. Coincident rows have an upward normal.
-    fn normals(&mut self) {
+    fn normals(&mut self, prior: bool) {
         for j in 0..=LAST + EXTRA {
             let base = j * WIDTH;
             let below = if j == 0 { base } else { base - WIDTH };
@@ -990,10 +1415,10 @@ impl Mesh {
             };
             for i in 0..WIDTH {
                 let k = base + i;
-                let l = self.normal_point(if i == 0 { k } else { k - 1 });
-                let r = self.normal_point(if i == WIDTH - 1 { k } else { k + 1 });
-                let b = self.normal_point(below + i);
-                let t = self.normal_point(above + i);
+                let l = self.normal_point(if i == 0 { k } else { k - 1 }, prior);
+                let r = self.normal_point(if i == WIDTH - 1 { k } else { k + 1 }, prior);
+                let b = self.normal_point(below + i, prior);
+                let t = self.normal_point(above + i, prior);
                 let ax = r[0] as f64 - l[0] as f64;
                 let ay = r[1] as f64 - l[1] as f64;
                 let az = r[2] as f64 - l[2] as f64;
@@ -1013,13 +1438,32 @@ impl Mesh {
     }
 }
 
-pub fn contact(i: usize) -> [f64; 5] {
-    unsafe { OUT.contacts[i] }
+// Optical footprint of the aerated edge, between the curled nose's
+// inner and outer skins. The ballistic water source is still the wet core.
+// Divide the visible contact into three strips of equal projected width.
+pub fn contact(i: usize) -> ([f64; 5], [[f64; 2]; 3]) {
+    let m=unsafe { &*addr_of!(OUT) };
+    let k=m.contact_at[i];
+    let contact=m.contacts[i];
+    let z=contact[2];
+    let width=m.pos[k+(LAST+ROUND)*WIDTH][2].max(m.pos[k+(LAST+ROUND-1)*WIDTH][2]) as f64-z;
+    let foot=core::array::from_fn(|j|{
+        let p=z + width*(j as f64+0.5)/3.;
+        [m.bed(k,p),p]
+    });
+    (contact,foot)
 }
 
 #[no_mangle]
 pub extern "C" fn water_at(x: f64, z: f64) -> f64 {
     unsafe { (&*addr_of!(OUT)).water(x, z) }
+}
+
+struct Train {
+    before: Option<crate::shape::Wave>,
+    after: crate::shape::Wave,
+    spacing: f64,
+    previous_spacing: f64,
 }
 
 #[no_mangle]
@@ -1035,8 +1479,24 @@ pub unsafe extern "C" fn sea_build(
     left_b: f64,
     nx: usize,
     f: f64,
+    series: usize,
+    period: f64,
+    speed: f64,
+    previous: f64,
+    detached: bool,
 ) -> usize {
+    let pair=(series>0 && !spill && period>0. && speed>0.).then(||{
+        let wave=crate::shape::render_frame();
+        let previous=if previous>0. {previous}else{period};
+        Train {
+            after:wave.sibling(-period,speed),
+            before:(series>1).then(||wave.sibling(previous,speed)),
+            previous_spacing:previous*speed,
+            spacing:period*speed,
+        }
+    });
     let grids = Grids {
+        detached,
         foam,
         offset,
         a,
@@ -1054,8 +1514,38 @@ pub unsafe extern "C" fn sea_build(
     let mut flats = [0.; TROUGH];
     for j in 0..TROUGH {
         let v = (j as f64 - TROUGH as f64) / TROUGH as f64;
-        flats[j] = v * (2.4 + 47. * pow(v, 6.));
+        flats[j] = if pair.is_some() {
+            // Retain contact detail and sample the preceding shoulder.
+            v*(2.4+12.*v*v+35.*pow(v,22.))
+        } else {v * (2.4 + 47. * pow(v, 6.))};
     }
+    let mut returns = [0.; EXTRA];
+    let rows = if spill { EXTRA } else { BACK };
+    for (i, distance) in returns.iter_mut().take(rows).enumerate() {
+        let v = (i + 1) as f64 / rows as f64;
+        *distance = if spill {
+            37. * v + 86. * v * v + 285. * pow(v, 9.)
+        } else {
+            if pair.is_some(){
+                9.*v + 98.*v*v + 286.*pow(v,28.)
+            }else{8. * v + 35. * v * v + 350. * pow(v, 7.)}
+        };
+    }
+    // An unprojected column shares its front angles with the rest of the
+    // frame. Pressure grids also hold the lowest face rows fixed through
+    // lip advance. Sample the same phase spacing and host trig once.
+    let samples = core::array::from_fn(|j| {
+        let row = j + TROUGH;
+        let theta = if nx == 0 {
+            PI * j as f64 / (LAST - TROUGH) as f64
+        } else if row <= BASE {
+            j as f64 / 16.
+        } else {
+            let v = (row - BASE) as f64 / (LAST - BASE) as f64;
+            1.5 + (PI - 1.5) * v * (1.7 - 0.7 * v)
+        };
+        [theta, sin(theta), cos(theta)]
+    });
     let sampling = Sampling::new(spill);
     for i in 0..WIDTH {
         mesh.column(
@@ -1065,11 +1555,14 @@ pub unsafe extern "C" fn sea_build(
             developed,
             &water,
             &flats,
+            &samples,
+            &returns,
             &mut count,
             sampling.at(i),
+            pair.as_ref(),
         );
     }
-    mesh.normals();
+    mesh.normals(series>1 && pair.is_some());
     count
 }
 
@@ -1077,7 +1570,7 @@ impl Column {
     // Historical spray launches sample the undisturbed chart, before
     // either of the current frame's dynamic fields was attached.
     pub fn bare(&self, a: f64, t: f64, developed: f64) -> (f64, f64) {
-        let empty = Water {
+        let empty = Water { limits: None,
             foam: &[],
             offset: 0.,
             a: &[],
@@ -1097,4 +1590,75 @@ pub fn layer_sample(u: f64, z: f64) -> (f64, f64, f64, f64) {
     let w = unsafe { grids.view() };
     let [h, x, z, e] = w.layer(u, z, [0, 1, 2, 3]);
     (h, x, z, aeration(e))
+}
+
+// Camera-only clearance. Every row of a column has the same X. In each
+// slab, subtract the Y,Z of the sightline at X. The boom now pierces
+// a triangle iff its projected triangle contains (0,0). Include near
+// misses at the three edges so an approaching curl eases the lens in.
+// The soft margin is for framing. JS limits the final zoom after smoothing.
+#[no_mangle]
+pub unsafe extern "C" fn sea_boom(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64) -> f64 {
+    let len = sqrt(dx * dx + dy * dy + dz * dz);
+    if dx.abs() < 1. || len < 2.6 {
+        return 1.;
+    }
+    let pos = &(*addr_of!(OUT)).pos;
+    let mut limit = len;
+    let at = |i: usize| (pos[i][0] as f64 - x) / dx;
+    for i in 0..WIDTH - 1 {
+        let (u, v) = (at(i), at(i + 1));
+        let lo = u.min(v) * len;
+        let hi = u.max(v) * len;
+        if hi < 1.55 || lo > limit + 0.55 {
+            continue;
+        }
+        let y0 = y + dy * u;
+        let z0 = z + dz * u;
+        let y1 = y + dy * v;
+        let z1 = z + dz * v;
+        let range = sqrt((limit + 0.55 - lo).max(0.) / 8.);
+        let mut a = [0.0_f64; 3];
+        let mut b = a;
+        for j in 0..LAST + 1 + EXTRA {
+            let k = j * WIDTH + i;
+            let c = [pos[k][1] as f64 - y0, pos[k][2] as f64 - z0, u * len];
+            let d = [
+                pos[k + 1][1] as f64 - y1,
+                pos[k + 1][2] as f64 - z1,
+                v * len,
+            ];
+            if j > 0
+                && a[0].min(b[0]).min(c[0]).min(d[0]) <= range
+                && a[0].max(b[0]).max(c[0]).max(d[0]) >= -range
+                && a[1].min(b[1]).min(c[1]).min(d[1]) <= range
+                && a[1].max(b[1]).max(c[1]).max(d[1]) >= -range
+            {
+                for [p, q, r] in [[a, c, b], [c, d, b]] {
+                    let cross = |s: [f64; 3], t: [f64; 3]| s[0] * t[1] - s[1] * t[0];
+                    let (l, m, n) = (cross(q, r), cross(r, p), cross(p, q));
+                    if l.min(m).min(n) >= 0. || l.max(m).max(n) <= 0. {
+                        let area = l + m + n;
+                        if area.abs() > 1e-15 {
+                            let hit = (p[2] * l + q[2] * m + r[2] * n) / area;
+                            limit = limit.min(hit - 0.55);
+                        }
+                    }
+                    for (s, t) in [(p, q), (q, r), (r, p)] {
+                        let (h, g) = (t[0] - s[0], t[1] - s[1]);
+                        let f = (-(s[0] * h + s[1] * g) / (h * h + g * g).max(1e-15)).clamp(0., 1.);
+                        let (yy, zz) = (s[0] + f * h, s[1] + f * g);
+                        let reach = s[2] + f * (t[2] - s[2]);
+                        // Taper the clearance corridor near the rider.
+                        let width = (reach * 0.26).clamp(0.23, 1.);
+                        limit =
+                            limit.min(reach - 0.55 + 8. * (yy * yy + zz * zz) / (width * width));
+                    }
+                }
+            }
+            a = c;
+            b = d;
+        }
+    }
+    limit.max(0.) / len
 }

@@ -1,3 +1,6 @@
+import {showWorkshop} from './workshop.js';
+import {hasSets,outerStart} from './arrival.js';
+import {designKey,activeDesign} from './design.js';
 import {$,buttons} from './dom.js';
 import {readSetting,writeSetting,readJSON,writeJSON} from './storage.js';
 import {makeLineup,locals} from './lineup.js';
@@ -118,6 +121,28 @@ function update(site){
 export function makeBreakPicker({current,audition,onChange,temporaryRider=false}){
   const dialog=$('breaks'),confirm=$('confirmBreak'),close=$('cancelBreak');
   const conditions=$('weatherPresets');
+  const local=document.createElement('label'),gusts=document.createElement('input');
+  local.className='windOption';
+  gusts.type='checkbox';gusts.id='localWind';
+  const gateOption=document.createElement('label'),field=document.createElement('input');
+  gateOption.className='gateOption';
+  field.id='gateField';field.type='checkbox';
+  gateOption.title='Experimental. Bend the Pacific swell across the Gate using the local depth and current.';
+  gateOption.append(field,'2D swell');
+  field.onchange=()=>{draft.weather.gateField=field.checked;refresh()};
+  const member=$('waveSets'),varied=$('variedSets');
+  const stations=$('startStations'),quick=$('startQuick'),approach=$('startApproach'),outside=$('startOutside');
+  for(const station of [quick,approach,outside])station.onchange=()=>{
+    draft.startOutside=outside.checked;
+    draft.startApproach=approach.checked;
+    refresh();
+  };
+  varied.onchange=()=>{draft.varied=varied.checked;refresh()};
+  member.onchange=()=>{draft.sets=member.checked;refresh()};
+  const neighbor=$('neighbors');
+  neighbor.onchange=()=>{draft.neighbors=neighbor.checked;refresh()};
+  const extra=()=>breaks[selected].id==='hookipa'?'reef':'localWind';
+  gusts.onchange=()=>{draft.weather[extra()]=gusts.checked;refresh()};
   const gears=buttons(dialog,'[data-gear]'),launches=buttons(dialog,'[data-launch]');
   // Hold a draft for each spot during browsing. Cancel and Escape never
   // change the active ride, settings or persistent records.
@@ -137,8 +162,9 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     const site=activeBreak(),live=getSetup(site),rider=current()!==lineup.index;
     const base=getSetup(site,true);
     const options=selected!==site.index||live.time!==draft.time||
-      (!fixed&&(base.gear!==draft.gear||base.launch!==draft.launch))||
-      (site.open&&!sameWeather(live.weather,draft.weather));
+      (!fixed&&(base.gear!==draft.gear||base.launch!==draft.launch||base.neighbors!==draft.neighbors||base.sets!==draft.sets||(draft.sets&&base.varied!==draft.varied)||base.startOutside!==draft.startOutside||!!base.startApproach!==!!draft.startApproach||designKey(base.design)!==designKey(draft.design)))||
+      (site.open&&(!sameWeather(live.weather,draft.weather)||!!live.weather[extra()]!==!!draft.weather[extra()]||
+        !!live.weather.gateField!==!!draft.weather.gateField));
     const meter=feedback!==initialFeedback&&draft.gear==='wing'&&!fixed;
     return {rider,options,meter,any:rider||options||meter};
   }
@@ -175,7 +201,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     select(locations.get(mode).index);
   };
   let page='setup',previewRider,previewSpot;
-  function syncHome(rider,site,{gear,launch,time,weather},fixed,lockedLaunch){
+  function syncHome(rider,site,{gear,launch,time,weather},fixed,lockedLaunch,launchName){
     // Mirror the selected artwork without rendering a second Three.js scene.
     lineup.portraits(site);
     if(previewRider!==rider||previewSpot!==site){
@@ -199,8 +225,8 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     menus.weather.hidden=!site.open;
     menus.feedback.hidden=gear!=='wing';
     const values={surfer:rider.name,location:site.name,
-      gear:gearNames[gear]+(!fixed&&lockedLaunch?' · '+launchLabel(gear,launch):''),
-      launch:launchLabel(gear,launch),time:time[0].toUpperCase()+time.slice(1),
+      gear:gearNames[gear]+(activeDesign(gear,draft.design)?' ✦':'')+(!fixed&&lockedLaunch?' · '+launchLabel(gear,launch):''),
+      launch:launchName,time:time[0].toUpperCase()+time.slice(1),
       weather:site.open?weather.wind+' kt':'',
       feedback:feedback[0].toUpperCase()+feedback.slice(1)};
     for(const [id,button] of Object.entries(menus))button.querySelector('strong').textContent=values[id];
@@ -222,12 +248,16 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     page=name;
     const root=name==='setup';
     dialog.dataset.page=name;
-    $('breakTitle').textContent=root?'Set up your ride':menus[name].querySelector('small').textContent;
+    $('breakTitle').textContent=root?'Set up your ride':name==='workshop'?'Workshop':menus[name].querySelector('small').textContent;
     back.hidden=root;
     home.hidden=!root;
     $('setupSummary').hidden=root;
     $('lineup').hidden=name!=='surfer';
     $('spots').hidden=name!=='location';
+    $('workshop').hidden=name!=='workshop';
+    $('shapeBoard').hidden=name!=='gear'||!!fixedRig(locals[lineup.index]);
+    $('resetShape').hidden=name!=='workshop';
+    if(name==='workshop')showWorkshop(draft,locals[lineup.index],refresh);
     $('weatherBlock').hidden=name!=='weather';
     const singleChoice=['gear','launch','time','feedback'];
     $('gearPanel').hidden=!singleChoice.includes(name);
@@ -235,7 +265,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     if(!$('spots').hidden)showSpots(!!breaks[selected].open);
     refresh();
     const focus=root?(previous&&!previous.hidden?previous:menus.surfer):
-      name==='surfer'?lineup.card:name==='location'?cards[selected]:name==='weather'?
+      name==='workshop'?$('shapeInputs').querySelector('input'):name==='surfer'?lineup.card:name==='location'?cards[selected]:name==='weather'?
         (conditions.querySelector('[aria-pressed=true]')||conditions.firstElementChild):
       $(name+'Set').querySelector('[aria-pressed=true]');
     if(!dialog.open)dialog.showModal();
@@ -245,7 +275,8 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     if(next instanceof HTMLElement)next.focus({preventScroll:true});
   }
   for(const [id,b] of Object.entries(menus))b.onclick=()=>panel(id);
-  back.onclick=()=>panel('setup');
+  $('shapeBoard').onclick=()=>panel('workshop');
+  back.onclick=()=>panel(page==='workshop'?'gear':'setup');
   // Browser Back and Escape step out of a submenu. Direct S/B picks
   // also support dismissing the picker immediately with Escape.
   dialog.oncancel=e=>{
@@ -258,6 +289,10 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     const fixed=fixedRig(locals[lineup.index]);
     const selection={...draft,...fixed};
     const {gear,launch,weather,time}=selection;
+    const surfPaddle=!site.open&&gear==='surf'&&launch==='paddle';
+    const hasStations=surfPaddle&&!!outerStart(site);
+    const middle=hasStations&&!draft.sets&&!!draft.startApproach;
+    const launchName=middle?'Early paddle':launchLabel(gear,launch);
     const wing=gear==='wing',tow=launch==='tow',body=gear==='body',right=site.hand<0;
     const change=changes(fixed);
     const verb=change.meter&&!change.rider&&!change.options?'Apply feedback':midRide?(!change.any?'Keep this ride':change.options?'End ride and switch':'Restart as '+rider.name):
@@ -266,7 +301,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     confirm.hidden=!change.any;
     footer.hidden=page==='setup'&&!change.any;
     $('summaryPair').textContent=rider.name+' · '+site.name;
-    $('summaryRig').textContent=[gearNames[gear],launchLabel(gear,launch),time[0].toUpperCase()+time.slice(1)].join(' · ');
+    $('summaryRig').textContent=[(activeDesign(gear,draft.design)?'Custom ':'')+gearNames[gear],launchName,time[0].toUpperCase()+time.slice(1)].join(' · ');
     if(page==='location')$('breakTitle').textContent=site.open?'Open water':'Breaking waves';
     if(page==='surfer')lineup.describe(site.open,gearNames[draft.gear]);
     $('riderMeta').textContent=rider.spot+' · '+(wing||gear==='foil'?'1.95 m foil board':rider.board);
@@ -280,7 +315,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       b.setAttribute('aria-pressed',String(b.dataset.gear===gear));
     }
     const allowed=allowedLaunches(site,gear);
-    syncHome(rider,site,selection,fixed,allowed.length===1);
+    syncHome(rider,site,selection,fixed,allowed.length===1,launchName);
     for(const b of launches){
       b.setAttribute('aria-pressed',String(b.dataset.launch===launch));
       b.hidden=!allowed.includes(b.dataset.launch);
@@ -302,9 +337,27 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
       (tow?'Let the ski build speed. '+(touch?'Tap Release tow. ':'Tap Space to release. '):'')+
       (wing?(touch?'↑ Ease · ↓ Pump · Tap Flag wing to glide.':'↑ Ease · ↓ Pump · Space flags or grabs the wing.'):
         'Turn '+(right?'right':'left')+' down the line.');
+    $('neighborRow').hidden=!surfPaddle;
+    neighbor.checked=!!draft.neighbors;
+    $('setRow').hidden=$('neighborRow').hidden||!hasSets(site);
+    member.checked=!!draft.sets;
+    $('timingRow').hidden=$('setRow').hidden||!member.checked;
+    varied.checked=!!draft.varied;
+    stations.hidden=!hasStations;
+    approach.disabled=stations.hidden||draft.sets;
+    $('approachChoice').hidden=approach.disabled;
+    approach.checked=middle;
+    outside.checked=!!draft.startOutside;
+    quick.checked=!outside.checked&&!approach.checked;
+    $('outsideText').textContent=site.id==='wedge'?'Farther out · Trial':'Start farther out';
     $('setupGuide').textContent=gear==='foil'?'Build speed for lift. Ease into turns to keep flying.':
+      approach.checked?(site.id==='wedge'?'Paddle from launch. Short exit window.':'Paddle from launch.'):
+      !stations.hidden&&outside.checked?
+        (draft.sets?'Paddle for the first wave or wait for the next.':site.id==='wedge'?'Experimental offshore start. A short exit window.':'Start offshore with more time to paddle.'):
       site.shoreward?'Your split is measured toward shore.':'';
     if(site.open){
+      field.checked=!!weather.gateField;
+      gusts.checked=!!weather[extra()];
       const match=weatherList.findIndex(p=>sameWeather(p.weather,weather));
       for(const button of conditions.querySelectorAll('button'))button.setAttribute('aria-pressed',String(+button.dataset.preset===match));
       if(page==='weather')$('breakTitle').textContent=match<0?'Custom weather':'Weather';
@@ -329,9 +382,19 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
         button.textContent=name;
         detail.textContent=weather.wind+' kt · '+weather.waves+' m';
         button.append(detail);
-        button.onclick=()=>{draft.weather={...weather};refresh()};
+        button.onclick=()=>{draft.weather={...weather,[extra()]:!!draft.weather[extra()],...(site.id==='crissy'?{gateField:!!draft.weather.gateField}:{})};refresh()};
         return button;
       }));
+      if(['crissy','third','hookipa'].includes(site.id)){
+        const gate=site.id==='crissy',reef=site.id==='hookipa';
+        gusts.id=reef?'reefTransit':'localWind';
+        const text=document.createElement('span');
+        text.textContent=reef?'Reef crossing':gate?'Gusts + lee':'Gusts';
+        local.title=reef?'Experimental shallow shelf. The foil can strike bottom in a trough.':gate?'Moving gusts and wind shadows behind the headlands and bridge bases':'Moving gusts across the channel';
+        local.replaceChildren(gusts,text);
+        conditions.append(local);
+        if(gate)conditions.append(gateOption);
+      }
     }
     cards.forEach((button,n)=>{
       button.setAttribute('aria-pressed',String(n===selected));
@@ -409,6 +472,11 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     const key=e.code,enter=e.key==='Enter'||key==='NumpadEnter';
     const target=e.target;
     if(!(target instanceof HTMLElement))return;
+    if(target===$('shapeBoard')||target===$('resetShape')||target.closest('#finLayout'))return;
+    if(target===gusts||target===field||target===neighbor||target===member||target===varied||target.closest('#startStations')){
+      if(enter){e.preventDefault();if(!e.repeat)target.click()}
+      return;
+    }
     if(!enter&&target.matches('input[type=range]'))return;
     if(key==='KeyB'||key==='KeyS'){
       e.preventDefault();

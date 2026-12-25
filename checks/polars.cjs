@@ -3,7 +3,7 @@
 const {site,runBrowser,ridePage,initialSetup,browserErrors,manualClock,waitForTrace}=require('./browser.cjs');
 const assert=require('node:assert/strict');
 const errors=[];
-const fine=[[1280,800],[1024,768],[960,540],[768,540]];
+const fine=[[1280,800],[1024,768],[960,540],[768,540],[504,777],[777,504]];
 const coarse=[[844,390,55],[874,402,70],[812,375,55],[740,280,16],[667,375,16],[568,265,16],[1024,768,16]];
 const cases=[['crissy','wing','sail'],['wedge','surf','paddle'],['pipeline','foil','paddle']];
 async function run(browser,[spot,gear,launch],touch){
@@ -39,15 +39,15 @@ async function run(browser,[spot,gear,launch],touch){
       const bad=[];
       const polar=el('#forcePolars');
       const tests=mode==='pause'?['#flowToggle','#polarToggle','#flowMode','#windMode','#windToggle',...wing?['#currentToggle','#currentMode']:[],'#continue','#changeSetup','#home','#instructions','#restart']:
-        ['#forcePolars','#flowKey'];
+        ['#forcePolars','#flowKey',...mode==='flow'?[]:['#gps']];
       const against=mode==='pause'?tests:['.stats','#readout','#speedTarget','#trimPanel','nav','#gps','#bearing','#stick','#stance','#warning','#flowKey','#left','#right','#pump','#hard'];
       for(const id of tests){
         const a=rect(id);
         const expected=mode==='pause'||mode==='both'||(id==='#forcePolars'?mode==='polar':mode==='flow');
-        if(!!a!==expected)bad.push(id+' visibility');
+        if(!!a!==(id==='#gps'||expected))bad.push(id+' visibility');
         if(!a)continue;
         if(a.left<-.5||a.top<-.5||a.right>innerWidth+.5||a.bottom>innerHeight+.5)bad.push(id+' clipped');
-        if(mode==='pause'&&!document.elementFromPoint(a.x+a.width/2,a.y+a.height/2)?.closest(id))bad.push(id+' unreachable');
+        if((mode==='pause'||id==='#gps')&&!document.elementFromPoint(a.x+a.width/2,a.y+a.height/2)?.closest(id))bad.push(id+' unreachable');
         for(const other of against){
           if(other===id)continue;
           const b=rect(other);
@@ -105,8 +105,12 @@ async function run(browser,[spot,gear,launch],touch){
   if(touch)await key('l');
   await tick(1);
   for(const mode of ['polar','both','flow']){
-    if(mode==='both')await key('v');
-    if(mode==='flow')await key('l');
+    if(mode==='both'){
+      await key('v');
+      if(await page.getAttribute('#gps','aria-expanded')==='false')await tap('gps');
+      assert.equal(await page.getAttribute('#gps','aria-expanded'),'true');
+    }
+    if(mode==='flow'){if(touch)await tap('gps');await key('l')}
     for(const size of sizes){
       await resize(size);await inspect(size[0],size[1],mode);
       if(mode==='both')await shot(size[0],mode);

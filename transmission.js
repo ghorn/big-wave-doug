@@ -1,5 +1,6 @@
 import * as T from './vendor/three.module.min.js';
 import {begin,end} from './native.js';
+import {reflectionX} from './shape.js';
 
 // A patch of transmitted light, including only the rider and board.
 // Opaque surfaces still own their true depth. Never punch holes through
@@ -25,6 +26,18 @@ vec3 throughWater(vec3 light, vec3 point, float turbidity){
 }
 `;
 
+// The main pocket can be far away while the opposing jet crosses
+// the lens. Bound the projection of the sightline onto the crest by
+// the rider window and the eye, in the same local X as sea_build.
+const riderHalf=2.55;
+function reflectedCover(s,eye,body){
+  if(!s.cross)return false;
+  const seam=reflectionX(s);
+  // Reflected release span from shape.rs, leading to trailing side.
+  return Math.max(eye,body+riderHalf)>=seam-9.4 &&
+         Math.min(eye,body-riderHalf)<=seam+17.5;
+}
+
 export function transmissionView(renderer,scene,sea){
   const uniforms=sea.uniforms;
   let target;
@@ -33,11 +46,13 @@ export function transmissionView(renderer,scene,sea){
   // A second pass only when the view may cross the breaking crest.
   // Reuse a small offscreen buffer independently of screen resolution.
   return (camera,rig,s,at=null)=>{
+    if(!s.open)sea.prepareDepth(camera);
     const w=uniforms.glassStrength;
     w.value=0;
     if(s.open||!rig.group.visible||s.developed<.24||rig.group.parent!==scene)return;
     const local=s.shoreward?Math.abs(s.pocket)<115:s.pocket<25&&s.pocket>-66;
-    if(!local&&!s.kick&&!s.sheet&&!s.splash&&!at)return;
+    if(!local&&!s.kick&&!s.sheet&&!s.splash&&!at&&
+       !reflectedCover(s,camera.position.x,rig.group.position.x))return;
     const start=begin();
     if(!target){
       target=new T.WebGLRenderTarget(320,320,{generateMipmaps:false});
@@ -58,7 +73,7 @@ export function transmissionView(renderer,scene,sea){
     lens.position.copy(camera.position);
     lens.quaternion.copy(camera.quaternion);
     lens.layers.set(layer);
-    const k=camera.near/-focus.z,half=at?3.9:2.55;
+    const k=camera.near/-focus.z,half=at?3.9:riderHalf;
     lens.projectionMatrix.makePerspective(k*(focus.x-half),k*(focus.x+half),
       k*(focus.y+half),k*(focus.y-half),camera.near,camera.far);
     lens.projectionMatrixInverse.copy(lens.projectionMatrix).invert();

@@ -1,7 +1,11 @@
 /// <reference path="./globals.d.ts" />
 import {$,buttons,focusGame} from './dom.js';
+import {Vector3} from './vendor/three.module.min.js';
 import {clamp} from './math.js';
+import {localAir,hasLocalWind} from './local-wind.js';
 import {fixedStep} from './clock.js';
+import {rideTape} from './replay.js';
+import {replayPanel} from './review.js';
 import {readSetting,writeSetting} from './storage.js';
 import {lbf} from './force-sample.js';
 import {polarPanel} from './polar-panel.js';
@@ -13,11 +17,11 @@ import {knot,getSetup,recordSuffix,fixedLaunch} from './conditions.js';
 import {releaseTow} from './equipment.js';
 import {locals,riderIndex} from './lineup.js';
 import {assistedRail,softRail} from './steering.js';
-import {sheetPages} from './sheet-pages.js';
+import {sheetPages,takeoffHelp} from './sheet-pages.js';
 import {titleCamera} from './title-camera.js';
 import {display} from './display.js';
 import {makePilotRide,autopilot,shouldReset} from './pilot.js';
-import {makeRide,ride,onFoil,airborne as inFlight} from './ride.js';
+import {makeRide,ride,onFoil,catchProgress,airborne as inFlight} from './ride.js';
 import {bail,holdTicks} from './bail.js';
 import {wipeout} from './fall.js';
 import {sample} from './trace.js';
@@ -25,10 +29,15 @@ import {explain} from './cause.js';
 import {section} from './shape.js';
 import {activeBreak,courseLength} from './breaks.js';
 import {makeBreakPicker} from './break-picker.js';
-const trace=new URLSearchParams(location.search).has('trace')?(window.dougTrace=[]):null;
+const traceOptions=new URLSearchParams(location.search);
+const trace=traceOptions.has('trace')?(window.dougTrace=[]):null;
+const inspectWork=trace&&traceOptions.has('work');
+const inspectClearance=trace&&traceOptions.has('clearance');
+const inspectPumpWork=trace&&traceOptions.has('pumpWork');
+const inspectGripLoad=trace&&traceOptions.has('gripLoad');
 const fallTrace=trace?(window.dougFallTrace=[]):null;
 const canvas=$('scene'),sheet=$('sheet'),sound=window.surfAudio;
-const pages=sheetPages(sheet);
+const pages=sheetPages(sheet),tutorial=takeoffHelp({rideClock:traceOptions.get('readyStand')!=='late'});
 const options={front:0,audio:false,preview:1};
 const basicViews=['Wide view','Chase view','View from the shoulder'];
 const wingViews=[...basicViews,'Reverse chase'],surfViews=[...basicViews,'Waterline','Aerial'];
@@ -49,7 +58,7 @@ const handOnWing=()=>s.wing&&s.wantStand&&!s.driver;
 const stick=makeStick($('stick'),{press,release,
   kick(){if(handOnWing()&&s.flagged)pendingKick=true},
   pump(){if(handOnWing()&&!inputs.has('ArrowDown'))queuePump()},
-  enabled:()=>touchControls.matches&&mode==='play'&&!sheet.open&&!destinations.open});
+  enabled:()=>touchControls.matches&&!review.active&&mode==='play'&&!sheet.open&&!destinations.open});
 function clearInputs(){
   title.cancel();
   stick.clear();
@@ -97,6 +106,36 @@ let view;
 try {view=display(canvas);}
 catch(err){$('loading').textContent='Unable to load the 3D scene. Try a WebGL 2 browser.';throw err;}
 const meters=feedback();
+const tape=rideTape(),fallKeys=[];
+const noteTurn=direction=>fallKeys.push(direction);
+let practice=false;
+const review=replayPanel(view,tape,at=>{
+  dirty=true;
+  if(at===null){
+    if(fall)fall.draw();
+    else view.draw(s,options.front,0);
+    show(mode==='end'?'end':'pause');
+    return;
+  }
+  // Keep the best from the uninterrupted ride. A retry has its own GPS,
+  // force history and result, and cannot bank a new personal record.
+  if(fall)fall.clear();
+  fall=null;fallKeys.length=0;
+  s=tape.cut(at);clock=0;practice=true;splitBest=false;record='';
+  if(trace){trace.length=Math.min(trace.length,at);fallTrace.length=0}
+  set('play');gps.reset();gps.record(s);
+  focusGame();
+  announce('Practice · Records paused');
+});
+function openReplay(){
+  if(!tape.last||mode==='ready'||mode==='fall')return;
+  clearInputs();
+  if(sheet.open)sheet.close();
+  fall?.suspend();
+  sound.update({paused:true,t:s.t});
+  review.start(ridingViews(s),options.front,fallKeys);
+}
+$('reviewRide').onclick=openReplay;
 function showSurfer(){
   const rider=locals[surfer];
   $('surferName').textContent=rider.name;
@@ -107,8 +146,14 @@ function showSurfer(){
   $('boardName').textContent=rider.float||rider.body||rider.bodyboard||getSetup().gear==='surf'?rider.board:'1.95 m · 140 L foil board';
 }
 showSurfer();
-if(surfer!==3)view.select(surfer);
 let s=makePilotRide(locals[surfer]),mode='ready',last=performance.now(),clock=0;
+function fitBoard(){
+  view.select(surfer,s.foil?null:s.board.design);
+  if(s.board.design)$('boardName').textContent=s.foil?
+    'Custom · '+(s.board.design.frontArea??1240)+' cm² foil':
+    'Custom · '+s.board.length.toFixed(2)+' m';
+}
+fitBoard();
 const fixedRider=()=>!!fixedLaunch(s.gear);
 const title=titleCamera(canvas,()=>mode==='ready'&&!sheet.open&&!destinations.open);
 let fall,dialog='',returnTo='',notice=0,dirty=true;
@@ -149,10 +194,23 @@ const fields=[
   }
   return {key,toggle,update};
 });
+const airSample=new Vector3();
+let fieldLabels='',showLocal=false;
+function labelFields(){
+  let label=fieldLabels;
+  if(showLocal){
+    const local=s.trueAir||localAir(s.weather,s.position.x,s.position.z,s.elapsed,airSample);
+    label=label.replace('Wind ·','Wind '+Math.round(local.length()/knot)+' kt ·');
+  }
+  const text=$('flowLabel');
+  if(text.textContent!==label)text.textContent=label;
+}
 function refreshFields(){
   const labels=fields.map(f=>f.update()).filter(Boolean);
   const legend=$('flowKey');
-  $('flowLabel').textContent=labels.join('\n');
+  fieldLabels=labels.join('\n');
+  showLocal=fieldLabels.includes('Wind ·')&&hasLocalWind(s.weather);
+  labelFields();
   legend.hidden=!labels.length;
   legend.dataset.rows=String(labels.length);
   dirty=true;
@@ -196,7 +254,11 @@ const settled=()=>s.end==='late'||s.end==='land'||s.end==='rest';
 function set(m){
   mode=m;document.body.dataset.mode=m;
   polars.reset(m==='play'?s:null);
+  // The arms can continue an airborne steering effort during release.
+  const turning=m==='fall'&&s.end==='bail'
+    ?[...inputs].filter(([,key])=>key==='left'||key==='right'):[];
   clearInputs();dirty=true;
+  for(const [code,key] of turning)inputs.set(code,key);
   $('warning').hidden=true;$('status').hidden=true;$('wash').style.opacity='0';
   $('skip').hidden=$('fallReading').hidden=m!=='fall';
   $('phase').hidden=m!=='fall';
@@ -210,12 +272,13 @@ function set(m){
 }
 function reset(home=false){
   title.reset();
+  practice=false;fallKeys.length=0;
   if(!home)screenView.play();
   showSurfer();splitBest=false;
   if(trace){trace.length=0;fallTrace.length=0}
   if(fall)fall.clear();
   gps.reset();
-  fall=null;s=home?makePilotRide(locals[surfer]):makeRide(false,locals[surfer]);view.select(surfer);clock=0;
+  fall=null;s=home?makePilotRide(locals[surfer]):makeRide(false,locals[surfer]);fitBoard();clock=0;
   refreshFields();
   const preferred=cameras[cameraRig(s)];
   options.front=preferred<ridingViews(s).length?preferred:+!!s.foil;
@@ -225,6 +288,9 @@ function reset(home=false){
   $('rideSurfer').textContent=locals[surfer].name;
   $('distanceLabel').textContent='Split';
   set(home?'ready':'play');
+  // Scrubbing should revisit the same lineup, even across wave boundaries.
+  if(!home&&!s.open)s.lineupSeed=Math.random()*4294967296;
+  tape.reset(home?null:s);
   if(!home)gps.record(s);
   (home?$('start'):canvas).focus({preventScroll:true});
   if(!home)sound.cue(surfer===3?'doug':'start');
@@ -243,8 +309,8 @@ function bankSplit(){
   sound.cue(splitBest?'best':'finish');
 }
 function award(){
-  if(s.open)return;
-  best=Math.max(best,s.distance);
+  if(practice||s.open)return;
+  best=Math.max(best,s.distance,s.longestWave||0);
   saveRecords();
   record='Longest ride · '+Math.floor(best)+' m';
   if(fastest)record+=' · '+(splitBest?'New best':'Best')+' '+s.target+' m in '+fastest.toFixed(1)+' s';
@@ -267,7 +333,8 @@ function show(type){
   const details=[end&&fall?.collision,achievement].filter(Boolean).join(' · ');
   $('aftermath').hidden=!details;
   $('aftermath').textContent=details;
-  const split=s.completedAt?s.target+' m split in '+s.completedAt.toFixed(1)+' s. ':'';
+  const member=s.series?'Wave '+s.series+(s.series>1?' · '+Math.floor(s.distance)+' m this wave':'')+'. ':'';
+  const split=member+(s.completedAt?s.target+' m split in '+s.completedAt.toFixed(1)+' s. ':'');
   const landing=s.win?.kind==='launch'&&s.end!=='rest'?'You cleared the lip. ':
     kicked&&s.end!=='rest'?'You cleared the lip and landed out back. ':'';
   if(!info)$('summary').textContent=split+landing+(!end?(s.open?'Your ride is paused.':'The wave is paused.'):cause?.summary||'You’re clear of the wave.');
@@ -280,10 +347,11 @@ function show(type){
   const actions=document.querySelector('.sheetActions');
   if(actions instanceof HTMLElement)actions.hidden=info;
   $('result').hidden=info;
-  $('record').hidden=!end||best<1;
-  $('record').textContent=record;
+  $('record').hidden=!end||!practice&&best<1;
+  $('record').textContent=practice?'Practice ride · Personal records unchanged':record;
+  $('reviewRide').hidden=info||!tape.last||mode==='fall'||mode==='ready';
   $('endDist').parentElement.hidden=s.open;
-  $('endDist').textContent=s.open?'':Math.floor(s.distance)+' m';
+  $('endDist').textContent=s.open?'':Math.floor(s.distance+(s.setDistance||0))+' m';
   $('peak').textContent=mph(s.maxSpeed)+' mph';
   $('endTime').textContent=s.elapsed.toFixed(1)+' s';
   $('continue').lastElementChild.textContent=mode==='ready'?'Start ride':mode==='end'?'Ride again':'Resume';
@@ -366,6 +434,10 @@ function queuePump(){
   }
 }
 function press(code,key){
+  if(mode==='fall'&&s.end==='bail'&&!sheet.open&&(key==='left'||key==='right')){
+    inputs.set(code,key);
+    return;
+  }
   if(key==='back'&&mode!=='play'&&!s.wing&&!s.float)return;
   if(mode==='ready')reset();
   if(mode!=='play'||sheet.open||destinations.open)return;
@@ -386,10 +458,15 @@ function press(code,key){
   if(key==='forward'&&(s.float||legTrim||handOnWing()&&s.flagged&&code!=='stickY'))pendingKick=true;
   if(key==='back'&&(s.float||legTrim))pendingBrake=true;
   if(key==='back'&&s.wing&&code!=='stickY'&&!inputs.has('ArrowDown'))queuePump();
+  tutorial.press(s,key);
   inputs.set(code,key);
 }
 window.addEventListener('keydown',e=>{
   if(screenView.blocked||e.altKey||e.metaKey||e.ctrlKey)return;
+  if(review.active)return review.key(e);
+  if(e.code==='KeyJ'&&!destinations.open&&(!sheet.open||dialog!=='help')&&!e.repeat){
+    e.preventDefault();openReplay();return;
+  }
   const target=e.target instanceof Element?e.target:document.body;
   const code=e.key==='Enter'||e.code==='NumpadEnter'?'Enter':e.code;
   if(destinations.open||sheet.open&&target.closest('select')&&code!=='KeyP')return;
@@ -461,6 +538,7 @@ matchMedia('(orientation: landscape)').addEventListener('change',()=>{
 });
 touchControls.addEventListener('change',clearInputs);
 function away(){
+  if(review.active)return review.pause();
   clearInputs();
   if((mode==='play'||mode==='fall')&&!sheet.open&&!destinations.open)show('pause');
 }
@@ -481,7 +559,7 @@ function ridePhase(s,flying,airborne){
   if(flying)return 'On foil';
   if(airborne)return 'Airborne';
   if(s.open&&s.stage==='ride')return 'On the water';
-  if(s.stage==='paddle')return s.outside?'Swell passed':'Catch the swell';
+  if(s.stage==='paddle')return s.outside?'Swell passed':s.effort>.2?'Paddling':'Waiting';
   if(s.stage==='down')return 'Getting down';
   if(s.stage==='prone')return 'Prone';
   if(s.backside)return 'Out back';
@@ -493,6 +571,7 @@ function ridePhase(s,flying,airborne){
   return s.covered?'Inside the barrel':'Open face';
 }
 function hud(){
+  if(showLocal)labelFields();
   const paddle=s.stage==='paddle',free=s.stage==='ride';
   const up=s.wantStand;
   for(const b of controls)b.classList.toggle('active',held(b.dataset.ride)||
@@ -540,8 +619,8 @@ function hud(){
   $('stance').setAttribute('aria-label',s.rope?'Release tow · Space':tap+' · Hold to bail');
   $('bailMeter').hidden=!charging;
   $('bailFill').style.width=100*(s.bailHold||0)+'%';
-  // Draw attention to the cue, never to standing back up during a grab.
-  $('stance').classList.toggle('prompt',s.kick||s.backside?!!up:s.stage==='prone'&&!s.outside);
+  const hint=mode==='play'?tutorial.hint(s,touch):'';
+  $('stance').classList.toggle('prompt',s.stage==='prone'&&!!hint);
   $('stance').classList.toggle('lower',!!up);
   // Keep the needle continuous. Read the shortest angle from down the line.
   const heading=s.turn+(s.shoreward||s.open?Math.PI/2:0);
@@ -606,34 +685,19 @@ function hud(){
   $('splitTime').hidden=!split;
   write('splitTime',split?s.target+' m in '+s.completedAt.toFixed(1)+' s':'');
   $('progress').style.width=(s.open?0:split?100:clamp(s.distance/s.target)*100)+'%';
-  $('catchBar').hidden=!paddle;
-  // Sliding downhill alone can fill less than half the meter. The
-  // remainder measures actual distance gained on the moving section.
-  if(paddle)$('catchFill').style.width=100*(.45*clamp(s.downhill/Math.max(.1,s.catchNeed))**2+.55*clamp(s.run/(.11*s.board.length)))+'%';
+  const progress=catchProgress(s);
+  $('catchBar').hidden=progress===null;
+  $('catchFill').style.width=100*(progress??0)+'%';
   const low=!s.body&&free&&(s.freeboard<.026||s.stability<.65);
-  $('warning').hidden=mode!=='play'||(!s.message&&!charging);
-  const kick=s.message.includes('Hold left to kick out');
-  let tip=kick?(touch?'Hold Left alone to kick out':'Hold ← alone to kick out'):s.message;
-  if(touch)tip=tip.replace('Space releases','Tap Release tow').replace('Hold ↑ to kick','Push ↑ to kick')
-    .replace('Hold ↑ to swim','Push ↑ to swim').replace('Hold ↑ to paddle','Push ↑ to paddle')
-    .replace('Space to stand','Tap Stand').replace('Space to get down','Tap Get down')
-    .replace('Space to grab the board','Tap Grab').replace('Space to release the line','Tap Release tow')
-    .replace('Space to release','Tap Release tow').replace('Space to flag','Tap Flag wing')
-    .replace('↓ Sheet in · ↑ Ease · Space Flag','Drag for trim · Tap Flag wing');
-  if(s.flagged&&s.wing&&s.wantStand&&tip.startsWith('Wing flagged')){
-    if(held('back')||stick.sheet>0)tip=touch?'Center, then pull down':'Release ↓, then tap ↓ to grab';
-    else if(touch)tip='Full ↑ Leg pump · ↓ Grab';
-  }
-  if(boardTrim&&!paddling&&tip==='Lean forward for speed')tip='Drive ↑ to carry speed';
-  if(charging)tip='Release to '+(tap==='Cancel'?'cancel pop-up':tap.toLowerCase())+' · Hold to bail';
-  write('warning',tip);
+  $('warning').hidden=!hint;
+  write('warning',hint);
   $('phase').hidden=mode!=='play';
   const state=ridePhase(s,flying,airborne);
-  write('phase',s.win?'Wedge win · '+state:state);
+  write('phase',(practice?'Practice · ':'')+(s.series?'Wave '+s.series+' · ':'')+(s.win?'Wedge win · ':'')+state);
   const draft=s.sink<.005?'<1':Math.round(s.sink*100);
   let target='';
   if(s.rope)target=Math.round(lbf(s.rope.tension))+' lbf tension';
-  else if(!airborne&&paddle&&!s.outside)target='Downhill · '+mph(s.downhill)+' / '+mph(s.catchNeed)+' mph';
+  else if(!airborne&&progress!==null)target='Downhill · '+mph(s.downhill)+' / '+mph(s.catchNeed)+' mph';
   else if(!airborne&&!s.foil)target='Draft '+draft+' cm';
   write('contactReading',target);
   $('contactReading').hidden=!target;
@@ -650,6 +714,11 @@ function hud(){
 function frame(now){
   const dt=clamp((now-last)/1000,0,.25);last=now;
   if(now>notice)$('status').hidden=true;
+  if(review.active){
+    if(!screenView.blocked){review.update(dt,dirty);dirty=false}
+    requestAnimationFrame(frame);
+    return;
+  }
   if(!destinations.open&&((!sheet.open&&!screenView.blocked)||dirty)){
     const frameStart=begin();
     const tick=sheet.open||screenView.blocked?0:dt;
@@ -685,19 +754,32 @@ function frame(now){
         // Steering biases the paddle strokes while prone. Standing trim
         // is a separate degree of control from the rail command.
         const steer=direction*(s.stand?softRail:1);
+        const releaseNow=stanceTicks>=holdTicks&&!fixedRider();
+        if(trace&&s.railRate)s.inspectRail=trace.length<14400;
+        if(inspectGripLoad)s.inspectGripLoad=trace.length<14400;
+        if(inspectClearance&&s.open&&s.foil)s.inspectClearance=trace.length<14400;
+        if(inspectWork||inspectPumpWork){
+          s.inspectFootLoads=trace.length<14400;
+          if(s.foil||s.riderWind)s.inspectFluidBudget=!!inspectWork&&s.inspectFootLoads;
+          if(s.foil){
+            s.inspectPumpWork=!!inspectPumpWork&&s.inspectFootLoads;
+          }
+        }
+        tape.record(s,steer,power,toggle,back,releaseNow);
         ride(s,fixedStep,assistedRail(s,steer,power,back),power,toggle,back);
         if(s.inspectForces)polars.record(s);
         gps.record(s);
-        if(stanceTicks>=holdTicks&&!fixedRider())bail(s);
+        if(releaseNow)bail(s);
+        tape.commit(s);
         if(trace&&trace.length<14400)trace.push(sample(s,steer,power,toggle,back));
         clock-=fixedStep;
       }
       finishTiming('simulation.update',physical);
-      if(!previousSplit&&s.completedAt)bankSplit();
+      if(!practice&&!previousSplit&&s.completedAt)bankSplit();
     }
     if(fall){
       const physical=begin();
-      fall.advance(tick);
+      fall.advance(tick,Number(held('left'))-Number(held('right')),noteTurn);
       finishTiming('simulation.fall',physical);
       const fx=fall.draw();
       $('wash').style.opacity=fx.splash;

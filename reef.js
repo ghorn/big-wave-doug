@@ -1,5 +1,10 @@
+import {solar,daylight} from './daylight.js';
+import {waterWindow,underwaterLight} from './water-window.js';
 import {seededRandom} from './random.js';
 import {beds,bedHeight,bedVertex,grid} from './bathymetry.js';
+import {fishHabitat,createSchools,makeFish} from './fish.js';
+import {foilFlow} from './conditions.js';
+import {landAt} from './strait.js';
 // The same continuous reef height field drives the solid mesh and contact solver.
 export function makeReef(T) {
   const scene = new T.Scene();
@@ -18,16 +23,32 @@ export function makeReef(T) {
   noise.minFilter=T.LinearMipmapLinearFilter;
   noise.magFilter=T.LinearFilter;
   noise.generateMipmaps=noise.needsUpdate=true;
-  const uniforms = { tm:{value:0}, center:{value:new T.Vector3()}, grains:{value:noise},
+  const canopy=waterWindow(T),sun=new T.Vector3(),key=new T.Vector3();
+  function lightPath(flow,focus,shift,wave){
+    canopy.update(flow,focus,shift);
+    const hour=solar(wave,sun);
+    uniforms.hour.value=hour;
+    // Refract the key through a level patch for underwater illumination.
+    key.copy(sun).multiplyScalar(1/1.333);
+    key.y=Math.sqrt(1-key.x*key.x-key.z*key.z);
+    light.position.copy(key);
+    light.color.set(hour===1?0xffe2bd:hour===2?0xfbdcf9:0xdefaff);
+    light.intensity=hour?1.87:2.67;
+    scene.fog.density=site.haze*.50;
+    scene.fog.color.setRGB(...site.mist,T.SRGBColorSpace);
+  }
+  const uniforms = { topField:{value:canopy.map},airField:{value:canopy.froth},topOrigin:{value:canopy.origin},
+    airSun:{value:sun},wetSun:{value:key},hour:{value:0},tm:{value:0}, center:{value:new T.Vector3()}, grains:{value:noise},
     origin:{value:new T.Vector2()},sea:{value:new T.Vector3()},haze:{value:0},
     kind:{value:0},sediment:{value:0},surface:{value:0},burst:{value:0}, heightPx:{value:800} };
-  const common = /* glsl */`
+  const common = daylight + /* glsl */`
     uniform float tm,burst,kind,haze,surface;
     uniform vec2 origin;
     uniform vec3 sea;
     uniform vec3 center;
     uniform sampler2D grains;
     varying vec3 wp;
+    ${underwaterLight}
     vec3 n(vec2 p){ return texture2D(grains,(p+.5)/256.).rgb; }
     float turbulence(vec2 p){
       vec3 a = n(p), b = n(p*2.04), c = n(p*4.17), d = n(p*8.58);
@@ -35,8 +56,10 @@ export function makeReef(T) {
     }
     // Shallow shafts share a vanishing point and move with the surface.
     float shafts(vec3 ray) {
-      vec2 q = (ray.xy - vec2(.42,.72)) / max(.22, abs(ray.z));
-      float line = atan(q.x,-q.y)*58.;
+      vec3 east=normalize(cross(wetSun,vec3(0.,0.,1.)));
+      vec2 q=vec2(dot(ray,east),dot(ray,cross(wetSun,east)));
+      float line = atan(q.x,-q.y+.00001)*58.;
+      line+=1.42*n(vec2(3.*ray.y,3.*ray.x+tm*.25)).x;
       float f = n(vec2(line*.18,tm*.17)).r*.55+
         n(vec2(line*.82,tm*.27)).g*.28+n(vec2(line*2.93,tm*.55)).b*.17;
       return smoothstep(.28,.94,f)*(.31+smoothstep(-.6,.7,ray.y));
@@ -44,9 +67,9 @@ export function makeReef(T) {
     vec3 mist(vec3 d){
       vec3 water = mix(sea*vec3(.53,.28,.42),sea,
             smoothstep(-.27,.37,d.y));
-      float glow = max(dot(d,normalize(vec3(.46,.76,-1.))),0.);
+      float glow = max(dot(d,wetSun),0.);
       water += vec3(.04,.27,.23)*pow(glow,6.);
-      return water+vec3(.25,.61,.57)*.25*shafts(d);
+      return water+vec3(.25,.61,.57)*.15*shafts(d);
     }
   `;
   const ceiling = new T.Mesh(new T.SphereGeometry(36,32,20), new T.ShaderMaterial({
@@ -58,17 +81,45 @@ export function makeReef(T) {
     void main(){
       vec3 d=normalize(wp-cameraPosition);
       vec3 col=mist(d);
-      if(d.y>.035){
-        vec2 horizon=cameraPosition.xz+d.xz*max(.85,surface-cameraPosition.y)/max(.02,d.y);
+      if(d.y>.018){
+        float dy=max(.065,d.y);
+        float t=max(.25,interfaceAt(cameraPosition.xz).x-cameraPosition.y)/dy;
+        // One correction for a sloping surface. A steep lip can have
+        // multiple hits, so fade to deep radiance toward grazing rays.
+        vec4 front=interfaceAt(cameraPosition.xz+t*d.xz);
+        t=clamp(t+(front.x-cameraPosition.y-t*d.y)/max(.45,dy-dot(front.yz,d.xz)),.18,32.);
+        vec2 xz=cameraPosition.xz+t*d.xz;
+        vec4 top=interfaceAt(xz);
         vec2 drift=vec2(.65,.19)*tm;
-        vec2 swell=horizon*vec2(1.5,2.4)+drift;
+        vec2 swell=(xz+origin)*vec2(1.5,2.4)+drift;
         float a=turbulence(swell);
-        float b=turbulence(swell*2.4-drift*1.7+a*3.);
-        float silk=smoothstep(.56,.74,a*.44+b*.56);
-        float glare=pow(max(0.,dot(d,normalize(vec3(.46,.76,-1.)))),12.);
-        vec3 skin=mix(sea*.8,sea*1.54+vec3(.22,.11,.05),smoothstep(.25,.72,a+b*.21));
-        skin+=vec3(.34,.52,.47)*(silk+glare*.74);
-        col=mix(col,skin,smoothstep(.04,.35,d.y));
+        vec3 b=n(swell*3.8-drift*1.7+a*3.);
+        vec2 slope=top.yz+(b.rg-.5)*.32+(n(swell*1.3).gb-.5)*.18;
+        vec3 N=normalize(vec3(-slope.x,1.,-slope.y));
+        float mu=clamp(dot(d,N),0.,1.);
+        float exitCos=sqrt(max(0.,1.-indexWater*indexWater*(1.-mu*mu)));
+        vec3 intoAir=indexWater*(d-N*mu)+exitCos*N;
+        // The underside mirrors the water column at total internal reflection.
+        vec3 back=reflect(d,N);
+        vec3 reflection=mist(back)*(.98+.3*a);
+        // Diffuse return from below, broken into patches at the rough
+        // underside. Air scatters a broad lobe even outside the window.
+        float gas=frothAt(xz);
+        float patches=.64*a+.22*b.y+.14*n(1.6*swell+2.1*a).x;
+        float silt=smoothstep(.30,.73,patches);
+        float scatterLight=(.25+.95*silt)*(.48+.52*abs(back.y));
+        vec3 scattered=sea*(.36+1.22*scatterLight);
+        scattered+=vec3(.31,.44,.39)*smoothstep(.53,.75,patches)*(1.+gas);
+        reflection+=scattered*.78;
+        float windowLight=skyFraction(mu,exitCos)*exp(-1.34*top.w);
+        vec3 daylightRay=airLight(intoAir,airSun);
+        vec3 skin=mix(reflection,daylightRay,windowLight);
+        vec3 foamLight=vec3(.46,.73,.73)*(.64+.82*silt);
+        skin=mix(skin,foamLight,gas*(.53+.4*silt));
+        float glint=smoothstep(.53,.84,.72*a+.28*b.b)*pow(max(0.,dot(d,wetSun)),9.);
+        skin+=lightTint()*glint*.47*windowLight;
+        vec3 gain=visibility(t)*smoothstep(.018,.36,d.y);
+        col=mix(col,skin,gain);
       }
       gl_FragColor=vec4(col,1.);
     }`
@@ -77,10 +128,10 @@ export function makeReef(T) {
   ceiling.renderOrder=-100;
   scene.add(ceiling);
 
-  let site=beds.blacks,offsetX=0,offsetZ=0,cellX,cellZ;
+  let site=beds.blacks,offsetX=0,offsetZ=0,cellX,cellZ,schools,fish;
   function locate(id,x,z){
     site=beds[id]||beds.blacks;
-    offsetX=x;offsetZ=z;cellX=cellZ=undefined;
+    offsetX=x;offsetZ=z;cellX=cellZ=undefined;schools=undefined;
     uniforms.kind.value=site.kind;
     uniforms.sea.value.fromArray(site.mist);
     uniforms.haze.value=site.haze;
@@ -91,16 +142,16 @@ export function makeReef(T) {
   locate('blacks',0,0);
   const floor=(x,z)=>bedHeight(site,x+offsetX,z+offsetZ);
   const groundVS = /* glsl */`
-    varying vec3 wp, normalW, tint;
+    varying vec3 wp, normalW, rockTint;
     attribute vec3 stone;
     void main(){
       wp=position;
       normalW=normal;
-      tint=stone;
+      rockTint=stone;
       gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
     }`;
   const groundFS = common + /* glsl */`
-    varying vec3 normalW, tint;
+    varying vec3 normalW, rockTint;
     float ribbons(vec2 uv) {
       vec2 t=vec2(tm*.41,-tm*.33);
       vec2 a=n(uv*1.23+t).xy+n(-uv*1.39+t+5.).yx-1.;
@@ -119,7 +170,7 @@ export function makeReef(T) {
       vec3 grit=n(uv*65.);
       float r=turbulence(uv*3.);
       vec3 norm=normalize(normalW+.33*(grit-.5)+.36*(n(uv*7.)-.5));
-      float ndl=max(0.,dot(norm,normalize(vec3(.47,1.,-.55))));
+      float ndl=max(0.,dot(norm,wetSun));
       float pool=smoothstep(.16,.76,turbulence(uv*.7+tm*.12));
       float caustic = ribbons(uv+tm*.19)*.9;
       vec3 rock;
@@ -147,17 +198,24 @@ export function makeReef(T) {
         rock=mix(rock,vec3(.63,.365,.4),smoothstep(.66,.83,r+.35*(grit.g-.5)));
         rock=mix(rock,vec3(.77,.68,.5),1.-smoothstep(.22,.36,crevice));
       }
-      bool tips=tint.r>.001;
-      if(tips){rock=tint;ao=.92;}
-      float cover=exp(-.11*max(0.,surface-wp.y));
+      bool tips=rockTint.r>.001;
+      if(tips){rock=rockTint;ao=.92;}
+      vec4 top=interfaceAt(wp.xz);
+      float waterDepth=max(0.,top.x-wp.y);
+      vec4 above=interfaceAt(wp.xz+wetSun.xz*waterDepth/wetSun.y);
+      vec3 beam=visibility(max(0.,above.x-wp.y+above.w)/wetSun.y);
+      beam*=1.-.65*frothAt(wp.xz+wetSun.xz*waterDepth/wetSun.y);
+      float cover=beam.g;
+      float skylight=tint(vec3(1.),vec3(.64),vec3(.77)).r;
       vec3 col=rock*(.86+.28*grit.r)*vec3(.79,1.13,1.26)*
         (.33+.83*ndl)*ao*(.68+.55*pool)*(.45+.63*cover);
-      col+=vec3(.68,1.,.9)*ndl*pool*caustic*(.24+.53*ao)*cover;
-      if(tips)col+=tint*.27;
+      col*=skylight*(.74+.32*beam);
+      col+=vec3(.68,1.,.9)*ndl*pool*caustic*(.24+.53*ao)*beam*lightTint();
+      if(tips)col+=rockTint*.27;
       vec2 offset=(wp.xz-center.xz)*vec2(.8,1.3);
       float shadow=exp(-dot(offset,offset)*2.)*exp(-.52*max(0.,center.y-wp.y));
       col*=1.-shadow*.8;
-      float atten=exp(-haze*dist-.0052*dist*dist)*(1.-smoothstep(9.,14.,dist));
+      vec3 atten=visibility(dist)*exp(-.0052*dist*dist)*(1.-smoothstep(9.,14.,dist));
       col=mix(mist(ray),col,atten);
       gl_FragColor=vec4(col,1.);
     }`;
@@ -250,10 +308,9 @@ export function makeReef(T) {
     vertexShader: /* glsl */`
       uniform float tm,burst,heightPx,sediment;
       uniform vec3 center;
-      varying float alpha,ring;
+      varying float alpha;
       void main(){
         vec3 p = position*vec3(19.,5.6,14.)-vec3(9.5,5.,9.);
-        ring=step(.89,position.z);
         alpha=.16+position.x*.46;
         float size=.004+.014*position.z;
         if(position.z>.965){
@@ -262,16 +319,8 @@ export function makeReef(T) {
           float az=position.z*792.;
           float width=(.32+age*.83);
           p=center+vec3(cos(az)*width,age*.74-.24,sin(az)*width);
-          ring=0.;
           size=.01+position.y*.31;
           alpha=burst*.23*sediment*(1.-age);
-        }else if(ring>.5){
-          float age=fract(position.x+tm*(.48+position.y*.52));
-          float az=position.z*392.;
-          p=center+vec3(cos(az)*(.2+age),age*(2.1+2.*position.y)-.34,sin(az)*(.13+age));
-          p.x+=sin(2.*tm+age*8.)*.08;
-          size=.018+.057*position.y*position.y;
-          alpha=(1.-age)*(.47+burst*.49);
         }else{
           vec3 span=vec3(19.,5.6,14.);
           p=center+mod(p-center,span)-.5*span;
@@ -284,14 +333,12 @@ export function makeReef(T) {
         alpha*=smoothstep(.45,2.,-v.z)*(1.-smoothstep(5.,13.,-v.z));
       }`,
     fragmentShader: /* glsl */`
-      varying float alpha,ring;
+      varying float alpha;
       void main(){
         vec2 p=gl_PointCoord-.5;
         float r=length(p)*2.;
         float body=1.-smoothstep(0.,1.,r);
-        float edge=smoothstep(.55,.85,r)*(1.-smoothstep(.84,1.,r));
-        float shine=1.-smoothstep(.04,.15,length(p-vec2(-.21,-.21)));
-        gl_FragColor=vec4(vec3(.68,.95,1.)+.28*shine,alpha*mix(body,.76*edge+shine,ring));
+        gl_FragColor=vec4(.68,.95,1.,alpha*body);
       }`
   }));
   dust.frustumCulled=false;
@@ -305,5 +352,25 @@ export function makeReef(T) {
     uniforms.burst.value=impact;
     uniforms.heightPx.value=window.innerHeight*Math.min(2,window.devicePixelRatio||1);
   }
-  return {scene,update,floor,locate};
+  const eye=new T.Vector3(),rider=new T.Vector3(),sample=new T.Vector3(),drift=new T.Vector3();
+  function updateFish(id,age,camera,focus,shift,flow,wave){
+    if(!fishHabitat(id)){fish?.hide();return}
+    eye.set(camera.position.x+offsetX,camera.position.y,camera.position.z+offsetZ);
+    rider.set(focus.x+offsetX,focus.y,focus.z+offsetZ);
+    // Wash samples use the original fall coordinates. The reef uses a
+    // fixed chart offset and translates only the drawing origin in Z.
+    const water=(x,y,z)=>flow(sample.set(x-offsetX,y,z-offsetZ+shift));
+    const bed=(x,z)=>id==='crissy'&&landAt(x,z)?Infinity:floor(x-offsetX,z-offsetZ);
+    const {depth,foam=0}=water(eye.x,eye.y,eye.z);
+    if(depth<.16||eye.y<=bed(eye.x,eye.z)){fish?.hide();return}
+    const current=(x,y,z)=>{
+      const at=water(x,y,z);
+      if(!wave.open)return at.velocity;
+      foilFlow(x,z,wave.elapsed,wave.weather,Math.max(0,at.depth),drift.set(0,0,0));
+      return drift.negate();
+    };
+    const visible=(schools??=createSchools(id)).advance(age,eye,rider,water,bed,current);
+    (fish??=makeFish(T,scene)).draw(visible,eye,offsetX,offsetZ,age,foam,site);
+  }
+  return {scene,update,floor,locate,updateFish,lightPath};
 }

@@ -5,6 +5,9 @@ import * as T from './vendor/three.module.min.js';
 import {activeBreak,waveSpeed} from './breaks.js';
 import {runAt,section} from './shape.js';
 import {swell} from './swell.js';
+import {craftWakes,patrolPath,profiles,wakeRoom} from './craft-wake.js';
+import {towCourse} from './equipment.js';
+import {solar} from './daylight.js';
 const {abs,max,min,cos,sin,sqrt,PI}=Math;
 const V=(...a)=>new T.Vector3(...a);
 const black=0x111d29,ink=0x22354a,white=0xfff6df,amber=0xffb416,red=0xf44423;
@@ -216,10 +219,11 @@ function helicopter(a){
 // Sample the uppermost wet sheet of the rendered mesh, including the
 // back of the swell. Waiting surfers have fixed beach coordinates with
 // slight drift and bob. Nobody sticks to a travelling curl coordinate.
-export function surfaceProbe(mesh){
+export function surfaceProbe(mesh,strict=false){
   const g=mesh.geometry,p=g.attributes.position,{widthSegments:nx,heightSegments:ny}=g.parameters;
   const stride=nx+1;
   return (x,z)=>{
+    if(strict&&(x<p.getX(0)||x>p.getX(nx)))return NaN;
     let lo=0,hi=nx;
     while(hi-lo>1){
       const mid=(lo+hi)>>1;
@@ -243,8 +247,8 @@ export function surfaceProbe(mesh){
   };
 }
 
-// One draw call for the four possible ski wakes. The trail expands from
-// the stern and follows the local water rather than the craft's bank.
+// Short-lived airborne stern spray. Surface wash and the older wave
+// pattern are drawn from the fixed-world craft tracks.
 export function spray(scene,height,capacity=4,count=138){
   const geometry=new T.BufferGeometry();
   const xyz=new T.BufferAttribute(new Float32Array(3*count*capacity),3);
@@ -269,15 +273,15 @@ export function spray(scene,height,capacity=4,count=138){
     add(x,z,a,t){
       const c=cos(a.angle),s=sin(a.angle);
       for(let i=0;i<count;i++){
-        const [u,v,h,b]=grains[i],age=(u+.91*t)-Math.floor(u+.91*t);
-        const d=1.04+a.speed*age,w=(i%2?1:-1)*(.122+.377*v+age*(.47+b)*.68);
+        const [u,v,h,b]=grains[i],phase=(u+2.45*t)-Math.floor(u+2.45*t);
+        const age=phase*.38;
+        const d=1.36+a.speed*age,w=(i%2?1:-1)*(.11+.33*v+age*(.48+b));
         const X=x-c*d+s*w,Z=z+s*d+c*w;
         const y=height(X,Z);
         if(!Number.isFinite(y))continue;
-        const arc=max(0,age*(.34-age))*a.speed*h*1.7;
+        const arc=max(0,age*(.38-age))*a.speed*h*1.82;
         xyz.setXYZ(k,X,y+.037+arc,Z);
-        const sizeScale=138/count;
-        size.setXY(k++,sizeScale*(.04+.20*b),.1+.59*(1-age));
+        size.setXY(k++,.055+.18*b,.68*(1-phase)*min(1,max(0,(a.speed-1.4)/6)));
       }
     },
     draw(pixels){
@@ -289,18 +293,19 @@ export function spray(scene,height,capacity=4,count=138){
 }
 
 export function traffic(scene,mesh){
-  const height=surfaceProbe(mesh),foam=spray(scene,height);
+  const height=surfaceProbe(mesh),heightForWake=surfaceProbe(mesh,true),foam=spray(scene,height,4,15);
+  const wakes=craftWakes(scene,4,'Patrol ski wakes');
   const ahead=V(),up=V(),right=V(),basis=new T.Matrix4();
-  const eye=V(),axis=V();
+  const eye=V(),axis=V(),sun=V();
   let fleet=[],key,z0;
   function reset(s){
     for(const a of fleet){
       a.body.traverse(o=>o.geometry.dispose());
       scene.remove(a.body);
     }
-    key=s.wake;
+    key=s.lineupSeed??s.wake;
     const site=activeBreak();
-    fleet=s.title||s.stage==='preview'?[]:lineup(site.id,Math.random()*4294967296,s.tow);
+    fleet=s.title||s.stage==='preview'?[]:lineup(site.id,s.lineupSeed??Math.random()*4294967296,s.tow);
     const r=section(0,swell(0,0),true);
     // Anchor the waiting group to the launch, not the first drawn
     // frame. Tow starts offshore of the normal waiting position.
@@ -315,18 +320,27 @@ export function traffic(scene,mesh){
   return (s,p,camera,pixels)=>{
     // A wipeout keeps the existing wake object. Pausing and changing
     // view must not roll another crowd or advance any of its clocks.
-    if(key!==s.wake)reset(s);
+    if(key!==(s.lineupSeed??s.wake))reset(s);
     // Swell phase starts negative on a long paddle-in. Only the water
     // translation uses that clock. Backdating an outward-bound ski by
     // six seconds would put it (and its wake) across the launch point.
     // The wave clock also advances during a wipeout, unlike s.elapsed.
     const waveTime=s.t-1,t=waveTime+(s.lead||0);
+    const origin={x:s.travel,z:waveSpeed()*waveTime};
+    const driver=s.driver??s.towExit?.wakeDriver;
+    const corridor=driver?[0,2,4,6,8].map(time=>towCourse(s,time,driver)):
+      [{x:0,z:z0-12},{x:0,z:z0+21}];
+    const room=(x,z)=>wakeRoom(x,z,corridor,s.tow?7:6);
     for(const a of fleet){
       const {body,kind,phase}=a,air=kind==='helicopter',ski=kind==='ski';
       const angle=a.angle+(a.speed?0:.109*sin(t*.84+phase));
       const c=cos(angle),d=sin(angle),dist=a.speed?t*a.speed:.256*sin(t*.67+phase);
       const x=a.x-s.travel+dist*c,z=z0+a.z-waveSpeed()*waveTime-dist*d;
       body.visible=abs(x)<200&&abs(z)<255;
+      // A past wake remains visible if the ski leaves the lens or is
+      // hidden for rider readability. The path is monotone out of the lineup.
+      if(ski&&abs(x)<255&&abs(z)<275)
+        wakes.add(at=>patrolPath(a,z0,at),t,heightForWake,origin,profiles.ski,{room});
       if(!body.visible)continue;
       if(air){
         body.position.set(x,a.height+1.15*sin(t*.6+phase),z);
@@ -351,8 +365,9 @@ export function traffic(scene,mesh){
       axis.subVectors(camera.position,p);
       const f=eye.subVectors(body.position,p).dot(axis)/axis.lengthSq();
       body.visible=eye.lengthSq()>4.5&&!(f>0&&f<1.2&&eye.addScaledVector(axis,-f).lengthSq()<2.25);
-      if(ski&&body.visible)foam.add(x,z,a,t);
+      if(ski&&body.visible&&room(x,z)>.45)foam.add(x,z,a,t);
     }
     foam.draw(pixels);
+    wakes.draw(solar(s,sun));
   };
 }

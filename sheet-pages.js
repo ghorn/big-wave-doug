@@ -2,6 +2,37 @@ import {$} from './dom.js';
 import {activeBreak,courseLength} from './breaks.js';
 import {getSetup,fixedLaunch} from './conditions.js';
 
+// Learn from player actions only. A title demo or steering forecast can
+// run full rides, but neither should teach the player a control.
+export function takeoffHelp({rideClock=true}={}){
+  let paddled=false,stood=false;
+  const due=seconds=>seconds>=5-1e-9&&seconds<8;
+  return {
+    press(s,key){
+      if(s.open||s.tow||s.wing||s.wantStand)return;
+      if(key==='forward')paddled=true;
+      if(key==='stance'&&!fixedLaunch(s.gear))stood=true;
+    },
+    hint(s,touch){
+      if(s.open||s.tow||s.wing||s.outside||s.backside||s.kick||s.end||s.wantStand)return '';
+      if(s.stage==='paddle'&&!paddled&&due(s.elapsed)){
+        const action=s.body?'swim':s.float||s.bodyboard?'kick':'paddle';
+        return (touch?'Push ↑':'↑')+' to '+action;
+      }
+      // Share one quiet period with the paddle hint. A second five
+      // seconds after capture can put the first cue behind the closeout.
+      // Retain the old clock for matched tutorial comparisons.
+      const standCueAt=rideClock?Math.max(5,s.caughtAt):s.caughtAt+5;
+      const sinceStandCue=s.elapsed-standCueAt;
+      if(!stood&&s.stage==='prone'&&s.caughtAt&&!fixedLaunch(s.gear)&&
+        sinceStandCue>=-1e-9&&sinceStandCue<3){
+        return touch?'Tap Stand':'Space to stand';
+      }
+      return '';
+    }
+  };
+}
+
 function summary(site,gear,launch){
   switch(gear){
     case 'body':return 'Brent glides with one arm out in front.';
@@ -53,14 +84,14 @@ function controls(touch){
   for(const id of ['guidePower','guideBack','guideDrop','guideCarve'])$(id).parentElement.hidden=wing||fixed;
   $('guidePower').textContent=touch?(paddle?'Paddle':foil?'Pump':'Drive'):'↑';
   $('powerHint').textContent=foil?(paddle?'Paddle into the wave. ':'')+'Once up, tap ↑ to pump forward.':
-    paddle?'Paddle 4–7 s. Drive forward once up.':'Drive forward to carry speed.';
+    paddle?'Paddle until Prone. Drive forward once up.':'Drive forward to carry speed.';
   $('guideBack').textContent=touch?(foil?'Back':'Dig'):'↓';
   $('guideBack').nextElementSibling.textContent=foil?'Shift back. Alternate ↑ and ↓ for a stronger leg pump.':'Brake. Add ↓ to cut hard or ↑ to carve wide.';
   $('guideCarve').textContent=site.shoreward?'← / →':right?'→':'←';
   $('guideDrop').textContent=site.shoreward?'↑':right?'←':'→';
   $('guideFirst').textContent=site.shoreward?'Hold either rail':'Weight the '+(right?'right':'left')+' rail';
   $('guideOther').textContent=site.shoreward?'Lean forward':'Weight the '+(right?'left':'right')+' rail';
-  $('cueHint').textContent=site.open?' to carve.':' at the cue.';
+  $('cueHint').textContent=site.open?' to carve.':' near the bottom of the drop.';
   $('guideTip').textContent=site.open?' to carve right.':site.shoreward?' toward either open shoulder. Distance counts toward shore.':' to drop for speed or correct the turn.';
 }
 

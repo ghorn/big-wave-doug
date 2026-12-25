@@ -9,6 +9,7 @@ import {solar,daylight,cloudLight,droplets} from './daylight.js';
 import * as T from './vendor/three.module.min.js';
 import {activeBreak} from './breaks.js';
 import {airVelocity,seaHeight,seaSample,seaGrid,knot} from './conditions.js';
+import {hasLocalWind,localAir} from './local-wind.js';
 import {wasm,begin,end} from './native.js';
 import {oceanNoise} from './sea.js';
 import {surfaceTile,surfaceLight} from './surface-light.js';
@@ -310,6 +311,7 @@ function trail(scene,uniforms) {
   return (s,p)=>{
     const {weather,position,velocity,elapsed:t}=s;
     const x=position.x+p.x,z=position.z+p.z;
+    const localWind=weather.wind>0&&hasLocalWind(weather);
     airVelocity(weather,air);
     let dt=prev?t-prev.t:0;
     if(!prev||prev.s!==s||dt<0||dt>.32){
@@ -344,7 +346,9 @@ function trail(scene,uniforms) {
         const sprayX=waterX+out*acrossX-velocity.x*age,sprayZ=waterZ+out*acrossZ-velocity.z*age;
         const start=seaHeight(sprayX,sprayZ,t-age,weather);
         const carried=.19+.34*rnd(),fine=rnd()<.31;
-        drops.push({x:sprayX,z:sprayZ,y:start+.043,
+        // Freeze each short-lived drop's release air for analytic drift.
+        const driftAir=localWind?localAir(weather,sprayX,sprayZ,t-age,air):air;
+        drops.push({x:sprayX,z:sprayZ,y:start+.043,windX:driftAir.x,windZ:driftAir.z,
           u:local.u+vx*carried+kick*acrossX,
           v:local.v+vz*carried+kick*acrossZ,
           h:(1.24+.17*speed)*(rnd()+.18)*(.68+.32*hull)+local.dt*.65,
@@ -393,13 +397,13 @@ function trail(scene,uniforms) {
       // Analytic linear air drag and gravity in the world frame. Only
       // airborne particles drift with wind. The surface wake drifts with water.
       const age=t-d.t,flight=(1-exp(-age*d.drag))/d.drag,drift=age-flight;
-      const X=d.x+d.u*flight+air.x*drift,Z=d.z+d.v*flight+air.z*drift;
+      const X=d.x+d.u*flight+d.windX*drift,Z=d.z+d.v*flight+d.windZ*drift;
       const Y=d.y+d.h*flight-9.81*drift/d.drag;
       if(age>.73||Y<seaHeight(X,Z,t,weather)-.042)continue;
       pos.setXYZ(count,X-position.x,Y,Z-position.z);
       const memory=1-flight*d.drag;
-      motion.setXYZ(count,air.x+(d.u-air.x)*memory-velocity.x,d.h*memory-9.81*flight-velocity.y,
-        air.z+(d.v-air.z)*memory-velocity.z);
+      motion.setXYZ(count,d.windX+(d.u-d.windX)*memory-velocity.x,d.h*memory-9.81*flight-velocity.y,
+        d.windZ+(d.v-d.windZ)*memory-velocity.z);
       energy.setXY(count,(1-age/.73)*d.alpha,d.size*(1+1.35*age));
       drops[count++]=d;
     }

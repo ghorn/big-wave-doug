@@ -16,12 +16,14 @@ const group=(k,h,sigma)=>.5*sigma/k*(1+2*k*h/Math.sinh(2*k*h));
 export const count=257,stride=4; // integral, amplitude, second harmonic, depth
 
 export function ray(c,profile,U){
-  const {step,start,depth,alongX,max:H}=profile;
+  const {step,start,depth,alongX,max:H,spilling}=profile;
   const {kx,kz,omega,a}=c,k0=Math.hypot(kx,kz),kn=alongX?kx:kz,kt=alongX?kz:kx;
   const normalCurrent=alongX?U:0;
   const cg0=group(k0,H,omega),flux0=cg0*kn/k0+normalCurrent;
   const branch=sign(flux0)||1;
   const table=new Float64Array(count*stride);
+  const limits=spilling?new Float64Array(count):null;
+  const bound=spilling?new Float64Array(count):null;
   let prior=0,integral=0;
   for(let j=0;j<count;j++){
     const h=depth(start+j*step);
@@ -55,7 +57,12 @@ export function ray(c,profile,U){
     const action=flux0*flux>0?sqrt((sigma/omega)*flux0/flux):1;
     const target=a*(1+normalFraction*(action-1));
     const b=tanh(k*h);
-    const A=min(target,.446*b/k); // Miche limiting steepness for a single component
+    const limit=.446*b/k; // Miche limiting steepness for a single component
+    const A=spilling?target:min(target,limit);
+    if(limits){
+      limits[j]=target>0?min(limit,.39*h)/target:1;
+      bound[j]=k*(3-b*b)/(4*b*b*b);
+    }
     // Second order Stokes coefficient. Limit B/A to 1/4 where the
     // truncated profile would grow a synthetic crest at its trough.
     const B=min(A*.25,k*A*A*(3-b*b)/(4*b*b*b));
@@ -64,9 +71,22 @@ export function ray(c,profile,U){
     table[i]=integral;table[i+1]=A;table[i+2]=B;table[i+3]=h;
     prior=q;
   }
-  // Preserve assigned phases at each station's origin. No dependence on
-  // rider location. The Gate coordinate origin for this integral is midspan.
-  const center=128*stride,offset=kn*(start+128*step)-table[center];
+  if(limits){
+    // Finite-depth breaking removes outgoing action. Order each ray by
+    // the cross-reef component of its group velocity, including cross seas.
+    let transmission=1;
+    for(let k=0;k<count;k++){
+      const j=branch>0?k:count-1-k,i=j*stride;
+      transmission=min(transmission,limits[j]);
+      const A=table[i+1]*transmission;
+      table[i+1]=A;
+      table[i+2]=min(A*.25,bound[j]*A*A);
+    }
+  }
+  // Anchor shelf rays to the incoming offshore phase. Existing transects
+  // retain their phase origin at the middle station.
+  const origin=spilling?(branch>0?0:count-1):128;
+  const center=origin*stride,offset=kn*(start+origin*step)-table[center];
   for(let i=0;i<table.length;i+=stride)table[i]+=offset;
   return table;
 }

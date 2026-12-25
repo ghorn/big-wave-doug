@@ -1,10 +1,12 @@
+import {carryJet,makeDetached} from './detached.js';
 import {mix as blend} from './math.js';
 // Local impact model for plunging crests. Work in metres, with X fixed
 // along the beach and Z measured shoreward from the moving trough.
 // The incoming swell is prescribed. The response to its jet is evolved.
 import {wasm,begin,end} from './native.js';
 import {rollerTop} from './whitewater.js';
-import {activeBreak} from './breaks.js';
+import {activeBreak,waveSpeed} from './breaks.js';
+import {beds} from './bathymetry.js';
 import {swell} from './swell.js';
 import {section,runAt,runout,smooth,flatWater,stepSlope,jetRun,jetPacket} from './shape.js';
 
@@ -74,14 +76,28 @@ export function roller(wave,a,r){
   // The returning aerated bore pushes and entrains the hull. Its
   // visible height includes air, not an equivalent depth of dense water.
   const mix=smooth((rollerTop(r,water,z)-baseY(z,r))/.95);
+  if(water.mixedColumn){
+    const {gas,liquid}=water.mixedColumn(r.u,z);
+    // The turbulence proxy also colors and drives the upper roller.
+    // Identify just its lower-layer share for hydrostatic replacement.
+    const voidFraction=gas>0?weight*gas/(liquid+gas):0;
+    return {height:weight*flow.height,u:weight*flow.u,w:weight*(flow.w+2.4*mix),
+      air:weight*(flow.air+(1-flow.air)*mix),voidFraction,lowerAir:weight*flow.air*(1-mix)};
+  }
   if(mix)flow={height:flow.height,u:flow.u,w:flow.w+2.4*mix,air:flow.air+(1-flow.air)*mix};
   if(weight===1||flow===calm)return flow;
   return {height:flow.height*weight,u:flow.u*weight,w:flow.w*weight,air:flow.air*weight};
 }
-export function contactEdge(r,s){
-  if(r.spillAge!=null||r.edge<PI+1.3)return r.edge;
+export function canLand(r){
+  return r.spillAge==null&&r.edge>=PI+1.3;
+}
+export function contactEdge(r,s,alreadyCut=false){
+  if(!carryJet&&!canLand(r))return r.edge;
+  if(r.spillAge!=null||r.edge<=PI)return r.edge;
   const water=plunge(s);
-  return jetLimit(r,z=>baseY(z,r)+water.height(r.u,z));
+  const free=carryJet&&!alreadyCut?water.attached(r):r.edge;
+  const shell=free===r.edge?r:{...r,edge:free};
+  return canLand(shell)?jetLimit(shell,z=>baseY(z,r)+water.height(r.u,z)):free;
 }
 function contact(r,water){
   if(r.edge<PI+1.3)return null;
@@ -165,6 +181,13 @@ function read(s,x,z,slot){
   if(i<0||i>=s.sources.length-1||j<0||j>=nz-1)return 0;
   return bilinear(s.grid,index(i,j)+slot,nz*4,Z-j,X-i);
 }
+function mixedField(s,x,z,values){
+  const X=x/dx-s.left,Z=(z+half)/dz,i=floor(X),j=floor(Z);
+  if(i<0||i>=s.sources.length-1||j<0||j>=nz-1)return 0;
+  const k=i*nz+j,t=X-i;
+  const lo=blend(values[k],values[k+nz],t),hi=blend(values[k+1],values[k+nz+1],t);
+  return blend(lo,hi,Z-j);
+}
 function sourceAt(s,x){
   const q=x/dx-s.left,i=floor(q);
   if(i<0||i>=s.sources.length-1)return null;
@@ -180,20 +203,61 @@ function sourceAt(s,x){
 // four stored variables are surface elevation, X/Z current perturbations,
 // and a transported turbulent energy proxy. No board data enters here.
 const cells=nz*112;
-const waterBuffer=new Float32Array(wasm.memory.buffer,wasm.water_ptr(),20*cells);
+const gasBuffer=new Float32Array(wasm.memory.buffer,wasm.water_air_ptr(),3*cells);
+const gasAudit=new Float64Array(wasm.memory.buffer,wasm.water_air_budget(),8);
+const limits=new Float64Array(wasm.memory.buffer,wasm.released_ptr(),2*112);
+function attached(a,b,r,f,nx){
+  if(!a.retired||r.edge<=PI)return r.edge;
+  const q=r.u/dx,i=floor(q);
+  const j=i-a.left,k=i-b.left;
+  const x=j>=0&&j<nx-1?a.retired:null,y=k>=0&&k<nx-1?b.retired:null;
+  return wasm.attached_tip(r.edge,r.clock,r.h,
+    x?x[j]:-Infinity,x?x[j+1]:-Infinity,y?y[k]:-Infinity,y?y[k+1]:-Infinity,q-i,f);
+}
+const waterBuffer=new Float32Array(wasm.memory.buffer,wasm.water_ptr(),21*cells);
 // The cached simulation frames outlive a draw. Only stage the two
 // slices the mesh needs, and never overwrite them from a predictor.
 let priorA,priorB;
 function visibleFrames(a,b,nx,f){
   if(a!==priorA){waterBuffer.set(a.grid);priorA=a}
   if(b!==priorB){waterBuffer.set(b.grid,4*cells);priorB=b}
+  if(a.retired){
+    limits.set(a.retired);limits.set(b.retired,112);
+  }
   const address=waterBuffer.byteOffset;
-  return {a:address,b:address+16*cells,leftA:a.left,leftB:b.left,nx,f};
+  return {a:address,b:address+16*cells,leftA:a.left,leftB:b.left,nx,f,detached:!!a.retired};
 }
-export function makePlunge(preview=false,feed=1){
-  const nx=activeBreak().id==='wedge'?112:64;
+export const bulkWater=new URLSearchParams(globalThis.location?.search).has('bulk');
+export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trackGas=bulkWater,gasSupply=1){
+  const site=activeBreak(),nx=site.id==='wedge'?112:64;
+  const profile=beds[site.id].profile,speed=waveSpeed(site);
+  const layer=waterBuffer.subarray(20*cells);
+  // At fixed bed coordinates restrict the active layer to the water
+  // actually available under the undisturbed receiving surface. The
+  // launch wave supplies the rest state. The jet adds its own anomaly.
+  // Keep short contact-only triangle detail out of the pressure model.
+  function bedLayer(s,left,time){
+    for(let i=0;i<nx;i++){
+      const x=(left+i)*dx;
+      let r;
+      for(let j=0;j<nz;j++){
+        const z=(j-zero)*dz;
+        let h=profile(x,z+speed*time);
+        if(h<depth){
+          r??=section(x-s.travel,s,true,true,column);
+          h+=baseY(z,r);
+        }
+        layer[i*nz+j]=min(depth,h);
+      }
+    }
+  }
   const n=nx*nz;
   const J=new Float32Array(n),P=new Float32Array(n),D=new Float32Array(n),E=new Float32Array(n);
+  const G=trackGas?new Float32Array(n):null;
+  // Only the advance needs the previous liquid anomaly. Other
+  // consumers including the landing solver read the expanded grid.
+  const liquidAnomaly=G?new Float32Array(n):null;
+  let gasPower=0,mixingPower=0;
   // Reservoir, depth-integrated pressure, momentum and turbulence sources.
   // Keep the integrated deposition independent of subcell impact position.
   const kernel=new Float64Array(nz);
@@ -208,6 +272,11 @@ export function makePlunge(preview=false,feed=1){
     if(j0<.5||j0>nz-1.5)return false;
     // Discrete normalisation matters near the open boundary. Water
     // landing outside leaves the control volume, counted in frame.out.
+    // Same bounded energy allocation as the previous foam-study.
+    // Energy and rate are per unit width, divided by water density.
+    const gas=G?gasSupply*min(.24*q,.10*energy/(g*depth)):0;
+    const immersionPower=gas*g*depth;
+    if(G){gasPower+=immersionPower;mixingPower+=energy}
     let sum=0;
     for(let j=lo;j<=hi;j++)sum+=kernel[j]=exp(-.5*((j-j0)/width)**2);
     for(let j=lo;j<=hi;j++){
@@ -215,7 +284,8 @@ export function makePlunge(preview=false,feed=1){
       J[k]+=w*q;
       P[k]+=w*q*vn*.48;
       D[k]+=w*q*vz/depth;
-      E[k]+=w*energy*.29/depth;
+      E[k]+=w*(energy-immersionPower)*.29/depth;
+      if(G)G[k]+=w*gas;
     }
     return true;
   }
@@ -223,6 +293,11 @@ export function makePlunge(preview=false,feed=1){
   // retains the resulting source terms only.
   const column={};
   const initial=preview?-40:0;
+  const loose=detach?makeDetached(nx,dt,dx,interval):null;
+  const receivers=Array.from({length:nx},()=>({}));
+  const epochs=new Float64Array(nx);
+  const previousStations=Array.from({length:nx},()=>({}));
+  const previousEpochs=new Float64Array(nx);
   let airborne=[],ticks=[],first=initial;
   function step(prev,k){
     const time=k*dt,s=swellAt(time,preview);
@@ -232,10 +307,42 @@ export function makePlunge(preview=false,feed=1){
     // Latest deposited release label, at fixed beach x. When the bed
     // subsides the same parcel cannot hit it again.
     const landed=new Float64Array(nx).fill(-Infinity);
-    const frame={left,sources,grid,time,fans,spent,landed,pressure:null,incoming:0,returned:0,
+    const mixed=G?{gas:new Float32Array(n),liquid:new Float32Array(n),audit:null}:null;
+    const frame={left,sources,grid,time,mixed,fans,spent,landed,pressure:null,incoming:0,returned:0,
       landing:0,aloft:0,out:0,inputZ:0,outZ:0,gridZ:0,airZ:0};
-    if(!prev||s.developed<.48)return frame;
+    if(!prev||s.developed<.48){
+      // Retire the finite patch into the prescribed ocean. Report
+      // any residual gas at teardown separately from physical venting.
+      if(mixed&&prev?.mixed?.audit)mixed.retired=prev.mixed.audit.budget[6];
+      liquidAnomaly?.fill(0);loose?.reset(frame);return frame
+    }
+    loose?.start(frame);
+    const reservoir=loose?frame.withdrawn:spent;
+    // A cache only for the receiving surface at this time step. All
+    // ballistic returns landing at a given beach x see the same water.
+    epochs.fill(NaN);
+    previousEpochs.fill(NaN);
+    let prior;
+    // Use the same fixed beach X for the moving parent's two snapshots.
+    // The wet perturbation still belongs to the last accepted grid.
+    function earlier(i){
+      if(previousEpochs[i]!==k){
+        prior??=swellAt(prev.time,preview);
+        section((i+left)*dx-prior.travel,prior,true,false,previousStations[i]);
+        previousEpochs[i]=k;
+      }
+      return previousStations[i];
+    }
+    function station(i){
+      if(epochs[i]!==k){
+        section((i+left)*dx-s.travel,s,true,false,receivers[i]);
+        epochs[i]=k;
+      }
+      return receivers[i];
+    }
+    const surface=(x,z,r)=>baseY(z,r)+read(prev,x,z,0);
     J.fill(0);P.fill(0);D.fill(0);E.fill(0);
+    if(G){G.fill(0);gasPower=mixingPower=0}
     const diff=left-prev.left,carried=airborne.length;
     // Displaced water changes the next contact height. Route a fraction
     // back into the air to land later, without adding that volume twice.
@@ -244,14 +351,22 @@ export function makePlunge(preview=false,feed=1){
       // A column has a finite supply of ordered falling water.
       // Refill slowly in the absence of impact. The diminishing coherent
       // flux prevents a permanent jet in the spent foam far behind the lip.
-      const used=prev.spent[i+diff]||0;
-      spent[i]=used*exp(-dt/6);
+      const used=(loose?prev.withdrawn:prev.spent)[i+diff]||0;
+      reservoir[i]=used*exp(-dt/6);
       landed[i]=prev.landed[i+diff]??-Infinity;
-      if(r.edge<PI+1.3||!feed)continue;
-      const hit=contact(r,z=>baseY(z,r)+read(prev,x,z,0));
+      if(!feed)continue;
+      if(loose)r.edge=attached(prev,prev,r,0,nx);
+      const first=time-max(0,r.edge-PI)*sqrt(1.16*r.h/g);
+      let retired=-Infinity;
+      if(loose){
+        spent[i]=(prev.spent[i+diff]||0)*exp(-dt/6);
+        const tip=jetLimit(r,z=>surface(x,z,r));
+        retired=loose.uncurl(frame,prev,i,i+diff,r,feed,first,tip,used);
+      }
+      if(!canLand(r))continue;
+      const hit=contact(r,z=>surface(x,z,r));
       if(!hit)continue;
-      const first=time-(r.edge-PI)*sqrt(1.16*r.h/g);
-      const earliest=max(first,landed[i]);
+      const earliest=max(first,landed[i],retired);
       if(hit.release<=earliest)continue;
       // Integrate the mass between successive emission labels rather
       // than blindly adding an entire timestep at a moving contact.
@@ -261,6 +376,7 @@ export function makePlunge(preview=false,feed=1){
       const strength=duration/dt*feed*exp(-((max(0,used-.55*r.h)/volume)**2));
       hit.rate*=strength;hit.energy*=strength;
       spent[i]+=hit.rate*dt;
+      if(loose)reservoir[i]+=hit.rate*dt;
       sources[i]=hit;
       const q=hit.rate,loft=.24+hit.back;
       frame.incoming+=q;
@@ -288,6 +404,7 @@ export function makePlunge(preview=false,feed=1){
         frame.landing+=rest;frame.gridZ+=remaining;
       }else{frame.out+=rest;frame.outZ+=remaining}
     }
+    loose?.step(frame,station,surface,deposit);
     let count=0;
     for(let index=0;index<airborne.length;index++){
       const parcel=airborne[index],i=Math.round(parcel.x/dx)-left;
@@ -296,15 +413,21 @@ export function makePlunge(preview=false,feed=1){
       const start=parcel.z,top=parcel.y,vertical=parcel.v;
       parcel.z+=parcel.w*h;
       parcel.y+=(parcel.v-.5*g*h)*h;parcel.v-=g*h;
-      const r=parcel.v<0?section(parcel.x-s.travel,s,true,false,column):null;
+      const r=parcel.v<0?station(i):null;
       if(r&&parcel.y<=baseY(parcel.z,r)+read(prev,parcel.x,parcel.z,0)){
         const {rate,w}=parcel;
         // Intersect the ballistic return against the same displaced
         // receiving surface before handing it back to the grid.
+        // Carried parcels with an air-to-water bracket meet a moving
+        // surface. A newborn or already immersed parcel has no such
+        // bracket and retains the endpoint deposition convention.
+        const old=index<carried?earlier(i):null;
+        const crossing=old&&top>baseY(start,old)+read(prev,parcel.x,start,0);
         let lo=0,hi=h;
         for(let n=0;n<8;n++){
           const m=(lo+hi)*.5,z=start+w*m;
-          if(top+m*(vertical-.5*g*m)>baseY(z,r)+read(prev,parcel.x,z,0))lo=m;
+          const water=crossing?blend(baseY(z,old),baseY(z,r),m/h):baseY(z,r);
+          if(top+m*(vertical-.5*g*m)>water+read(prev,parcel.x,z,0))lo=m;
           else hi=m;
         }
         const z=start+w*hi,v=vertical-g*hi;
@@ -321,14 +444,30 @@ export function makePlunge(preview=false,feed=1){
     }
     airborne.length=count;
     frame.pressure=P.slice();
-    // Rust integrates mass and momentum using two-wave HLL fluxes
+    // Rust advances the HLL carrier or the HLLC mixture
     // in the translating trough. Fast bores subcycle within the tick.
     const t0=begin();
+    bedLayer(s,left,time);
     waterBuffer.set(prev.grid,8*cells);
     waterBuffer.set(J,12*cells);waterBuffer.set(P,13*cells);
     waterBuffer.set(D,14*cells);waterBuffer.set(E,15*cells);
-    wasm.water_step(nx,diff,dt,dx,dz,depth,g,returnFlow);
+    if(mixed){
+      for(let k=0;k<n;k++){
+        if(!(J[k]>0))G[k]=0;
+        waterBuffer[8*cells+4*k]=liquidAnomaly[k];
+      }
+      gasBuffer.set(prev.mixed.gas,0);
+      gasBuffer.set(G,cells);
+      wasm.water_step_air(nx,diff,dt,dx,dz,depth,g,returnFlow,true);
+      mixed.gas.set(gasBuffer.subarray(2*cells,2*cells+n));
+      mixed.audit={budget:Array.from(gasAudit),gasPower,mixingPower};
+    }else wasm.water_step(nx,diff,dt,dx,dz,depth,g,returnFlow,true);
     grid.set(waterBuffer.subarray(16*cells,16*cells+grid.length));
+    if(mixed)for(let k=0;k<n;k++){
+      liquidAnomaly[k]=grid[4*k];
+      mixed.liquid[k]=max(0,layer[k]+grid[4*k]);
+      grid[4*k]+=mixed.gas[k];
+    }
     end('water.flux',t0);
     return frame;
   }
@@ -350,7 +489,13 @@ export function makePlunge(preview=false,feed=1){
       return i>=0&&i+1<nx?blend(s.spent[i],s.spent[i+1],x-i):0;
     }
     return {time,q,first,ticks,
+      ...(trackGas&&{mixedColumn(u,z){
+        const liquid=blend(mixedField(a,u,z,a.mixed.liquid),mixedField(b,u,z,b.mixed.liquid),f);
+        const gas=blend(mixedField(a,u,z,a.mixed.gas),mixedField(b,u,z,b.mixed.gas),f);
+        return {liquid,gas};
+      }}),
       get mesh(){return visibleFrames(a,b,nx,f)},
+      attached:r=>attached(a,b,r,f,nx),
       mixed:u=>blend(mixed(a,u),mixed(b,u),f),
       pressure(u,z){
         const q=(s)=>{
@@ -392,7 +537,7 @@ export function makePlunge(preview=false,feed=1){
           reach:blend(v.reach,w.reach,s),up:blend(v.up,w.up,s),
           rate:blend((p||blank).rate,(o||blank).rate,s),energy:blend((p||blank).energy,(o||blank).energy,s)};
       },
-      frame:a};
+      veilA:a.veil,veilB:b.veil,phase:f,frame:a};
   }
   return {at};
 }

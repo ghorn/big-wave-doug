@@ -1,3 +1,4 @@
+import {boardMass,mass} from './draft.js';
 import {fixedStep} from './clock.js';
 import {frameResult} from './camera.js';
 import {rearPoint} from './rear.js';
@@ -7,7 +8,10 @@ import {separate} from './bail.js';
 import {makeDoll} from './ragdoll.js';
 import {looseBoard} from './loose-board.js';
 import {wash} from './wash.js';
+import {releaseGasPath} from './release-mixture.js';
+import {observeAscent} from './airway-probe.js';
 import {bodyWater} from './body-water.js';
+import {bubbleCloud,entryAir} from './entry-air.js';
 import {entrySplash} from './entry-splash.js';
 import {waveSpeed,activeBreak} from './breaks.js';
 import {frame} from './dynamics.js';
@@ -16,7 +20,15 @@ import {clamp,mix} from './math.js';
 
 const V=(...a)=>new T.Vector3(...a);
 const {exp,min,max}=Math;
-export function wipeout(view,s,front,trace=null) {
+export function releaseVelocity(s,orientation) {
+  if(s.footDrift)return s.velocity.clone().add(s.footDrift).add(V(0,s.legRate||0,0));
+  const velocity=s.footGap>0?V(0,s.footSpeed,0).applyQuaternion(orientation).add(s.velocity):s.velocity;
+  // The sole drift excludes the moving leg target, even when the feet
+  // are planted. The leg drive uses the inertial vertical.
+  return s.foil&&s.legRate?velocity.clone().add(V(0,s.legRate,0)):velocity;
+}
+
+export function wipeout(view,s,front,trace=null,review=false) {
   const {reef,camera,scene,renderer,doug}=view;
   const rig=doug.rig,board=rig.board;
   const root=rig.group.position.clone();
@@ -31,39 +43,63 @@ export function wipeout(view,s,front,trace=null) {
   const axis=s.kick?V(0,1,0).applyQuaternion(rig.group.quaternion):frame(q,s.backside?rearPoint:undefined).n;
   if(s.open)axis.copy(frame({...q,weather:s.weather}).n);
   const spin=axis.multiplyScalar(s.angular);
-  // Preserve the relative motion that already exists on release.
-  const riderVelocity=s.footGap>0?V(0,s.footSpeed,0).applyQuaternion(rig.group.quaternion).add(s.velocity):s.velocity;
-  const doll=makeDoll(T,rig,riderVelocity,spin);
+  const riderVelocity=releaseVelocity(s,rig.group.quaternion);
+  // The ride carries rider and equipment as one mass. Keep it intact
+  // when handing off to the submerged rider and independent board.
+  const riderMass=(s.board.kg||mass)-(s.body?0:boardMass(rig));
+  const doll=makeDoll(T,rig,riderVelocity,spin,riderMass);
   const free=s.body?null:looseBoard(rig,s.velocity,spin,doll);
-  const flow=wash(s),wave=flow.wave;
+  const options=new URLSearchParams(globalThis.location?.search);
+  const shared=view.sharedReleaseMixture??options.has('releaseMixture');
+  // Research view. Extend the shot of a dive without changing when
+  // the rider starts swimming, slowing the clock, or changing a score.
+  const watch=options.has('ascent')&&s.end==='bail'&&!s.open&&!s.foil;
+  const flow=wash(s,shared),wave=flow.wave;
+  const observe=trace||watch||review?observeAscent(doll,flow.at):null;
   // Only the separated rider and board continue on ballistic paths.
   wave.kick=null;
   flow.update(0,doll.center);
   const relative=riderVelocity.clone().sub(flow.at(root).velocity);
   const nose=V(1,0,0).applyQuaternion(free?.rotation??rig.group.quaternion);
-  const brace=prepareBail(doll,relative,spin,s.cause?.feet??s.stand,nose);
+  const softBalance=s.end==='balance'&&!s.open&&!s.foil&&!s.body&&!s.bodyboard&&!s.float;
+  const brace=prepareBail(doll,relative,spin,s.cause?.feet??s.stand,nose,softBalance);
   // Everyone tries to protect their head. Only a deliberate bail can
   // supply an extra push against the deck.
-  const push=free&&s.end==='bail'?separate(s.cause,doll,free,rig.group.scale.z,brace.effort):null;
-  const spray=entrySplash(scene),hydro=bodyWater(doll,spray.emit);
+  const push=free&&s.end==='bail'?separate(s.cause,doll,free,rig.group.scale.z,brace.effort,flow.at(doll.center)):null;
+  const spray=entrySplash(scene),air=entryAir(),bubbles=bubbleCloud(reef.scene,air);
+  const hydro=bodyWater(doll,(p,n,w,u,j,r)=>{
+    spray.emit(p,n,w,u,j,r);
+    air.emit(p,n,w,u,j,r);
+  });
   const start=doll.center.clone(),anchor=start.clone();
   const firstEye=camera.position.clone().sub(start),firstAim=V();
   camera.getWorldDirection(firstAim).multiplyScalar(firstEye.length()).add(firstEye);
   const firstFov=camera.fov;
-  const eye=V(),aim=V(),shift=V(),separation=V();
+  const eye=V(),aim=V(),shift=V(),separation=V(),relativeWater=V();
   rig.leash.visible=false;
   const tether=new T.Line(new T.BufferGeometry().setFromPoints(Array.from({length:17},()=>V())),
     new T.LineBasicMaterial({color:0x252c2d}));
   tether.frustumCulled=false;
   tether.visible=!!free?.tetherLength;scene.add(tether);
-  let cameraLift=0,cameraAt=0;
+  let cameraLift=0,cameraAt=0,underShot=false;
+  const lensProbe=V();
   let outside=false,age=0,wet=0,soaked=0,hit=0,depth=0,covered=0,splash=0,timer=0,under=false,contact=0;
   // The seabed, body and board share one inertial frame. Only the
   // drawing origin changes on entry into the underwater view.
   const bedOffset=V(0,0,root.z);
   const floor=(x,z)=>reef.floor(x,z-bedOffset.z);
+
+  let surfaceDeadline=0,airwayTime=0;
+  const surfaceAxis=V();
   // Keep following a submerged, descending rider through bottom contact.
-  const complete=()=>outside&&(hit?age-hit>=1.66:wet>=3.95&&doll.velocity.y>-.45||age>=5.5);
+  const finishDue=()=>outside&&(hit?age-hit>=1.66:wet>=3.95&&doll.velocity.y>-.45||age>=5.5);
+  const normalFinish=()=>{
+    if(surfaceDeadline&&!hit)return outside&&airwayTime>=.20||age>=surfaceDeadline;
+    return finishDue();
+  };
+  let extraUntil=0,exposed=0,above=false;
+  const complete=()=>extraUntil&&!hit&&!brace.slammed&&!doll.lost.length?
+    exposed>=1||age>=extraUntil:normalFinish();
   function record(){
     if(!trace)return;
     // Save the actual first contacting body particle. A head or heel
@@ -75,11 +111,15 @@ export function wipeout(view,s,front,trace=null) {
       strike={x:p.x+originX,z:p.z-bedOffset.z+originZ,y:p.y,
         floor:floor(p.x,p.z),radius:limb.radius,normal:limb.n.y};
     }
-    trace.push({age,strike,brace:brace.control,slammed:brace.slammed,
-      entry:hydro.entry,skips:hydro.skips,spray:spray.count,contact,
+    const gas=shared?flow.at(doll.center).voidFraction:undefined;
+    trace.push({age,strike,riderKg:doll.mass,deckKg:free?.mass??0,airway:observe(),stroke:brace.stroke,stagger:brace.stagger,...watch&&{extraUntil,exposed,above},...shared&&{voidFraction:gas,headDepth:flow.at(doll.skull.p).depth},brace:brace.control,slammed:brace.slammed,
+      entry:hydro.entry,skips:hydro.skips,spray:spray.count,airParcels:air.active.length,contact,
+      hip:doll.hip.p.toArray(),skull:doll.skull.p.toArray(),
+      limbs:doll.chains.map(c=>[...c.end.p.toArray(),c.end.wet]),fold:brace.fold,
       axis:brace?doll.skull.p.clone().sub(doll.hip.p).normalize().toArray():undefined,
       reach:brace?doll.chains.map(c=>c.end.p.distanceTo(c.root.p)):undefined,
       push:age===0?push:undefined,position:doll.center.toArray(),velocity:doll.velocity.toArray(),
+      ...free?.tetherLength&&{leashLoad:{length:free.leashLength,rest:free.tetherLength,newtons:free.tension}},
       boardFloor:free?floor(free.position.x,free.position.z):null,board:free?.position.toArray()??null,boardV:free?.v.toArray(),omega:free?.omega.toArray(),
       covered,under,depth,outside,bed:terrain.name,floorY:floor(doll.center.x,doll.center.z),
       bedX:doll.center.x+originX,bedZ:doll.center.z-bedOffset.z+originZ,impact:doll.impact,hit,peakHit:doll.peakHit,lost:doll.lost.length,
@@ -87,13 +127,30 @@ export function wipeout(view,s,front,trace=null) {
   }
   record();
   function loads(a,dt){hydro.load(a,flow.at(a.p),dt)}
-  function step(dt){
+  function step(dt,steer){
     age+=dt;
     flow.update(age,doll.center);
     spray.advance(dt);
+    air.step(dt,flow.at,floor);
     free?.step(dt,flow.at,floor);
-    brace.brace(dt,flow.at(doll.center).velocity);
-    hydro.prepare();
+    const local=flow.at(doll.center);
+    const eligible=softBalance?brace.guard:
+      s.end==='bail'&&hydro.entry?.kind==='dive'&&!s.open&&!s.foil?1:0;
+    const quiet=eligible&&local.outside&&!hit&&!doll.lost.length&&!brace.slammed&&
+      hydro.entry&&age>hydro.entry.age+1.15;
+    const pace=quiet?relativeWater.subVectors(doll.velocity,local.velocity).length():0;
+    const available=quiet?eligible*smooth((.45-local.foam)/.30):0;
+    const effort=available*smooth((1.8-pace)/1.15);
+    // Once a deliberate entry slows, scull against the local water.
+    // The hands and joint reactions supply the effort. No lift or
+    // torque acts directly on the centre of mass.
+    const scull=s.end==='bail'?available*smooth((covered-.20)/.45)*smooth((2.5-pace)/1.8):0;
+    // wash.at returns a shared sample. Read this probe first without
+    // replacing the actual center sample used by the existing brace.
+    const surface=effort?effort*smooth((.27-flow.at(doll.ribs.p).depth)/.24):0;
+    if(effort)flow.at(doll.center);
+    brace.brace(dt,local.velocity,local,steer,surface,scull);
+    hydro.prepare(s.end==='bail'?brace.control:0);
     doll.step(dt,loads,floor);
     hydro.finish(dt);
     covered=hydro.wet;
@@ -101,26 +158,50 @@ export function wipeout(view,s,front,trace=null) {
     depth=water.depth;outside=water.outside;
     wave.a=water.angle;
     wave.wash=s.wash*exp(-age*5);
-    if(!contact&&covered>.19){contact=age;globalThis.surfAudio?.cue('splash')}
+    if(!contact&&covered>.19){contact=age;if(!review)globalThis.surfAudio?.cue('splash')}
     soaked=covered>.53?soaked+dt:0;
     // Hold the surface camera through the initial spray and shallow skips.
     if(!under&&covered>.64&&doll.ribs.wet>.5&&soaked>(doll.center.y<3.5?.16:.38))under=true;
     if(under&&covered<.12&&doll.ribs.wet===0){under=false;wet=0}
     if(under)wet+=dt;
-    if(doll.impact>.035&&!hit){hit=age;globalThis.surfAudio?.cue('impact')}
+    if(doll.impact>.035&&!hit){hit=age;if(!review)globalThis.surfAudio?.cue('impact')}
+    if(eligible&&outside&&!hit&&!brace.slammed&&!doll.lost.length&&(surfaceDeadline||finishDue())){
+      const skullDepth=flow.at(doll.skull.p).depth;
+      const up=surfaceAxis.subVectors(doll.skull.p,doll.hip.p).normalize().y;
+      const waterborne=covered>.20&&up>-.20;
+      // A short handoff only if recovery is already near the surface
+      // when the usual shot would end. Deep and inverted paths use the
+      // existing deadline rather than waiting for a complete ascent.
+      if(!surfaceDeadline&&waterborne&&skullDepth>-.05&&skullDepth<.24)
+        surfaceDeadline=age+.58;
+      if(surfaceDeadline)airwayTime=waterborne&&skullDepth<-.04?airwayTime+dt:0;
+    }
+    if(watch&&eligible&&!hit&&!brace.slammed&&!doll.lost.length){
+      const face=observe();
+      // This measures the duration of a clear view of both markers.
+      // No inference about actual breathing or recovery follows.
+      const clear=age>hydro.entry.age+1.15&&covered>.20&&outside&&face.openOutside&&face.openDepth<-.02;
+      exposed=clear?exposed+dt:0;
+      if(!extraUntil&&normalFinish())extraUntil=age+7;
+      // Return above the water only for a sustained emergence. Do
+      // not reset the body's immersion timer to change the shot.
+      if(above&&face.openDepth>.25)above=false;
+      if(extraUntil&&exposed>=.24)above=true;
+    }
     const torso=doll.hip.p.clone().lerp(doll.ribs.p,.58);
     anchor.lerp(torso,1-exp(-dt*17));
     if(free)separation.lerp(free.position.clone().sub(torso),1-exp(-dt*5));
     record();
   }
-  function advance(dt){
+  function advance(dt,steer=0,onStep=null){
     timer+=dt;
     while(timer+1e-10>=fixedStep&&!complete()){
       timer-=fixedStep;
-      step(fixedStep);
+      step(fixedStep,steer);
+      onStep?.(steer);
     }
   }
-  function draw() {
+  function draw(orbitCamera=null) {
     const narrow=clamp((1.1-camera.aspect)*1.3);
     const f=smooth(age/.87);
     doll.draw();
@@ -131,9 +212,12 @@ export function wipeout(view,s,front,trace=null) {
     board.quaternion.copy(rig.group.quaternion).invert().multiply(free.rotation);
     board.quaternion.x*=rig.group.scale.z;board.quaternion.y*=rig.group.scale.z;
     }
-    const world=under?reef.scene:scene;
+    tether.visible=!!free?.tetherLength;
+    rig.leash.visible=false;
+    const below=under&&!above;
+    const world=below?reef.scene:scene;
     if(rig.group.parent!==world)world.add(rig.group,tether);
-    if(under)shift.copy(bedOffset);
+    if(below)shift.copy(bedOffset);
     else if(s.open)shift.set(0,0,0);
     else shift.set(wave.travel-s.travel,0,waveSpeed()*age);
     rig.group.position.copy(root).sub(shift);
@@ -149,13 +233,18 @@ export function wipeout(view,s,front,trace=null) {
     }
     const side=front===1?-1:1;
     const close=1+narrow*.45;
-    if(!under){
+    if(!below){
+      underShot=false;
       // Start with the exact riding camera. Move alongside the fall
       // instead of cutting to a new angle or popping to another FOV.
       const high=smooth((s.a-2.02)/.85);
       const orbit=smooth(age/(.87-.42*high));
       eye.set(side*5.15,1.15+high*4.3,3.15-7.85*high).multiplyScalar(close).lerp(firstEye,1-orbit);
       aim.copy(anchor).addScaledVector(firstAim,1-orbit);
+      if(above){
+        eye.set(side*2.9,1.06,1.8).multiplyScalar(close);
+        aim.lerp(doll.skull.p,.78);
+      }
       camera.position.copy(anchor).add(eye).sub(shift);
       camera.fov=mix(firstFov,61+narrow*11,f);
       camera.lookAt(aim.sub(shift));camera.updateProjectionMatrix();
@@ -163,7 +252,8 @@ export function wipeout(view,s,front,trace=null) {
       // keeps its own waterline, shadow and independent trajectory.
       (wave.fallFocus??=V()).copy(doll.center).sub(shift);
       view.ocean(wave,(free?.position||doll.center).clone().sub(shift));
-      if(complete())frameResult(camera,s.handedness);
+      if(complete()&&!review)frameResult(camera,s.handedness);
+      if(orbitCamera)orbitCamera(camera,aim.copy(doll.center).sub(shift),s.handedness);
       view.transmit?.(camera,rig,wave,aim.copy(doll.center).sub(shift));
       spray.draw(shift);
       renderer.render(scene,camera);
@@ -177,38 +267,72 @@ export function wipeout(view,s,front,trace=null) {
       camera.position.copy(anchor).sub(shift).add(eye);
       // Clear intervening reef spurs as well as the ground at the eye.
       // Raise the line of sight promptly, ease back down after the ledge.
-      let rise=.68;
+      let minimum=-Infinity;
       for(let i=2;i<=20;i++){
         const t=i/20;
         const x=mix(focus.x,camera.position.x,t),z=mix(focus.z,camera.position.z,t);
         const level=reef.floor(x,z)+.46*t;
-        rise=max(rise,(level-focus.y)/t);
+        minimum=max(minimum,(level-focus.y)/t);
       }
       const dt=age-cameraAt;
       cameraAt=age;
-      cameraLift=max(rise,cameraLift+(rise-cameraLift)*(1-exp(-dt*4.5)));
+      // Looking underwater from an eye in air produces streaks along
+      // the pseudo-horizon. Lower the camera into the same water as the
+      // rider, leaving the existing line-of-sight clearance over rock.
+      const nominal=max(minimum,.68);
+      let limit=nominal;
+      for(let i=0;i<4&&limit>minimum;i++){
+        lensProbe.copy(camera.position).add(shift);
+        lensProbe.y=focus.y+limit;
+        const w=flow.at(lensProbe);
+        if(w.depth>=.35)break;
+        limit=max(minimum,limit-(.35-w.depth)/max(.5,w.normal.y));
+      }
+      const desired=limit;
+      cameraLift=underShot?
+        max(minimum,min(limit,cameraLift+(desired-cameraLift)*(1-exp(-dt*4.5)))):desired;
+      underShot=true;
       camera.position.y=focus.y+cameraLift;
       camera.fov=61+narrow*13;camera.updateProjectionMatrix();
       camera.lookAt(aim);
       reef.update(wave.t,focus,doll.impact,max(focus.y+.18,doll.center.y+depth));
-      if(complete())frameResult(camera,s.handedness);
+      if(complete()&&!review)frameResult(camera,s.handedness);
+      if(orbitCamera)orbitCamera(camera,focus,s.handedness);
+      reef.lightPath(flow,focus,bedOffset.z,wave);
+      reef.updateFish(site.id,age,camera,focus,bedOffset.z,flow.at,wave);
+      if(trace?.length&&shared){
+        // Integrated gas over the actual visible sightline. The air
+        // fraction is a loading proxy, not an extinction coefficient.
+        const lens=camera.position.clone().add(shift),end=focus.clone().add(shift);
+        trace[trace.length-1].gasPath=releaseGasPath(lens,end,flow.at,lensProbe);
+      }
+      bubbles.draw(shift);
       renderer.render(reef.scene,camera);
       splash=.22*(1-smooth(wet/.19));
     }
     const hits=doll.lost.length;
     const consequence=hits>1?'Lost '+hits+' limbs':hits?'Lost '+(doll.lost[0].part==='leg'?'a leg':'an arm'):'';
-    return {label:consequence?(impactName+' · '+consequence):under?(hit?impactName:'Underwater'):'Wipeout',splash,under,done:complete(),hit,impact:doll.impact};
+    return {label:consequence?(impactName+' · '+consequence):above?'At the surface':under?(hit?impactName:'Underwater'):'Wipeout',splash,under,done:complete(),hit,impact:doll.impact};
   }
   function clear(){
-    spray.clear();
+    spray.clear();bubbles.clear();
     tether.removeFromParent();tether.material.dispose();tether.geometry.dispose();
     scene.add(rig.group);rig.group.position.copy(root);
     rig.deckContact(0);board.visible=!!free;rig.leash.visible=!!free?.tetherLength;
   }
-  return {advance,draw,clear,get time(){return wave.t},get collision(){
+  function suspend(){
+    tether.visible=false;spray.hide();bubbles.hide();
+    scene.add(rig.group);
+    rig.group.position.copy(root);
+    rig.deckContact(0);board.visible=!!free;rig.leash.visible=!!free?.tetherLength;
+  }
+  function releaseReading(){
+    return {depth:observe().openDepth,newtons:free?.tetherLength?free.tension:null};
+  }
+  return {advance,draw,clear,suspend,releaseReading,get speed(){return doll.velocity.length()},get time(){return wave.t},get collision(){
     const items=[],e=hydro.entry;
     if(e){
-      const name={submerged:'Already in the water',wash:'Caught by the wash',dive:'Headfirst dive',flat:'Flat entry',feet:'Feet first',side:'Oblique entry'}[e.kind];
+      const name={submerged:'Already in the water',wash:'Caught by the wash',dive:'Headfirst dive',pike:'Pike entry',flat:'Flat entry',feet:'Feet first',side:'Oblique entry'}[e.kind];
       items.push(name);
     }
     if(hydro.skips)items.push(hydro.skips+(hydro.skips===1?' skip':' skips'));

@@ -1,8 +1,9 @@
+import {footTarget} from './deck-space.js';
 import {smoothstep} from './math.js';
 import {icePaint,snowflakes} from './ice-art.js';
 import {coronation,snowBadge,windswept,orangeDuck,cutJersey,islandKits,frenchPanels} from './rider-art.js';
 import {lounger,vacation,margarita,lounge} from './poolside.js';
-import {outline,railPower,loungeHull} from './hull.js';
+import {outline,railPower,boardFins,loungeHull} from './hull.js';
 import {riderCenter} from './balance.js';
 export function tropicalSite(site){
   return ['pipeline','teahupoo','jaws','hookipa'].includes(site?.id??site);
@@ -10,7 +11,7 @@ export function tropicalSite(site){
 
 // Doug and his gun. Lengths in metres, nose along +X, deck normal along +Y.
 // Meshes are built in joint space once. Each moving part needs one draw call.
-export function createDoug(THREE,variant=0,tropical=false) {
+export function createDoug(THREE,variant=0,tropical=false,design=null) {
   const T = THREE, V = (x=0,y=0,z=0) => new T.Vector3(x,y,z);
   const X=V(1), Y=V(0,1), Z=V(0,0,1), {sin,cos,sqrt,PI} = Math;
   const group = new T.Group(), board = new T.Group(), body = new T.Group();
@@ -107,8 +108,11 @@ export function createDoug(THREE,variant=0,tropical=false) {
   // Use the same deck profile as the displacement solver.
   const deck=part(board),leash=part(board),contact=[];
   const tools={V,X,Y,Z,loft,oval,stroke,builds,vertex};
-  const {half,sections}=float?{half:loungeHull.half}:outline(veteran?7:elsa||swimmer?0:variant);
+  const hull=veteran?7:elsa||swimmer?0:variant;
+  const {half,sections}=float?{half:loungeHull.half}:outline(hull,design);
+  const scaleX=design?.lengthScale??1,scaleZ=design?.beamScale??1;
   const profile=x=>{
+    x=Math.max(-half,Math.min(half,x));
     const i=Math.max(1,sections.findIndex(row=>row[0]>=x)), a=sections[i-1], b=sections[i];
     return a.map((v,j)=>v+(b[j]-v)*(x-a[0])/(b[0]-a[0]));
   };
@@ -125,7 +129,7 @@ export function createDoug(THREE,variant=0,tropical=false) {
        : [-.855,-.81,-.784,-.714,.703,.728,.769,.867,half-.111];
     const feetSamples=bodyboard?Array.from({length:23},(_,i)=>-.41+.032*i):
       Array.from({length:15},(_,i)=>[-.524+.021*(i-7),.37+.027*(i-7)]).flat();
-    const stations=[...new Set([...sections.map(s=>s[0]),...markings.flatMap(x=>[x-.001,x]),...feetSamples])].sort((a,b)=>a-b);
+    const stations=[...new Set([...sections.map(s=>s[0]),...markings.flatMap(x=>[x-.001,x]),...feetSamples])].filter(x=>Math.abs(x)<=half).sort((a,b)=>a-b);
     loft(deck,(i,a)=>{
       const x=stations[i], rail=Math.abs(cos(a));
       if(bodyboard){
@@ -188,13 +192,21 @@ export function createDoug(THREE,variant=0,tropical=false) {
       x=Math.max(-half+.006,Math.min(half-.006,x));
       return V(x,top(x),0);
     });
-    if(elsa)snowflakes(tools,deck,profile);
-    else if(fabriel)orangeDuck(tools,deck,profile);
-    else if(!bodyboard)stroke(deck,veteran?teal:ryan?red:0xa26337,stringer,[.004,.004]);
-    for(const s of (bodyboard?[]:uncle?[0]:[-1,0,1])){
-      const x=-half+(s ? (veteran?.39:.301) : .20),z=s*(veteran?.102:.134);
-      loft(deck,uncle?teal:fabriel?cobalt:elsa?0x5349c5:sea,[[uncle?-.215:-.145,.008,.003,-.143],[-.128,.035,.005,-.117],[-.082,.059,.008,-.064],
-        [-.022,.084,.009,-.01],[.045,.083,.009]],10,V(x,0,z));
+    if(elsa||fabriel){
+      // Lay out ink in the original planform. Sample the new height at each
+      // printed point so the art stays attached as the rocker or rails change.
+      const points=deckMesh.positions,first=points.length;
+      (elsa?snowflakes:orangeDuck)(tools,deck,x=>{
+        const p=profile(x*scaleX);
+        p[1]/=scaleZ;
+        return p;
+      });
+      for(let j=first;j<points.length;j+=3){points[j]*=scaleX;points[j+2]*=scaleZ}
+    }else if(!bodyboard)stroke(deck,veteran?teal:ryan?red:0xa26337,stringer,[.004,.004]);
+    const fins=boardFins(hull,design);
+    for(const s of (bodyboard||!fins.count?[]:fins.count===1?[0]:[-1,0,1])){
+      const x=-half+(s ? fins.side : .20),z=s*fins.offset;
+      loft(deck,uncle?teal:fabriel?cobalt:elsa?0x5349c5:sea,fins.rows,10,V(x,0,z));
     }
     // An elastic ankle leash, trailing the tail.
     if(bodyboard){
@@ -559,7 +571,7 @@ export function createDoug(THREE,variant=0,tropical=false) {
   const armColor=tropical?skin:fabriel?ink:elsa?navy:ryan||bodyboard?jersey:skin;
   for(const s of [-1,1]){
     const thigh=part(),shin=part(),foot=part(),upper=part(),lower=part(),hand=part();
-    const socket=V(),ankle=s>0?V(.318,.125,-.057):V(-.532,.137,-.069);
+    const socket=V(),home=footTarget(s,undefined),ankle=V(home.x,s>0 ? .125 : .137,home.z);
     limbs.push({s,thigh,shin,foot,upper,lower,hand,socket,ankle,home:ankle.clone()});
     foot.name=s>0?'Right foot (front)':'Left foot (rear)';
     hand.name=s>0?'Right hand':'Left hand';
@@ -784,10 +796,10 @@ export function createDoug(THREE,variant=0,tropical=false) {
     if(attach+sway>0) cord.push([i,attach,sway]);
   }
   let contactFade=0;
-  let footLift=0;
+  let footLift=0,slideX=0,slideZ=0;
   function updateCord(ankle,knee,t,w){
     const cuff=ankle.clone().lerp(knee,.13).multiplyScalar(body.scale.x).sub(cuffRest);
-    cuff.y+=footLift;
+    cuff.x+=slideX;cuff.y+=footLift;cuff.z+=slideZ;
     const bounce=.021*sin(5*t), drift=.075*sin(3.1*t);
     for(const [i,attach,sway] of cord) {
       leashAttr.setXYZ(i,rest[3*i]+cuff.x*attach,
@@ -1073,8 +1085,10 @@ export function createDoug(THREE,variant=0,tropical=false) {
       hand.children[0].morphTargetInfluences[0]=0;
     }
   }
-  function update({t=0,twist=0,separation=0,crouch=.5,lean=0,balance=null,brace=0,trim=0,legExtension=0,wipe=0,roll=0,pitch=0,stand=1,effort=0,stroke=0,grab=0,riding=false,turnInput=0,stance=undefined,sip=0,brake=0,glass=undefined}={}){
-    body.position.y=footLift=separation;
+  function update({t=0,twist=0,armSweep=0,separation=0,footX=0,footZ=0,crouch=.5,lean=0,balance=null,brace=0,trim=0,legExtension=0,wipe=0,roll=0,pitch=0,stand=1,effort=0,stroke=0,grab=0,riding=false,turnInput=0,stance=undefined,sip=0,brake=0,glass=undefined}={}){
+    slideX=footX;slideZ=footZ;
+    body.position.set(footX,separation,footZ);
+    footLift=separation;
     if(float)return lounge({V,X,Y,Z,rotation,boneBetween,poseArm,atChest,smooth},rig,t,stroke,effort,turnInput,brake,sip,glass);
     if(swimmer)return swim(t,Math.max(0,Math.min(1,effort)),stroke,riding,turnInput);
     if(bodyboard)return boogie(t,Math.max(0,Math.min(1,effort)),stroke,turnInput,grab);
@@ -1116,9 +1130,8 @@ export function createDoug(THREE,variant=0,tropical=false) {
           (rightLeads?'Left foot (rear)':'Left foot (front)');
       }
       if(stance){
-        const lead=stance.feet,front=smooth(1+s*lead,0,1),cross=1-lead*lead;
-        const lift=.093*sin(PI*front);
-        ankle.set(-.424+.657*front,.136+lift+.012*(1-front),-.044*lead-s*(.038+.079*cross));
+        const lead=stance.feet,{front,lift,cross,x,z}=footTarget(s,lead);
+        ankle.set(x,.136+lift+.012*(1-front),z);
         limb.toe=PI/2-lead*(1.21-.45*front);
         limb.wingPole=V(.58+.34*front,-.15*(1-front),(.94-.36*front)*lead-s*.39*cross);
       }else{
@@ -1166,6 +1179,16 @@ export function createDoug(THREE,variant=0,tropical=false) {
       const tip=wrist.clone().addScaledVector(
         V(s*cos(elbowPitch+.26),-sin(elbowPitch+.26),f ? .19 : .25),.17);
       boneBetween(hand,wrist,tip,V(0,0,-s));
+      // Sweep about each shoulder before applying the common chest yaw.
+      // Turn the palms too, avoiding a wrist flip near the reference axis.
+      if(armSweep){
+        const yaw=new T.Quaternion().setFromAxisAngle(Y,armSweep);
+        upper.quaternion.premultiply(yaw);
+        for(const joint of [lower,hand]){
+          joint.position.sub(shoulder).applyQuaternion(yaw).add(shoulder);
+          joint.quaternion.premultiply(yaw);
+        }
+      }
     }
     if(twist){
       // Counter-rotate chest, head and both arms as a unit above the
@@ -1183,11 +1206,19 @@ export function createDoug(THREE,variant=0,tropical=false) {
     // Rotate around the centre of mass as the board is thrown forward.
     const a=2.31*w;
     body.rotation.set(-.61*w,.33*w,-a);
-    body.position.set(1.26*w-.7*sin(a),separation+.7*(1-cos(a))+.28*sin(PI*w)-1.61*w*w,.32*w);
+    body.position.set(footX+1.26*w-.7*sin(a),separation+.7*(1-cos(a))+.28*sin(PI*w)-1.61*w*w,footZ+.32*w);
     board.rotation.set(-.67*w,-.57*w,-.54*w);
     board.position.set(.19*w,-.32*w*w,0);
     leash.visible=w<.17;
   }
   update();
-  return {group,update,rig};
+  // Dispose only the resources built here. The foil gear can be reparented
+  // under this board while a different shape is being selected.
+  function dispose(){
+    for(const node of [body,board])node.traverse(child=>{
+      if(child.material===gloss||child.material===fabric)child.geometry.dispose();
+    });
+    gloss.dispose();fabric.dispose();submerged.material.dispose();
+  }
+  return {group,update,rig,dispose};
 }

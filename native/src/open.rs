@@ -1,7 +1,7 @@
 // Directional wave trains. conditions.js computes the spectrum when the
 // weather changes. Hull probes, the foil and the visible grid all sample it
 // in world coordinates with the same phase order and moving current.
-use crate::{cos, hypot, pow, sin};
+use crate::{cos, gate, hypot, pow, sin};
 use core::ptr::{addr_of, addr_of_mut};
 
 // Crissy uses six free trains followed by three bound sum interactions.
@@ -15,16 +15,33 @@ type Spectrum = [[f64; 8]; TERMS];
 static mut SPECTRUM: Spectrum = [[0.; 8]; TERMS];
 static mut RESULT: [f64; 12] = [0.; 12];
 static mut GATE: bool = false;
+static mut REEF: bool = false;
 static mut CURRENT: f64 = 0.;
+static mut RIDGE: [f64; 7] = [0.; 7];
+#[no_mangle]
+pub extern "C" fn open_ridge(
+    a: f64,
+    kx: f64,
+    kz: f64,
+    start: f64,
+    end: f64,
+    depth: f64,
+    rise: f64,
+) {
+    unsafe { RIDGE = [a, kx, kz, start, end, depth, rise] }
+}
 static mut ONSET: f64 = 0.23;
 #[no_mangle]
-pub extern "C" fn open_weather(onset: f64, gate: bool, start: f64, step: f64, current: f64) {
+pub extern "C" fn open_weather(onset: f64, gate: bool, start: f64, step: f64, current: f64, reef: bool) {
     unsafe {
         ONSET = onset;
         GATE = gate;
+        crate::gate::gate_enable(false);
+        REEF = reef;
         START = start;
         STEP = step;
         CURRENT = current;
+        RIDGE = [0.; 7];
     }
 }
 // Dimensionless downward crest acceleration, relative to gravity.
@@ -96,14 +113,18 @@ impl Weights {
         self.dot(ray, self.w, col)
     }
     #[inline(always)]
-    fn phase(&self, ray: &Ray, c: &[f64; 8], tangent: f64, t: f64) -> f64 {
+    fn normal_phase(&self, ray: &Ray) -> f64 {
         let tail = if self.beyond.abs() > 1e-9 {
             self.beyond * self.dot(ray, self.d, 0)
         } else {
             0.
         };
-        self.level(ray, 0) + tail + tangent * if unsafe { GATE } { c[2] } else { c[1] } - c[6] * t
-            + c[7]
+        self.level(ray, 0) + tail
+    }
+    #[inline(always)]
+    fn phase(&self, ray: &Ray, c: &[f64; 8], tangent: f64, t: f64) -> f64 {
+        self.normal_phase(ray) + tangent * if unsafe { GATE } { c[2] } else { c[1] }
+            - c[6] * t + c[7]
     }
 }
 #[inline(always)]
@@ -119,9 +140,45 @@ static mut BED: [[f64; 5]; 4] = [[0.; 5]; 4];
 pub extern "C" fn open_bed() -> usize {
     addr_of_mut!(BED) as usize
 }
+static mut PRESIDIO_SHELF: [f64; 8] = [0.; 8];
+#[no_mangle]
+pub extern "C" fn open_presidio_shelf() -> usize {
+    addr_of_mut!(PRESIDIO_SHELF) as usize
+}
+// Quintic shelf taper and its spatial derivative. The value, first and
+// second derivatives join the flat inner and outer regions continuously.
+fn shelf_window(distance: f64, flat: f64, extent: f64) -> (f64, f64) {
+    let t = ((distance.abs() - flat) / (extent - flat)).clamp(0., 1.);
+    let w = 1. - t * t * t * (10. + t * (6. * t - 15.));
+    let derivative = -30. * t * t * (t - 1.) * (t - 1.) * distance.signum() / (extent - flat);
+    (w, derivative)
+}
 fn column(x: f64, z: f64, f: Weights) -> (f64, f64, f64) {
     if !unsafe { GATE } {
-        return (f.level(ray(0), 3), 0., f.dot(ray(0), f.d, 3));
+        let [a, kx, kz, start, end, depth, rise] = unsafe { RIDGE };
+        // The phase grid interpolates the mean depth. Enforce the bottom
+        // condition on the analytic bed itself, including the bank slope.
+        let (h, hz) = if end > start {
+            let u = ((z - start) / (end - start)).clamp(0., 1.);
+            (
+                depth + rise * u * u * (3. - 2. * u),
+                6. * rise * u * (1. - u) / (end - start),
+            )
+        } else {
+            (f.level(ray(0), 3), f.dot(ray(0), f.d, 3))
+        };
+        if a == 0. {
+            return (h, 0., hz);
+        }
+        let phase = kx * x + kz * z;
+        let relief = a * sin(phase);
+        let derivative = a * cos(phase);
+        if unsafe { REEF } {
+            let gain = h / 8.5;
+            return (h + gain * relief, gain * derivative * kx,
+                hz * (1. + relief / 8.5) + gain * derivative * kz);
+        }
+        return (h + relief, derivative * kx, hz + derivative * kz);
     }
     let (mut h, mut hx, mut hz) = (13., 0., 0.);
     for &[cx, cz, rx, rz, dh] in unsafe { &*addr_of!(BED) } {
@@ -131,6 +188,16 @@ fn column(x: f64, z: f64, f: Weights) -> (f64, f64, f64) {
         h += delta;
         hx -= 2. * sx * delta / rx;
         hz -= 2. * sz * delta / rz;
+    }
+    let [cx, cz, slope, flat_x, extent_x, flat_z, extent_z, dh] = unsafe { PRESIDIO_SHELF };
+    if dh != 0. {
+        let along = x - cx;
+        let across = z - cz - slope * along;
+        let (wx, dwx) = shelf_window(along, flat_x, extent_x);
+        let (wz, dwz) = shelf_window(across, flat_z, extent_z);
+        h += dh * wx * wz;
+        hx += dh * (dwx * wz - slope * wx * dwz);
+        hz += dh * wx * dwz;
     }
     (h, hx, hz)
 }
@@ -237,7 +304,8 @@ fn envelopes(x: f64, z: f64, vx: f64, vz: f64) -> (Gain, Gain) {
     wind.add(0.38, patch(-2230., -1840., 490., 255.));
     wind.add(0.52, patch(-2360., -395., 410., 185.));
     wind.add(-0.52, patch(2940., -1970., 370., 166.));
-    swell.add(0.5, patch(-2360., -395., 550., 185.));
+    // The field already accounts for shoaling at Fort Point.
+    if !gate::enabled(){swell.add(0.5, patch(-2360., -395., 550., 185.));}
     (wind, swell)
 }
 #[inline(always)]
@@ -253,9 +321,18 @@ fn elevation(terms: &Spectrum, x: f64, z: f64, t: f64) -> (f64, f64) {
     for (i, c) in trains(terms).iter().enumerate() {
         let r = ray(i);
         let a = if i == 5 { swell.a } else { wind.a };
-        let co = cos(f.phase(r, c, tangent, t));
-        let u = f.level(r, 1) * co;
-        let v = f.level(r, 2) * (2. * co * co - 1.);
+        let phase=f.phase(r, c, tangent, t);
+        let co=cos(phase);
+        let co2=2.*co*co-1.;
+        let mut u=f.level(r,1)*co;
+        let mut v=f.level(r,2)*co2;
+        if i==5 {
+            if let Some(p)=gate::at::<false>(x,z,0.,0.){
+                let si=sin(phase);
+                u+=p.d[0]*co-p.d[1]*si;
+                v+=p.d[2]*co2-p.d[3]*2.*si*co;
+            }
+        }
         y += a * (u + v);
         let sigma = if unsafe { GATE } {
             c[6] - unsafe { CURRENT } * f.dot(r, f.d, 0)
@@ -265,6 +342,18 @@ fn elevation(terms: &Spectrum, x: f64, z: f64, t: f64) -> (f64, f64) {
         acc += a * (u + 4. * v) * (sigma * sigma / 9.81);
     }
     (y, acc)
+}
+// Diagnose an active crest from the same depth-limited train used
+// by displacement. The visible and force samplers share this signal.
+fn whitewater(acc: f64, y: f64, f: Weights) -> f64 {
+    let offshore = spill(acc);
+    if !unsafe { REEF } { return offshore; }
+    let r = ray(0);
+    let a = f.level(r, 1);
+    let h = f.level(r, 3);
+    let saturated = crate::math::smooth((a / h - 0.34) / 0.05);
+    let crest = crate::math::smooth((y / a.max(0.01) - 0.48) / 0.48);
+    offshore.max(saturated * crest)
 }
 #[no_mangle]
 pub extern "C" fn open_height(x: f64, z: f64, t: f64) -> f64 {
@@ -328,6 +417,67 @@ fn sample(
         let a = f.level(r, 1);
         let b = f.level(r, 2);
         let (da, db) = (f.dot(r, f.d, 1), f.dot(r, f.d, 2));
+        if i==5 {
+            if let Some(p)=gate::at::<true>(x,z,vx,vz){
+                // Retain the complex amplitudes through interference zeros.
+                let ar=a+p.d[0];
+                let ai=p.d[1];
+                let br=b+p.d[2];
+                let bi=p.d[3];
+                let first=ar*co-ai*si;
+                let first_i=ar*si+ai*co;
+                let second=br*co2-bi*si2;
+                let second_i=br*si2+bi*co2;
+                let level=first+second;
+                let slope=first_i+2.*second_i;
+                let curvature=first+4.*second;
+                let sigma=w-current*kx;
+                let real=|q:[f64;4]| q[0]*co-q[1]*si+q[2]*co2-q[3]*si2;
+                let im=|q:[f64;4]| q[0]*si+q[1]*co+2.*(q[2]*si2+q[3]*co2);
+                let ex=da*co+db*co2+real(p.x);
+                let ez=real(p.z);
+                let rel=kx*vx+kz*vz-w;
+                let along=ex*vx+ez*vz-slope*rel;
+                let cross=(da*si+2.*db*si2+im(p.x))*vx+im(p.z)*vz;
+                let d2=(f.dot(r,f.dd,1)*co+f.dot(r,f.dd,2)*co2-slope*f.dot(r,f.dd,0))*vx*vx+
+                    real(p.along)-2.*cross*rel-curvature*rel*rel;
+                y+=g.a*level;
+                dx+=g.x*level+g.a*(ex-slope*kx);
+                dz+=g.z*level+g.a*(ez-slope*kz);
+                dt+=g.a*slope*w;
+                acc+=g.a*curvature*(sigma*sigma/9.81);
+                bias+=g.d2*level+2.*(g.x*vx+g.z*vz)*along+g.a*d2;
+
+                // Horizontal velocities from the gradient of each complex
+                // potential, including transverse phase bending. The 1D
+                // carrier's vertical decay gets a local depth correction.
+                // The slow envelope and dispersion coefficients are frozen
+                // over a wavelength in this mild-slope approximation.
+                let depth2=(h+p.d[4]).max(0.1);
+                let k=(crate::sqrt(kx*kx+kz*kz)+p.d[5]).max(0.001);
+                let sd=depth2*local/(local+depth2*wet);
+                let e=crate::exp(-2.*k*depth2);
+                let fwd=if submerged{crate::exp(-k*sd)}else{1.};
+                let rev=e/fwd;
+                let inv=1./(1.-e);
+                let tkh=(1.-e)/(1.+e);
+                let m1=g.a*sigma*inv;
+                let m2=m1*3.*e*(1.+tkh)*(1.+tkh)*(1.+tkh)/(3.-tkh*tkh);
+                let flow=|dir:f64,q:[f64;4],f:f64,r:f64| {
+                   (m1*(dir*first+q[0]*si+q[1]*co)*(f+r)
+                   +m2*(dir*second+0.5*(q[2]*si2+q[3]*co2))*(f*f+r*r))/k
+                };
+                u+=flow(kx,p.x,fwd,rev);
+                v+=flow(kz,p.z,fwd,rev);
+                if submerged{
+                    surface_u+=flow(kx,p.x,1.,e);
+                    surface_v+=flow(kz,p.z,1.,e);
+                    surface_w+=g.a*sigma*first_i+m2*second_i*(1.-e*e);
+                    orbital+=m1*first_i*(fwd-rev)+m2*second_i*(fwd*fwd-rev*rev);
+                }
+                continue;
+            }
+        }
         let normal = da * co + db * co2;
         let level = a * co + b * co2;
         let slope = a * si + 2. * b * si2;
@@ -388,7 +538,7 @@ fn sample(
             orbital += first * si * (fwd - rev) * inv + second * si2 * (fwd * fwd - rev * rev);
         }
     }
-    let cap = spill(acc);
+    let cap = whitewater(acc, y, f);
     let white = cap
         * if submerged {
             crate::exp(-depth / 0.25) * wet
@@ -445,21 +595,99 @@ pub extern "C" fn open_init() -> usize {
     N
 }
 
+#[derive(Clone, Copy, Default)]
+struct MeshTrain {
+    phase: [f64; 2],
+    height: f64,
+    harmonic: f64,
+    acceleration: f64,
+}
+
+// A regular grid repeats the depth/refraction coordinate across an
+// entire row (reef or Bay) or column (Gate). The other coordinate
+// contributes a linear phase. Prepare both axes once and compose their
+// sin/cos pairs at each vertex. The point/contact samplers keep their
+// existing evaluation and order of operations.
+fn mesh_elevation(
+    normal: &[MeshTrain],
+    tangent: &[[f64; 2]],
+    x: f64,
+    z: f64,
+) -> (f64, f64) {
+    let (wind, swell) = envelopes(x, z, 0., 0.);
+    let gate = if normal.len() > 5 { gate::at::<false>(x, z, 0., 0.) } else { None };
+    let (mut y, mut acc) = (0., 0.);
+    for (i, (n, &[tc, ts])) in normal.iter().zip(tangent).enumerate() {
+        let [nc, ns] = n.phase;
+        let co = nc * tc - ns * ts;
+        let co2 = 2. * co * co - 1.;
+        let mut u = n.height * co;
+        let mut v = n.harmonic * co2;
+        if i == 5 {
+            if let Some(p) = gate {
+                let si = ns * tc + nc * ts;
+                u += p.d[0] * co - p.d[1] * si;
+                v += p.d[2] * co2 - p.d[3] * 2. * si * co;
+            }
+        }
+        let gain = if i == 5 { swell.a } else { wind.a };
+        y += gain * (u + v);
+        acc += gain * (u + 4. * v) * n.acceleration;
+    }
+    (y, acc)
+}
+
 #[no_mangle]
 pub extern "C" fn open_mesh(x: f64, z: f64, t: f64) {
-    let terms = unsafe { &*addr_of!(SPECTRUM) };
+    let terms = trains(unsafe { &*addr_of!(SPECTRUM) });
     let g = unsafe { &mut *addr_of_mut!(GRID) };
+    let is_gate = unsafe { GATE };
+    let is_reef = unsafe { REEF };
+    let mut normal = [[MeshTrain::default(); TERMS]; N];
+    let mut tangent = [[[0.; 2]; TERMS]; N];
+    let mut ray_weights = [weights(x, z); N];
+    for k in 0..N {
+        let px = x + g.coord[k] as f64;
+        let pz = z + g.coord[k] as f64;
+        let w = weights(px, pz);
+        ray_weights[k] = w;
+        for (i, c) in terms.iter().enumerate() {
+            let r = ray(i);
+            let front = w.normal_phase(r) - c[6] * t + c[7];
+            let across = if is_gate { pz * c[2] } else { px * c[1] };
+            let sigma = if is_gate {
+                c[6] - unsafe { CURRENT } * w.dot(r, w.d, 0)
+            } else {
+                c[5]
+            };
+            normal[k][i] = MeshTrain {
+                phase: [cos(front), sin(front)],
+                height: w.level(r, 1),
+                harmonic: w.level(r, 2),
+                acceleration: sigma * sigma / 9.81,
+            };
+            tangent[k][i] = [cos(across), sin(across)];
+        }
+    }
+    let count = terms.len();
     for j in 0..N {
         let world_z = z + g.coord[j] as f64;
         for i in 0..N {
             let k = j * N + i;
             let world_x = x + g.coord[i] as f64;
-            let (height, acc) = elevation(terms, world_x, world_z, t);
-            // Resolve full ridges for the first few wavelengths in the strait.
+            let (normal_axis, tangent_axis) = if is_gate { (i, j) } else { (j, i) };
+            let (height, acc) = mesh_elevation(
+                &normal[normal_axis][..count], &tangent[tangent_axis][..count], world_x, world_z,
+            );
             let r2 = g.fade[k] as f64;
-            let fade = 1. / (1. + if unsafe { GATE } { 0.163 * r2 * r2 } else { r2 });
+            let fade = 1. / (1. + if is_gate { 0.163 * r2 * r2 } else { r2 });
             g.pos[k][1] = (fade * height) as f32;
-            g.slope[k][2] = (spill(acc) * fade) as f32;
+            let white = if is_reef {
+                whitewater(acc, height, ray_weights[normal_axis])
+            } else {
+                spill(acc)
+            };
+            g.slope[k][2] = (white * fade) as f32;
         }
     }
     // Finite differences of the f32 displacement keep shading on the

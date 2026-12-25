@@ -1,4 +1,5 @@
 import {clamp} from './math.js';
+import {activePress} from './sole.js';
 // h is the rider's vertical extension relative to the board. In board
 // coordinates the internal reaction is -m_rider/M * h''. Propulsion
 // still requires an external horizontal load from water, air or tow.
@@ -48,7 +49,8 @@ export function legDrive(s,dt,power,back){
   const rate=clamp(v+a*dt,-1.35,1.45);
   s.legExtension=h+.5*(v+rate)*dt;
   s.legRate=rate;
-  s.legY=planted?-(1-boardMass(s)/(s.board.kg||mass))*(rate-v)/dt:0;
+  if(activePress(s))s.legAccel=(rate-v)/dt;
+  s.legY=planted||activePress(s)?-(1-boardMass(s)/(s.board.kg||mass))*(rate-v)/dt:0;
   // Lead the servo on extension, unload on flexion. This biases its
   // incidence request only. Actual pitch and lift still have to respond.
   s.pumpTrim=ready&&planted?clamp(drive+.5*rate,-1,1):0;

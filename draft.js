@@ -4,7 +4,7 @@ import {waterline} from './hull.js';
 import {wasm} from './native.js';
 // One scratch view shared by the force and midpoint calls. Each result is
 // consumed before sampling another point, including in steering forecasts.
-export const physics=new Float64Array(wasm.memory.buffer,wasm.physics_ptr(),80);
+export const physics=new Float64Array(wasm.memory.buffer,wasm.physics_ptr(),92);
 export const boardMass=s=>s.float?3:s.bodyboard?1.5:6.8;
 export const riderMode=s=>s.body?1:s.bodyboard?2:s.float?3:0;
 const {max}=Math;
@@ -15,7 +15,7 @@ export const tailShare=trim=>.58-.14*trim;
 
 export function supportAt(s,depth,load,lift,waterG,contact){
   const line=waterline(s.board,depth);
-  wasm.physics_pressure(riderMode(s),s.board.kg||mass,s.foam,s.stand,depth,
+  wasm.physics_pressure(riderMode(s),s.board.kg||mass,s.hydroFoam??s.foam,s.stand,depth,
     line.deck,line.volume,line.patch,line.moment,waterG,contact,load,lift.capacity,lift.required);
   return {line,buoyancy:physics[39],planing:physics[40],righting:physics[41]};
 }

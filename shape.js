@@ -73,6 +73,27 @@ export function flatAngle(metres,r){
 export function backScale(r){
   return (1-r.shape)*r.width+r.arc-r.rz*r.shape;
 }
+// Match the rendered shoulder blend behind a crest. The derivative
+// regularizer at a folding chart is unnecessary on the rounded side.
+export const shoulderWidth=r=>3.4+1.6*r.shelf;
+export const rounded=r=>smooth(backScale(r)/shoulderWidth(r));
+// A positive vertical derivative keeps the chart regular where the
+// horizontal derivative passes through zero. Match Column in sea.rs.
+export const crownTangent=(r,lip=-backScale(r))=>r.spillAge!=null?0:
+  2.6*(1-rounded(r))*Math.exp(-((lip/3.5)**2));
+export const rootBend=.65;
+export function rootHeight(a,r) {
+  if(a<=2.5||a>=PI+rootBend)return 0;
+  const b=min(PI,a)-2.5,bend=max(0,a-PI);
+  return (1-smooth(bend/rootBend))*crownTangent(r)*(b*b/(2*(PI-2.5))+bend);
+}
+// Partial derivative with respect to emission age. The evolving wave
+// height and launch origin are held fixed, as in the free jet model.
+export function rootSpeed(r,c) {
+  if(c>=rootBend)return 0;
+  const u=c/rootBend;
+  return crownTangent(r)*(1-smooth(u)-6*u*(1-u)*((PI-2.5)/2+c)/rootBend)/jetTime(r);
+}
 // Nazaré's back broadens toward the unpitched swell. Widen the height
 // envelope instead of changing the horizontal tangent at the crown.
 // The tuned roll-off alters height only at fourth order in delta,
@@ -119,13 +140,18 @@ export function jetInverse(r,run){
   }
   return c;
 }
-export function jetPacket(r,c){
+export function jetPacket(r,c,edge=r.edge){
   const age=c*jetTime(r);
   probe(r,age);
   const [speed,stretch,vy,source]=packet;
-  const flux=source*r.breaking;
-  return {age,speed,stretch,vy,source,flux,
-    liquid:flux/max(1,Math.hypot(vy,stretch))};
+  // The prescribed carrier offers a flux per metre. Only the volume
+  // within the geometric shell is available to contact and feedback.
+  // Unformed liquid stays with that carrier, outside the bore ledger.
+  const offered=source*r.breaking,spacing=max(1,Math.hypot(vy,stretch));
+  const width=wasm.jet_capacity(r.u,r.clock,r.h,r.supply,r.rz,r.jet,r.wedge,r.slab,r.breaking,r.shape,edge,c);
+  const liquid=min(width,offered/spacing);
+  const flux=min(offered,width*spacing);
+  return {age,speed,stretch,vy,source,flux,liquid,unformed:offered-flux};
 }
 export function slopeAt(a,r) {
   if(a<=0){
@@ -185,6 +211,9 @@ export function profile(a,r,s,out,carrier=false,rimWave) {
     out.x=x;out.y=a<0?flatWater(z-rz,r):y;out.z=z+shift*(a<0?max(0,1+a*.14):1);
     return out;
   }
+  // Keep the nominal wave height above independent of crest curvature.
+  // All detailed surface probes follow the same rise as the native mesh.
+  y+=rootHeight(a,r);
   // The short waves fade to zero on the outer flats.
   if(a<=-.96){
     out.x=x;out.y=y;out.z=z+shift*max(0,1+a*.14);

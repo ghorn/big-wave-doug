@@ -38,9 +38,17 @@ function reading(value,limit,unit,digits,label){
 export function explain(s){
   const {cause:c,end}=s;
   const result=(heading,metric,summary)=>({heading,metric,summary});
+  if(c.kind==='missedDeck'&&c.airborne)return result('Drifted off the board',
+    'Separated in the air','Both feet cleared the board before you came back down.');
+  if(c.kind==='missedDeck')return result(c.landing?'Missed the deck':'Slipped off the board',
+    c.landing?'No footing on landing':'Lost footing',
+    c.landing?'Your feet came down beyond the rails.':'Your feet slid beyond the edge of the board.');
   if(c.kind==='separated')return result('Lost contact with the board',
     c.value.toFixed(2)+' s of negative load · '+c.minimum.toFixed(2)+' g peak',
     'You were pulled off the deck for a full second. Ease the turn before the crest.');
+  if(c.kind==='grounding')return result('Foil struck the reef',
+    'Contact at the '+c.part+' · '+c.value.toFixed(1)+' m/s into the bed',
+    'The submerged foil hit the bottom. Take a deeper line across the reef.');
   if(c.kind==='land')return result(c.place,'Reached land at '+mph(c.value),'Your route reached the shoreline or a bridge pier.');
   if(s.float){
     if(c.kind==='bail')return result('Bailed out','Pushed off at '+c.t.toFixed(2)+' s','You pushed off the lounge. With no leash, it drifts away.');
@@ -79,7 +87,10 @@ export function explain(s){
     return result(missed,metric,'The swell passed under you before takeoff. Paddle earlier with the nose pointing down the face.');
   }
   if(c.kind==='impact'){
-    return result('Hard landing',c.value.toFixed(1)+' m/s into water · '+c.impulse.toFixed(1)+' m/s impact Δv',
+    // The saved impulse stops when the rider loses grip. Its overshoot
+    // above the threshold is step dependent and isn't a severity scale.
+    const angle=Number.isFinite(c.glide)?' · '+Math.round(Math.atan2(c.value,c.glide)*180/Math.PI)+'° to surface':'';
+    return result('Hard landing',c.value.toFixed(1)+' m/s into water'+angle,
       (c.stand<.5?'The impact broke your grip on the board.':'The board stopped too quickly under your feet.')+
       ' Try landing along the slope to soften the impact.');
   }

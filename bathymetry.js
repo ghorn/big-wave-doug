@@ -1,4 +1,4 @@
-import {gateDepth,bayDepth,reefDepth} from './open-depth.js';
+import {gateDepth,bayDepth,reefDepth,reefRidgeGain,reefTransit,ridges,ridgeDepth} from './open-depth.js';
 import {smoothstep as smooth,mix} from './math.js';
 // Distances in metres. +x is along the ride, +z toward shore in the
 // *inertial* frame of the solver. A higher z means farther inshore,
@@ -16,6 +16,20 @@ function n(x,z){
   return mix(mix(hash(a,b),hash(a+1,b),u),mix(hash(a,b+1),hash(a+1,b+1),u),v)-.5;
 }
 
+// Swami’s SD-0660. SANDAG 2022 table and USACE 2015 appendix list
+// historical closure locations (875 ft, –12 ft) and (1650 ft, –30 ft)
+// from two survey periods. Use only their broad grade, not tide or absolute
+// registration. Retain the game’s central 4.52 m depth and existing channel.
+// Join the old shallow bench and the outer extent with continuous slopes.
+export function swamiGrade(d){
+  const slope=18/775;
+  const h=4.52-slope*d;
+  // Beyond the modeled reef, ease to a constant at each end. The
+  // curved endcaps (0.4 m either side) are not surveyed topography.
+  const round=x=>x<=-.4?0:x>=.4?x:(x+.4)**2/1.6;
+  return 1.96+round(h-1.96)-round(h-7.6);
+}
+
 // kind selects sand, sedimentary rock, reef limestone or coral.
 // Colour and visibility are art direction for the chosen conditions.
 export const beds={
@@ -27,9 +41,12 @@ export const beds={
       return gateDepth(x,z)+1.2*n(x*.02,z*.04);
     }},
   third:{kind:0,name:'Bay silt',mist:[.16,.295,.236],haze:.29,sediment:.92,
-    profile(x,z){return bayDepth(z)+.7*sin(.13*z+.025*x)}},
+    profile(x,z){return bayDepth(z)+ridgeDepth(ridges.third,x,z)}},
   hookipa:{kind:3,name:'Outer reef',mist:[.013,.39,.47],haze:.095,sediment:.19,
-    profile(x,z){return reefDepth()+2*sin(.065*z+.026*x)+n(x*.1,z*.08)}},
+    profile(x,z){
+      const h=reefDepth(z),reef=ridgeDepth(ridges.hookipa,x,z),noise=n(x*.1,z*.08);
+      return reefTransit?h+reefRidgeGain(z)*(reef+noise):h+reef+noise;
+    }},
   blacks:{kind:0,name:'Sandbar',mist:[.064,.335,.337],haze:.14,sediment:.88,
     profile(x,z){
       const bar=z+3.6*sin(.078*x)+1.8*sin(.18*x);
@@ -73,7 +90,7 @@ export const beds={
     profile(x,z){
       const d=z-.19*x+2.45*sin(.056*x);
       const channel=2.85*smooth(140,195,x-.36*z);
-      return 1.96+2.56*(1-smooth(4,27,d))+channel+.33*sin(.56*d)+.54*n(.2*x,.21*z);
+      return swamiGrade(d)+channel+.33*sin(.56*d)+.54*n(.2*x,.21*z);
     }}
 };
 
@@ -96,10 +113,17 @@ export function bedVertex(site,x,z){
 // Three's plane divides each cell on the (1,0) to (0,1) diagonal.
 // Interpolate the actual triangles for ragdoll and board contacts.
 export const grid=6;
-export function bedHeight(site,x,z){
+/** @param {{set:(x:number,y:number,z:number)=>{normalize:()=>unknown}}} [normal] */
+export function bedHeight(site,x,z,normal){
   const i=floor(grid*x),j=floor(grid*z),u=grid*x-i,v=grid*z-j;
   const X=i/grid,Z=j/grid,d=1/grid;
   const b=bedVertex(site,X+d,Z),c=bedVertex(site,X,Z+d);
-  if(u+v<=1)return (1-u-v)*bedVertex(site,X,Z)+u*b+v*c;
-  return (u+v-1)*bedVertex(site,X+d,Z+d)+(1-v)*b+(1-u)*c;
+  if(u+v<=1){
+    const a=bedVertex(site,X,Z);
+    if(normal)normal.set((a-b)/d,1,(a-c)/d).normalize();
+    return (1-u-v)*a+u*b+v*c;
+  }
+  const a=bedVertex(site,X+d,Z+d);
+  if(normal)normal.set((c-a)/d,1,(b-a)/d).normalize();
+  return (u+v-1)*a+(1-v)*b+(1-u)*c;
 }

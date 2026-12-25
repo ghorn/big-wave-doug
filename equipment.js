@@ -1,3 +1,4 @@
+import {readAirBudget} from './foil-budget.js';
 import {clamp} from './math.js';
 // Mounted items are extra forces on the same board, in world coordinates.
 // All accelerations are per combined mass. Torque uses the yaw axis at
@@ -5,14 +6,17 @@ import {clamp} from './math.js';
 // incidence. There is no independent foil-height or heading integrator.
 import {Vector3} from './vendor/three.module.min.js';
 import {wasm} from './native.js';
+import {bladeMotion,spanLoad} from './wing-blades.js';
 import {gripTravel} from './wing-grip.js';
 import {hydro} from './foil.js';
-import {mass} from './draft.js';
+import {mass,boardMass} from './draft.js';
 import {smooth,section,runAt,flatWater} from './shape.js';
 import {waveSpeed} from './breaks.js';
 import {swell} from './swell.js';
 import {knot,seaHeight} from './conditions.js';
-const {cos,sin,abs,max,exp,PI,hypot}=Math;
+import {localAir} from './local-wind.js';
+import {designValue,stockDesign} from './design.js';
+const {cos,sin,abs,max,exp,PI,hypot,atan2}=Math;
 const V=(...a)=>new Vector3(...a);
 
 // Keep hands, feet and canopy authority on one simulation clock. Use
@@ -21,7 +25,10 @@ function transfer(s,dt){
   const a=s.apparentVector,cross=-a.x*sin(s.turn)-a.z*cos(s.turn);
   const active=s.stand>.45&&!s.driver;
   const settled=s.stand>.98&&abs(s.edge)<.29&&abs(s.angular)<.48&&!s.kick&&!s.footGap;
-  wasm.foil_transfer(dt,s.turn+s.weather.angle*PI/180,s.weather.wind*knot,cross,
+  const trueAir=s.trueAir;
+  const course=trueAir?s.turn+atan2(trueAir.z,trueAir.x):s.turn+s.weather.angle*PI/180;
+  const speed=trueAir?trueAir.length():s.weather.wind*knot;
+  wasm.foil_transfer(dt,course,speed,cross,
     active,s.flagged&&!s.driver,s.wingSide,s.changeTime,s.wingTravel,s.flagFraction,
     s.footSide,s.footTarget,s.footWait,settled,s.gripPower);
   s.wingSide=loadBuffer[0];s.changeTime=loadBuffer[1];s.wingTravel=loadBuffer[2];
@@ -88,15 +95,69 @@ export function controls(s,dt,power,back){
   s.sheeting=s.gripPower*(s.trimSheet+(1-s.trimSheet)*(.64*s.sheetBend+.36*s.handPull));
 }
 
-const loadBuffer=new Float64Array(wasm.memory.buffer,wasm.foil_ptr(),32);
-export function aero(s,velocity,nose,across,up){
+const loadBuffer=new Float64Array(wasm.memory.buffer,wasm.foil_ptr(),32),probeAir=V();
+function windAt(s,pos,time){
   const w=s.weather;
+  // Midpoint air and velocity belong to the same force sample. Keep the
+  // committed true and apparent readings intact for grip, cloth and HUD.
+  const air=s.trueAir&&localAir(w,pos.x,pos.z,time,probeAir);
+  const angle=air?atan2(air.z,air.x):w.angle*PI/180;
+  const speed=air?air.length():w.wind*knot;
+  return {angle,speed};
+}
+
+// Standing rider at the combined center in plan view, no direct yaw arm.
+// Wing gear already includes body resistance, even while flagged.
+export function riderAir(s,pos,velocity,time,drift=null){
+  if(!s.riderWind||s.wing||s.stand<=0)return null;
+  const kg=s.board?.kg||mass;
+  const {angle,speed}=s.riderWind==='still'?{angle:0,speed:0}:windAt(s,pos,time);
+  const trueAir=V(speed*cos(angle),0,speed*sin(angle));
+  const relative=trueAir.clone().sub(velocity);
+  if(drift)relative.sub(drift);
+  const load=relative.clone().multiplyScalar(wasm.body_windage(relative.length(),s.stand,kg));
+  const budget=s.inspectFluidBudget&&!s.forecast?{
+    wingWorldTranslationWkg:0,wingLossWkg:0,wingAmbientWkg:0,wingStrokeWkg:0,wingLegWkg:0,
+    bodyWorldTranslationWkg:load.dot(velocity),bodyLossWkg:load.dot(relative),
+    bodyAmbientWkg:load.dot(trueAir),bodyDriftWkg:drift?load.dot(drift):0
+  }:undefined;
+  return {load,budget,body:load.clone().multiplyScalar(kg/(kg-boardMass(s))),trueAir,relative};
+}
+
+// Wind work on the translating mass. Relative dissipation and ambient
+// work are separate diagnostics and must not be counted a second time.
+export function recordWindage(s,air,avg,dt){
+  const work=air.load.dot(avg)*dt;
+  s.work.windage=(s.work.windage||0)+work;
+  if(s.inspectWindage&&!s.forecast){
+    const a=s.airAudit??={time:0,loss:0,ambient:0,translation:0,peak:0};
+    a.time+=dt;a.loss+=air.load.dot(air.relative)*dt;
+    a.ambient+=air.load.dot(air.trueAir)*dt;
+    a.translation+=work;a.peak=max(a.peak,air.load.length());
+  }
+}
+
+export function aero(s,velocity,nose,across,up,pos=s.position,time=s.elapsed){
+  return airForce(s,velocity,nose,across,up,windAt(s,pos,time));
+}
+
+function airForce(s,velocity,nose,across,up,{angle,speed},yaw=0,fore=0,lateral=0,
+  inspect=(s.inspectFluidBudget||s.inspectPumpWork)&&!s.forecast){
   velocity.toArray(loadBuffer,0);nose.toArray(loadBuffer,3);
   across.toArray(loadBuffer,6);up.toArray(loadBuffer,9);
-  wasm.foil_aero(w.angle*PI/180,w.wind*knot,s.board?.kg||mass,s.stand,
-    !!s.flagged,s.pullRate||0,s.sheeting,s.wingSide,s.gripPower,
-    gripTravel.x,gripTravel.side,gripTravel.up,s.legRate||0);
-  return {wing:V().fromArray(loadBuffer),wingSide:loadBuffer[3]||s.wingSide,apparent:loadBuffer[4],
+  const kg=s.board?.kg||mass;
+  const wingArea=s.board?.design?designValue(s.board.design,'wing'):stockDesign.wing;
+  if(inspect)wasm.foil_budget_enable(true);
+  if(wingArea===stockDesign.wing)
+    wasm.foil_aero(angle,speed,kg,s.stand,
+      !!s.flagged,s.pullRate||0,s.sheeting,s.wingSide,s.gripPower,
+      gripTravel.x,gripTravel.side,gripTravel.up,s.legRate||0,yaw,fore,lateral);
+  else
+    wasm.foil_aero_custom(angle,speed,kg,s.stand,
+      !!s.flagged,s.pullRate||0,s.sheeting,s.wingSide,s.gripPower,
+      gripTravel.x,gripTravel.side,gripTravel.up,s.legRate||0,yaw,fore,lateral,wingArea);
+  if(inspect)wasm.foil_budget_enable(false);
+  return {...inspect&&{airBudget:readAirBudget()},wing:V().fromArray(loadBuffer),wingSide:loadBuffer[3]||s.wingSide,apparent:loadBuffer[4],
     wingNewtons:V().fromArray(loadBuffer,5),pumpPower:loadBuffer[8],wingDrag:loadBuffer[9]};
 }
 
@@ -113,8 +174,7 @@ export function towStart(site,foil=false){
 // The skier accelerates along a fixed world course. Integrate a smooth
 // speed ramp analytically. The rider can swing to either side of the
 // wake without moving the ski. Positive Z points toward the beach.
-export function towCourse(s,t=s.elapsed){
-  const d=s.driver;
+export function towCourse(s,t=s.elapsed,d=s.driver){
   if(!d.duration){
     const travel=d.speed*t-d.ramp*(1-exp(-t));
     return {x:d.x+travel*d.dx,z:d.z+travel*d.dz,dx:d.dx,dz:d.dz,speed:d.speed-d.ramp*exp(-t)};
@@ -160,7 +220,9 @@ export function hitch(s){
 }
 export function releaseTow(s){
   if(!s.rope)return;
-  if(s.driver&&!s.forecast)s.towExit={...towCourse(s),length:s.driver.length,p:s.position.clone(),v:s.velocity.clone()};
+  if(s.driver&&!s.forecast)s.towExit={...towCourse(s),length:s.driver.length,p:s.position.clone(),v:s.velocity.clone(),
+    // Keep the analytical approach available to the wake on replay seek.
+    wakeDriver:{...s.driver}};
   s.rope=null;s.releasedAt=s.elapsed;s.driver=null;
 }
 // A unilateral spring and damper with finite grip. Project the velocity
@@ -176,37 +238,81 @@ function towLoad(s,q,pos,velocity){
   return {rope:{...delta,tension,extension:length-d.length,ahead:delta.x*dx+delta.z*dz},towForce:line.multiplyScalar(tension/(s.board?.kg||mass))};
 }
 
-export function equipment(s,q,b,f,pos,velocity,keel){
+export function equipment(s,q,b,f,pos,velocity,keel,drift=null){
+  const carrier=drift?velocity.clone().add(drift):velocity;
   const nose=f.line.clone().multiplyScalar(cos(q.turn)).addScaledVector(f.up,sin(q.turn));
   const across=f.up.clone().multiplyScalar(cos(q.turn)).addScaledVector(f.line,-sin(q.turn));
   // The base loads are always present, even when the foil or wing is stowed.
   // Optional readings only exist when their solver ran on this sample.
+  const wind=s.wing&&!s.driver?windAt(s,pos,q.t+(s.lead||0)):null;
+  const yaw=q.angular||0;
+  const turning=wind&&yaw!==0;
+  const inspect=(s.inspectFluidBudget||s.inspectPumpWork)&&!s.forecast;
   /** @type {Partial<ReturnType<typeof aero>> & {wing:Vector3}} */
-  const air=s.wing&&!s.driver?aero(s,velocity,nose,across,f.n):{wing:V()};
+  const air=wind?airForce(s,carrier,nose,across,f.n,wind,0,0,0,inspect&&!turning):{wing:V()};
   const base={nose,across,force:V(),moment:0,side:0,foil:V(),foilMoment:0,foilWet:0,roll:0,pitchMoment:0,
     ...air,
-    ...s.driver?towLoad(s,q,pos,velocity):{rope:null,towForce:V()}};
-  /** @type {typeof base & Partial<ReturnType<typeof hydro>>} */
+    ...s.driver?towLoad(s,q,pos,carrier):{rope:null,towForce:V()}};
+  /** @type {typeof base & Partial<ReturnType<typeof hydro>> & {wingSpanMoment?:Vector3,gripProbe?:{kg:number,ce:number,arm:number,wingArea:number,reportedRoll:number,reportedPitch:number,spanYaw?:number}}} */
   const e=base;
-  if(s.foil)Object.assign(e,hydro(s,q,b,f,velocity,keel,nose,across,e));
+  const kg=s.board?.kg||mass;
+  // Frame positions relative to the contact reference. Freeze the
+  // predicted arms for both inflow and force moments within this sample.
+  const foreArm=center=>clamp(center??-.299,-.35,.28)+.15*s.edge*(s.wingTravel??1);
+  const reachArm=forward=>{
+    if(!e.wingNewtons||s.flagged)return 0;
+    const axial=e.wingNewtons.dot(nose)/kg;
+    const hull=(1-smooth((keel+.02)/.16))*(1-smooth(max(0,forward)/4));
+    return -.62*s.edge*hull*Math.tanh(axial/.12);
+  };
+  let ce,gripArm;
+  const resolveWing=(center,forward)=>{
+    ce=foreArm(center);
+    gripArm=reachArm(forward);
+    const load=airForce(s,carrier,nose,across,f.n,wind,yaw,ce,gripArm,inspect);
+    if(s.wingBlades==='yaw'&&!s.flagged&&s.stand>0){
+      const area=s.board?.design?designValue(s.board.design,'wing'):stockDesign.wing;
+      const motion=bladeMotion(s,nose,across,f.n,area,yaw);
+      Object.assign(e,spanLoad(load,carrier,motion,kg,f.n,
+        v=>airForce(s,v,nose,across,f.n,wind,yaw,ce,gripArm,inspect)));
+    }else Object.assign(e,load);
+  };
+  if(s.foil)Object.assign(e,hydro(s,q,b,f,velocity,keel,nose,across,e,turning?resolveWing:undefined));
+  else if(turning)resolveWing(undefined,velocity.dot(nose));
+  ce??=foreArm(e.center);
+  gripArm??=reachArm(e.forward??velocity.dot(nose));
   e.force.copy(e.foil).add(e.wing).add(e.towForce);
-  // Move the sail's pressure centre across the mast as the rider banks.
-  const ce=clamp(e.center??-.299,-.35,.28)+.15*s.edge*(s.wingTravel??1);
+  const gripProbe=s.inspectGripLoad&&!s.forecast&&e.wingNewtons;
+  const foilRoll=e.roll,foilPitch=e.pitchMoment;
   e.moment=e.foilMoment+.24*e.towForce.dot(across)+ce*e.wing.dot(across);
+  const spanYaw=e.wingSpanMoment?.dot(f.n)??0;
+  if(e.wingSpanMoment)e.moment+=spanYaw;
+  let reachYaw=0;
   if(e.wingNewtons&&!s.flagged){
-    // When the hull is carrying the rider, reach across the nose
-    // to apply sail pressure off centre. At head-to-wind or dead
-    // downwind the usual lateral sail force has almost no yaw arm.
-    // Apply the measured hand load only. Body drag stays centred.
-    const axial=e.wingNewtons.dot(nose)/(s.board?.kg||mass);
-    const hull=(1-smooth((keel+.02)/.16))*(1-smooth(max(0,e.forward)/4));
-    const arm=-.62*s.edge*hull*Math.tanh(axial/.12);
-    e.moment-=arm*axial;
-    e.roll+=arm*e.wingNewtons.dot(f.n)/(s.board?.kg||mass);
+    const axial=e.wingNewtons.dot(nose)/kg;
+    reachYaw=-gripArm*axial;
+    e.moment+=reachYaw;
+    e.roll+=gripArm*e.wingNewtons.dot(f.n)/kg;
+  }
+  if(e.airBudget){
+    // Inspect the applied moment separately from the air-station work.
+    // It is already included in the native yaw work ledger.
+    const sailSide=(e.wingNewtons?.dot(across)??0)/(s.board?.kg||mass);
+    const sailYaw=ce*sailSide+reachYaw+spanYaw;
+    const bodyYaw=ce*(e.wing.dot(across)-sailSide);
+    Object.assign(e.airBudget,{sailYawNmKg:sailYaw,bodyYawNmKg:bodyYaw,
+      sailAppliedYawWkg:sailYaw*yaw,bodyAppliedYawWkg:bodyYaw*yaw});
   }
   e.roll-=1.25*e.wing.dot(across)+.89*e.towForce.dot(across);
-  e.pitchMoment+=ce*e.wing.dot(f.n)-1.25*e.wing.dot(nose)+
-    .24*e.towForce.dot(f.n)-.89*e.towForce.dot(nose);
+  const airPitch=ce*e.wing.dot(f.n)-1.25*e.wing.dot(nose);
+  const towNormal=.24*e.towForce.dot(f.n),towAxial=.89*e.towForce.dot(nose);
+  e.pitchMoment+=airPitch+towNormal-towAxial;
+  if(e.pitchBudget)Object.assign(e.pitchBudget,{waterMoment:foilPitch,airMoment:airPitch,towMoment:towNormal-towAxial});
+  if(gripProbe){
+    e.gripProbe={kg:s.board?.kg||mass,ce,arm:gripArm,
+      reportedRoll:e.roll-foilRoll,reportedPitch:e.pitchMoment-foilPitch,...spanYaw&&{spanYaw},
+      wingArea:s.board?.design?designValue(s.board.design,'wing'):stockDesign.wing};
+  }
   e.side=e.force.dot(across);
   return e;
 }

@@ -1,17 +1,17 @@
 // Incoming transects. These are *relative* corrections about the fitted
 // central section, since the incident height, approach and peel already
 // include the mean shoal. Never integrate the pre-existing focusing twice.
+import {applyRidge,ridgeMode} from './ridge.js';
 import {waveSpeed} from './breaks.js';
 import {beds} from './bathymetry.js';
 import {wavenumber} from './shoaling.js';
 import {wasm} from './native.js';
 import {smooth} from './math.js';
 const {PI,sqrt,sinh,max}=Math;
-// Representative long-period set in seconds, not a hindcast.
-// The shorebreak also receives a separate reflected train in shape.rs.
-const period={blacks:15,nazare:18,mavericks:18,wedge:16,pipeline:16,teahupoo:16,swamis:15,jaws:18};
+import {incidentPeriod as period} from './arrival.js';
 const dx=3,first=-360,count=241;
 const ref=new Set();
+const canyon=new URLSearchParams(globalThis.location?.search).has('canyon');
 
 // A weighted footprint removes grit, slots and relief too small for the
 // long wave. Those features remain in the actual collision triangles.
@@ -84,7 +84,13 @@ function approachStation(site,x,vertical){
 }
 export function prepareApproach(site){
   if(site.open||ref.has(site))return;
+  // Set the offshore boundary before selecting the local shoaling stations.
+  if(site.id==='nazare')wasm.canyon_incident(canyon?waveSpeed(site):0);
   const table=approach(site);
+  if(site.id==='mavericks'){
+    wasm.mavericks_incident(!!ridgeMode);
+    if(ridgeMode)applyRidge(table,first,dx,ridgeMode);
+  }
   new Float64Array(wasm.memory.buffer,wasm.approach_ptr(site.index),table.length).set(table);
   ref.add(site);
 }

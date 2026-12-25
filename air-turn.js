@@ -5,16 +5,32 @@
 import {mass,boardMass} from './draft.js';
 import {inertia} from './dynamics.js';
 
+// Fractions of the common yaw inertia. Keep the original standing rider
+// estimate, splitting off both arms (10% of rider mass). The arm swing
+// couples at approximately r_hip * r_shoulder for rotation at the shoulder.
+// Fixed effective radii in metres, not measured inertias or full-body IK.
+export function yawShares(s){
+  const deck=boardMass(s),body=(s.board.kg||mass)-deck;
+  const upper=.62*body*.31**2;
+  const lower=.38*body*.29**2+deck*s.board.length**2/12;
+  const arms=.10*body*.47*.35;
+  const total=lower+upper;
+  return {deck:lower/total,chest:(upper-arms)/total,arms:arms/total};
+}
+
 export function airTurn(s,steer,dt){
   // The hull and both feet must be free of the water but still coupled.
   // The wing, tow line and submerged foil have their own moments.
-  const free=(s.kick||s.airTime>.08)&&!s.rawLoad&&!s.foilWet&&!s.wing&&!s.rope;
+  const free=(s.kick||s.airTime>.08)&&!s.rawLoad&&!s.foilWet&&!s.wing&&!s.rope
+    &&!s.body&&!s.bodyboard&&!s.float;
   const rate=s.twistRate||0,angle=s.airTwist||0;
+  const sweep=s.armSweep||0,speed=s.armSweepRate||0;
   if(!free){
-    if(angle||rate){
+    if(angle||rate||sweep||speed){
       // Contact couples the yaw rates again. The lean/rail model handles
       // the resulting deck angle. Relax the shoulders over planted feet.
-      s.twistRate=0;
+      s.twistRate=s.armSweepRate=0;
+      s.armSweep=Math.abs(sweep)<1e-5?0:sweep*Math.exp(-7*dt);
       s.airTwist=Math.abs(angle)<1e-5?0:angle*Math.exp(-7*dt);
       if(s.twistEnergy)s.work.twist=-s.twistEnergy;
       s.twistEnergy=0;
@@ -22,24 +38,27 @@ export function airTurn(s,steer,dt){
     return;
   }
   const drive=s.wantStand&&s.stand&&s.footGap<=0?steer*s.stand:0;
-  if(!drive&&!rate)return;
-  // Critically damped relative rotation with a finite range of motion.
-  // On release, brake the motion where it is. Repeated taps can't spin
-  // the deck indefinitely. Strength, reach and radii are game estimates.
-  const response=10;
-  const target=drive?.98*Math.tanh(2.1*drive):angle;
-  const next=rate+dt*(response*response*(target-angle)-2*response*rate);
-  const deck=boardMass(s),body=(s.board.kg||mass)-deck;
-  const upper=.62*body*.31**2;
-  const lower=.38*body*.29**2+deck*s.board.length**2/12;
-  const fraction=upper/(lower+upper);
-  // s.angular remains the inertia-weighted spin. The lower body gains
-  // fraction*d and the upper loses (1-fraction)*d in the same interval.
-  const d=dt*next;
-  s.turn+=fraction*d;
-  s.airTwist=angle+d;
+  if(!drive&&!rate&&!speed&&Math.abs(sweep)<1e-7)return;
+  const {deck,chest,arms}=yawShares(s);
+  // The hands lead, then settle as the torso follows. Under sustained
+  // input the total counter-rotation still has the old reach. On release
+  // arrest the waist and bring the arms back, giving some yaw back too.
+  const demand=Math.tanh(2.1*drive);
+  const reach=.74*demand;
+  const target=drive ? .98*demand-arms/(arms+chest)*reach : angle;
+  const next=rate+dt*(100*(target-angle)-20*rate);
+  const swing=speed+dt*(169*(reach-sweep)-17*speed);
   s.twistRate=Math.abs(next)<1e-7?0:next;
-  const energy=.5*inertia(s.board)*fraction*(1-fraction)*s.twistRate**2;
+  s.armSweepRate=Math.abs(swing)<1e-7?0:swing;
+  s.airTwist=angle+dt*s.twistRate;
+  s.armSweep=sweep+dt*s.armSweepRate;
+  // s.angular is the common spin. Solve for the three internal rates
+  // with exactly zero net angular momentum about that moving frame.
+  const boardYaw=(chest+arms)*s.twistRate+arms*s.armSweepRate;
+  const chestYaw=boardYaw-s.twistRate;
+  const armYaw=chestYaw-s.armSweepRate;
+  s.turn+=boardYaw*dt;
+  const energy=.5*inertia(s.board)*(deck*boardYaw**2+chest*chestYaw**2+arms*armYaw**2);
   s.work.twist=energy-(s.twistEnergy||0);
   s.twistEnergy=energy;
 }

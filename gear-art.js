@@ -1,22 +1,49 @@
+import {craftWakes,profiles,skiRunout} from './craft-wake.js';
+import {solar} from './daylight.js';
 import {clamp as unit,smooth as blend} from './math.js';
 // Equipment in deck coordinates. Board nose +X, rail +Z before the goofy
 // reflection. All lengths in metres. Wing and tow-line poses are visual
 // approximations; the forces come from the ride, never the render clock.
 import * as T from './vendor/three.module.min.js';
 import {foilPrint} from './foil-livery.js';
+import {foilBlade,foilMast,frontBlade,tailBlade,fuselage,foilKeel,foilMount,foilBottom} from './foil-geometry.js';
 import {outline,railPower} from './hull.js';
-import {airVelocity,seaHeight} from './conditions.js';
+import {seaHeight,knot} from './conditions.js';
+import {localAir} from './local-wind.js';
 import {windMarks} from './wind-art.js';
 import {waveSpeed} from './breaks.js';
 import {section} from './shape.js';
-import {frontTravel,rearTravel} from './wing-grip.js';
+import {frontTravel,rearTravel,carryCant} from './wing-grip.js';
 import {towCourse} from './equipment.js';
 import {rider,spray,surfaceProbe} from './traffic.js';
+import {designKey,designValue,foilFields} from './design.js';
 
 const {PI,sin,cos,sqrt,abs,max,min,sign,hypot}=Math;
 const V=(...p)=>new T.Vector3(...p);
 const X=V(1),Y=V(0,1);
 const carbon=0x0d1825,sun=0xffc327,red=0xff4226;
+const mastStock=foilFields.mast[2];
+const tailStock=foilFields.tailAngle[2];
+
+// Workshop designs are immutable and may be shared by replay and live
+// state. Key the foil separately so changing the hand wing alone never
+// uploads a new foil vertex buffer.
+const artDesigns=new WeakMap();
+function artDesign(design){
+  const foil={
+    frontArea:designValue(design,'frontArea'),aspect:designValue(design,'aspect'),
+    tailAngle:designValue(design,'tailAngle'),mast:designValue(design,'mast')
+  };
+  const key=designKey(foil),wing=designValue(design,'wing');
+  return {...foil,key,wing};
+}
+const stockArt=artDesign(undefined);
+function kitFor(design){
+  if(!design||typeof design!=='object')return stockArt;
+  let kit=artDesigns.get(design);
+  if(!kit){kit=artDesign(design);artDesigns.set(design,kit)}
+  return kit;
+}
 
 // The solver's positive "across" is the board's left in the wave
 // frame. The unreflected deck's +Z is its RIGHT. Only after that sign
@@ -75,7 +102,7 @@ function builder(print){
       side:T.DoubleSide,vertexColors:true,map:print?.texture??null,roughness:.62,...options
     }));
   }
-  return {grid,tube,rod,mesh};
+  return {grid,tube,rod,mesh,count:()=>points.length/3};
 }
 
 function foilBoard(print){
@@ -92,26 +119,74 @@ function foilBoard(print){
   for(const [x,w,d,h] of [sections[0],sections.at(-1)]){
     b.grid(1,40,(u,v)=>V(x,h+d*u*power(cos(2*PI*v)),w*u*power(sin(2*PI*v))),x<0?'mid':'accent');
   }
-  const blade=(x,y,span,chord,tip,dihedral,tail)=>{
-    b.grid(48,16,(u,v)=>{
-      const t=2*u-1,k=abs(t),w=chord*(.03+.97*sqrt(max(0,1-t*t)));
-      const a=2*PI*v;
-      return V(x-tip*t*t+.5*w*cos(a),
-        y+dihedral*(k**3)+w*(.024*(1+cos(a))+.066*sin(a)*(1+.36*cos(a))),t*span/2);
-    },u=>abs(2*u-1)>.89?'accent':abs(2*u-1)>.8?'light':tail?'mid':'carbon');
+  const spanSteps=48,ringSteps=16,ringSize=ringSteps+1;
+  const blade=(profile,tail)=>{
+    b.grid(spanSteps,ringSteps,(u,v)=>V(...foilBlade(profile,foilBottom,2*u-1,2*PI*v)),
+      u=>abs(2*u-1)>.89?'accent':abs(2*u-1)>.8?'light':tail?'mid':'carbon');
   };
-  const bottom=-.92;
-  b.grid(40,16,(u,v)=>V(-.317-.056*cos(2*PI*v)-.015*u,-.045-.875*u,.014*sin(2*PI*v)),
+  const keel=foilKeel,mount=foilMount,bottom=foilBottom,frontX=frontBlade.x,tailX=tailBlade.x;
+  const mastStart=b.count();
+  b.grid(40,16,(u,v)=>V(...foilMast(u,2*PI*v)),
     (u,v)=>u<.04||u>.95?'mid':u>.72&&u<.79?'accent':u>.66&&u<.70?'light':v<.18?'slate':'carbon');
-  b.rod(V(-.84,bottom,0),V(.105,bottom,0),.022,'carbon');
-  blade(-.013,bottom,.95,.186,.062,-.074,false);
-  blade(-.77,bottom,.43,.10,.055,.047,true);
+  const fuselageStart=b.count();
+  b.rod(V(fuselage.aft,bottom,0),V(fuselage.fore,bottom,0),fuselage.radius,'carbon');
+  const frontStart=b.count();
+  blade(frontBlade,false);
+  const tailStart=b.count();
+  blade(tailBlade,true);
   const board=b.mesh({roughness:.35});
   board.name='Foil board · 85 cm mast';
+  const geometry=board.geometry;
+  const positions=/** @type {T.BufferAttribute} */(geometry.attributes.position);
+  positions.setUsage(T.DynamicDrawUsage);
+  const original=positions.array.slice(),points=positions.array;
+  // Measure the existing tapered planform in the actual mesh. Span and
+  // mean chord set the requested design area even for a swept front wing.
+  const station=i=>3*(frontStart+i*ringSize);
+  const chord=k=>original[k]-original[k+3*ringSteps/2];
+  let originalArea=0;
+  for(let i=1;i<=spanSteps;i++){
+    const a=station(i-1),z=station(i);
+    originalArea+=(chord(a)+chord(z))*.5*(original[z+2]-original[a+2]);
+  }
+  const originalSpan=original[station(spanSteps)+2]-original[station(0)+2];
+  let key;
+  function resize(kit){
+    if(kit.key===key)return;
+    key=kit.key;
+    points.set(original);
+    const nextBottom=kit.mast===mastStock?bottom:-keel-kit.mast/100;
+    const lift=nextBottom-bottom;
+    const mastScale=(nextBottom-mount)/(bottom-mount);
+    const area=kit.frontArea/10000,span=sqrt(area*kit.aspect);
+    const spanScale=span/originalSpan,chordScale=area/(originalArea*spanScale);
+    const angle=(kit.tailAngle-tailStock)*PI/180,c=cos(angle),s=sin(angle);
+    for(let i=mastStart;i<positions.count;i++){
+      const k=i*3;
+      if(i<fuselageStart){
+        if(lift)points[k+1]=mount+(original[k+1]-mount)*mastScale;
+      }else{
+        if(lift)points[k+1]=original[k+1]+lift;
+        if(i>=tailStart&&angle){
+          const x=original[k]-tailX,y=original[k+1]-bottom;
+          points[k]=tailX+c*x-s*y;
+          points[k+1]=nextBottom+s*x+c*y;
+        }else if(i>=frontStart&&i<tailStart){
+          points[k]=frontX+(original[k]-frontX)*chordScale;
+          points[k+2]=original[k+2]*spanScale;
+        }
+      }
+    }
+    board.name='Foil board · '+kit.mast+' cm mast';
+    positions.needsUpdate=true;
+    geometry.computeVertexNormals();
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+  }
   const l=builder();
   l.tube(t=>V(-.91+.43*t-.21*sin(t*PI),.102+.098*t+.055*sin(2*PI*t),.29*sin(PI*t)-.047*t),.006,carbon);
   const leash=l.mesh();board.add(leash);
-  return {board,leash,hull:{foil:true,half,beam:.37,thickness:.14,keel:.07}};
+  return {board,leash,resize,hull:{foil:true,half,beam:.37,thickness:.14,keel}};
 }
 
 // Keep the rig legible on the opposite tack. A small portion of fabric
@@ -135,6 +210,7 @@ function windWing(scene,print){
   wing.name='Hand wing';
   // Span coordinate a from centre to tip, chord b from luff to leech.
   const span=1.695,roots=[];
+  let chordAngle=0;
   for(const side of [-1,1]){
     const radius=a=>.105-.065*a**1.7;
     const nose=a=>V(.806-1.35*(a**2.37),.25+.423*a**1.73,side*span*a);
@@ -155,6 +231,8 @@ function windWing(scene,print){
     const end=side<0?0:1;
     roots[end]=clothAt(1,1);
     roots[2]=clothAt(0,1);
+    const chord=clothAt(0,0).sub(roots[2]);
+    chordAngle=Math.atan2(chord.y,chord.x);
     roots[3+end]=nose(1);
     const spans=[0,.055,.158,.176,.439,.456,.615,.736,.78,.83,.935,1];
     const chords=[0,.063,.17,.193,.62,.643,.798,.905,.972,1];
@@ -185,7 +263,42 @@ function windWing(scene,print){
   const sail=cloth.mesh(),spars=frame.mesh(),windows=film.mesh({transparent:true,opacity:.28,depthWrite:false});
   sightline(sail,focus);sightline(spars,focus);
   wing.add(sail,spars,windows);
-  return {wing,focus,marks:windMarks(scene,roots,print.threads),up:V(),correction:new T.Quaternion()};
+  // Keep the stock handles exactly where the reach model expects.
+  // Match the nominal cloth area by fitting span alone once, then scale
+  // the entire rig proportionally for other sizes. For a triangle with
+  // area vector A, scaling z by s gives area vector (s Ax, s Ay, Az).
+  const a=V(),b=V(),c=V(),facets=[];
+  for(const {geometry:{index,attributes:{position}}} of [sail,windows]){
+    for(let i=0;i<index.count;i+=3){
+      a.fromBufferAttribute(position,index.getX(i));
+      b.fromBufferAttribute(position,index.getX(i+1)).sub(a);
+      c.fromBufferAttribute(position,index.getX(i+2)).sub(a);
+      b.cross(c);
+      facets.push(b.x*b.x+b.y*b.y,b.z*b.z);
+    }
+  }
+  const nominal=foilFields.wing[2];
+  let spread=1;
+  for(let j=0;j<4;j++){
+    let area=0,gradient=0;
+    for(let i=0;i<facets.length;i+=2){
+      const n=sqrt(facets[i]*spread*spread+facets[i+1]);
+      area+=.5*n;
+      if(n>0)gradient+=.5*spread*facets[i]/n;
+    }
+    spread+=(nominal-area)/gradient;
+  }
+  const marks=windMarks(scene,roots,print.threads);
+  let area=0,size=1;
+  function resize(next){
+    if(next!==area){
+      area=next;
+      size=sqrt(next/nominal);
+      marks.hide();
+    }
+    return size;
+  }
+  return {wing,focus,marks,resize,spread,chordAngle,up:V(),correction:new T.Quaternion()};
 }
 
 // Solve a single common bar position within both shoulders' reach, then
@@ -270,11 +383,58 @@ function rearPull(rig,twist,side,stroke){
   const front=V(.165-frontTravel.x*stroke,.224-frontTravel.up*stroke,side*(.377-frontTravel.side*stroke));
   const rear=V(.130-rearTravel.x*stroke,.093-rearTravel.up*stroke,side*(.442-rearTravel.side*stroke));
   const axis=front.clone().sub(rear).add(shoulders).normalize();
-  return {anchor:front.addScaledVector(shoulders,.5),axis};
+  const span=shoulders.clone().add(front);
+  return {anchor:front.addScaledVector(shoulders,.5),axis,span};
 }
 
 const wingNeutral=new T.Quaternion();
-function flyWing(s,rig,cloth,tack,flag,hand,vane){
+function trimBar(s,rig,cloth,pump,twist,weight){
+  const {group}=rig,{wing}=cloth;
+  // One equal-weight rotation step for chord and normal alignment.
+  // Both targets are expressed in the deck frame before taking the
+  // cross products (the goofy frame is reflected). A complete snap to
+  // the force normal would sweep the tips underwater on a low reach.
+  const inv=group.quaternion.clone().invert();
+  const target=s.aimTarget.clone().applyQuaternion(inv).multiply(group.scale);
+  const load=s.loadTarget.clone().applyQuaternion(inv).multiply(group.scale);
+  const c=cos(cloth.chordAngle),z=sin(cloth.chordAngle);
+  const chord=V(c,z,0).applyQuaternion(wing.quaternion);
+  const panelNormal=V(-z,c,0).applyQuaternion(wing.quaternion);
+  const turn=chord.cross(target).add(panelNormal.cross(load)).multiplyScalar(.5);
+  const angle=turn.length()*weight*blend((s.stand-.45)/.49);
+  if(angle>0){
+    // Turn the shoulders around their own vertical axis with the
+    // boom. The grip targets follow that turn so the back arm can
+    // still flex on the pull. The residual tilt stays in the wrists.
+    const before=X.clone().applyQuaternion(wing.quaternion);
+    const bodyYaw=Y.clone().applyQuaternion(rig.chest.quaternion);
+    turn.normalize();
+    const yaw=turn.dot(bodyYaw)*angle;
+    const rotate=new T.Quaternion().setFromAxisAngle(bodyYaw,yaw);
+    twist+=yaw;
+    pump.span.applyQuaternion(rotate);
+    pump.anchor.applyQuaternion(rotate);
+    before.applyQuaternion(rotate);
+    wing.quaternion.premultiply(new T.Quaternion().setFromAxisAngle(turn,angle));
+    // Keep the front hand anchored. The opposite wrist lies on a
+    // sphere around it, with radius equal to the handle spacing.
+    // Therefore its extension is monotone in the angle between
+    // the bar and the line from the back shoulder to the front grip.
+    const u=pump.span.clone().normalize();
+    const next=X.clone().applyQuaternion(wing.quaternion);
+    const limit=before.dot(u);
+    const dot=next.dot(u);
+    if(dot<limit&&dot>-.999999){
+      const goal=next.clone().addScaledVector(u,-dot).normalize()
+        .multiplyScalar(sqrt(max(0,1-limit*limit))).addScaledVector(u,limit);
+      const correct=new T.Quaternion().setFromUnitVectors(next,goal);
+      wing.quaternion.premultiply(correct.slerp(wingNeutral,1-weight));
+    }
+  }
+  return twist;
+}
+
+function flyWing(s,rig,cloth,tack,flag,hand,vane,size){
   const {wing,focus}=cloth;
   const sheet=unit(s.sheeting??.5),pull=unit(s.rearReach??s.handPull??0);
   const {group}=rig;
@@ -288,9 +448,9 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane){
   // counter some of the deck bank. This is pose, not a tip collision.
   const low=1-blend((s.gap||0)/.4);
   const level=!s.open&&s.foilWet?.92*s.foilBank*group.scale.z:0;
-  const clearance=s.open?(.052+.144*blend(abs(s.edge||0)/.48))*pull:0;
-  const roll=level+tack*((1-held)*(.53-.11*low+.095*sheet-clearance)+.155*held);
-  wing.scale.set(1,1,1);
+  const roll=level+tack*((1-held)*carryCant(s,low,sheet,pull)+.155*held);
+  const spacing=.248*size;
+  wing.scale.set(size,size,size*cloth.spread);
   wing.rotation.set(roll,yaw,pitch,'YZX');
   if(s.open){
     // The hands can level the canopy independently of the foil. Express
@@ -304,7 +464,7 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane){
     correction.slerp(wingNeutral,1-min(.91,(PI/6)/max(tilt,1e-6)));
     wing.quaternion.premultiply(correction);
   }
-  const twist=(1-held)*(1.04-1.18*tack*(1-change)-.46*change*hand)+.88*held;
+  let twist=(1-held)*(1.04-1.18*tack*(1-change)-.46*change*hand)+.88*held;
   const weight=blend((abs(tack)-.37)/.50)*(1-change)*(1-held);
   const pump=weight&&rearPull(rig,twist,sign(tack),pull);
   if(pump){
@@ -312,6 +472,7 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane){
     const align=new T.Quaternion().setFromUnitVectors(from,pump.axis);
     wing.quaternion.premultiply(align.slerp(wingNeutral,1-weight));
   }
+  if(pump&&s.aimTarget)twist=trimBar(s,rig,cloth,pump,twist,weight);
   const feather=blend((flag-.13)/.87);
   if(feather){
     // In one hand the canopy streams out leech first. Build its
@@ -321,34 +482,35 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane){
     const nose=local(V(-cos(vane),0,-sin(vane))),up=local(Y.clone());
     const frame=new T.Matrix4().makeBasis(nose,up,V().crossVectors(nose,up));
     wing.quaternion.slerp(new T.Quaternion().setFromRotationMatrix(frame),feather);
-    wing.rotateX(feather*.09*sin(s.t*2.3));
-    wing.rotateZ(feather*(.08+.06*sin(s.t*3.1)));
+    // Align the actual middle cloth chord with the lagged apparent
+    // wind, including rider heave. The bar is offset from this chord.
+    wing.rotateZ(-feather*(cloth.chordAngle+(s.flagElevation||0)));
   }
   const axis=X.clone().applyQuaternion(wing.quaternion),normal=Y.clone().applyQuaternion(wing.quaternion);
   const overhead=1-tack*tack;
   const reach=V(.37-.48*overhead,.55+.23*overhead-.21*tack*tack,tack*.49);
   if(pump){
     // Subtract the grip location and wrist offsets used by grip().
-    pump.anchor.addScaledVector(axis,-.248).addScaledVector(normal,.075)
+    pump.anchor.addScaledVector(axis,-spacing).addScaledVector(normal,.075)
       .addScaledVector(V().crossVectors(axis,normal),.03);
     reach.lerp(pump.anchor,weight);
   }
   const upright=blend((s.stand-.45)/.49);
-  const beside=V(-.12,-.197-min(.45,s.keel||0),tack*2.19);
+  const beside=V(-.12,-.197-min(.45,s.keel||0),tack*(2.19+1.695*(size*cloth.spread-1)));
   if(s.rope){
     // Flag the wing overhead in the free hand, the other holds the
     // tow bar. On release lower the wing into the loaded position.
     const point=grip(rig,V(.03,.536,.34*tack),axis,normal,0,1,0,-sign(tack)||-1);
-    wing.position.copy(point).addScaledVector(axis,-.248);
+    wing.position.copy(point).addScaledVector(axis,-spacing);
   }else if(upright){
     reach.lerp(V(-.218,.536,.34*tack),held);
-    reach.lerp(V(0,.014,0).addScaledVector(axis,-.57),feather);
+    reach.lerp(V(0,.014,0).addScaledVector(axis,-.57*size),feather);
     reach.y+=.32*sin(PI*feather);
     // The base torso already has about .53 rad of yaw. Bring the
     // sternum and shoulder line around with the handles, then let the
     // free arm relax when flagging instead of twisting behind the back.
-    const point=grip(rig,reach,axis,normal,.248*(1-feather),swap,twist,0,change*hand,true);
-    point.addScaledVector(axis,-.808*feather);
+    const point=grip(rig,reach,axis,normal,spacing*(1-feather),swap,twist,0,change*hand,true);
+    point.addScaledVector(axis,-.808*feather*size);
     wing.position.lerpVectors(beside,point,upright);
   }else wing.position.copy(beside);
   if(upright<1)wing.quaternion.slerp(new T.Quaternion(),1-upright);
@@ -359,7 +521,7 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane){
   cloth.marks.draw(s,wing,group.position,s.apparentVector,upright);
 }
 
-function towGear(scene,height){
+function towGear(scene,water,wakeWater){
   const group=new T.Group(),ski=rider({kind:'ski',seed:48},'jaws');
   group.name='Tow ski';
   const panel=builder();
@@ -373,33 +535,63 @@ function towGear(scene,height){
   line.frustumCulled=false;
   group.add(ski,handle,line);
   scene.add(group);
-  const foam=spray(group,height,1,432);
-  const held=V(),bar=new T.Quaternion();
+  let surface;
+  const foam=spray(group,(x,z)=>water(surface,x,z),1,42);
+  const wakes=craftWakes(scene,1,'Rescue ski wake');
+  const held=V(),sunlight=V(),bar=new T.Quaternion();
   let run;
-  const clear=()=>{group.visible=false;run=null};
+  const clear=()=>{group.visible=false;run=null;wakes.draw()};
+  function origin(s){
+    if(s.open)return {x:s.position.x,z:s.position.z};
+    const r=section(0,s,false,true);
+    return {x:s.travel,z:waveSpeed()*(s.t-1)-r.rz-r.shift};
+  }
+  function path(s,t){
+    if(s.towExit&&t>=s.releasedAt)return skiRunout(s.towExit,t-s.releasedAt);
+    const driver=s.driver??s.towExit?.wakeDriver;
+    if(driver){
+      const p=towCourse(s,t,driver);
+      const ramp=driver.duration?unit(t/driver.duration):0;
+      const turnRate=ramp>0&&ramp<1?(p.dx*driver.az-p.dz*driver.ax)*6*ramp*(1-ramp)/
+        (driver.duration*p.speed):0;
+      return {...p,angle:Math.atan2(-p.dz,p.dx),turnRate};
+    }
+    // Old recorded releases still supply a valid tangent history.
+    return skiRunout(s.towExit,t-s.releasedAt);
+  }
+  function drawWake(s,wave,stop=Infinity,view=origin(wave)){
+    const time=wave.open?wave.elapsed:wave.t-1+(wave.lead||0);
+    const to=min(stop,s.towExit?s.releasedAt+11:Infinity);
+    wakes.add(t=>path(s,t),time,(x,z)=>wakeWater(wave,x,z),view,profiles.rescue,{
+      to,currentX:wave.open?wave.weather.current*knot:0,
+    });
+    wakes.draw(solar(wave,sunlight));
+  }
+  function hide(wave){
+    group.visible=false;
+    if(wave&&run&&(run.rope||run.towExit)&&run.wake===wave.wake)drawWake(run,wave,run.elapsed);
+    else clear();
+  }
   function draw(s,rig){
     const {group:deck}=rig;
     const direct=s.rope,release=s.towExit;
     const off=direct?0:s.elapsed-s.releasedAt;
-    if(!direct&&(!release||off>11)){clear();return}
-    const course=direct?towCourse(s):release;
+    if(!direct&&!release){clear();return}
+    surface=s;
+    const height=(x,z)=>water(s,x,z);
+    const view=origin(s),offset=V(-view.x,0,-view.z);
     // Evaluate both positions in the fixed launch frame, then translate
     // into the water mesh. Deck roll and steering cannot steer the ski.
-    const r=s.open?null:section(0,s,false,true);
-    const origin=r?V(-s.travel,0,r.rz+r.shift-waveSpeed()*(s.elapsed-(s.lead||0))):
-      V(-s.position.x,0,-s.position.z);
     if(run!==s){
       run=s;held.set(0,.97,0);bar.identity();
     }
+    drawWake(s,s,Infinity,view);
+    if(off>11){group.visible=false;return}
     group.visible=true;
     // After release the spotter peels away from the exact hitch position,
     // on a tangent at release speed, even if a render frame was skipped.
-    const {x,z,dx,dz,speed}=course;
-    const rate=.42,u=min(off,2.4),angle0=Math.atan2(-dz,dx);
-    const angle=angle0-rate*u,c=cos(angle),q=sin(angle);
-    const loc=ski.position.set(x,deck.position.y,z).add(origin);
-    loc.x+=speed*((sin(angle0)-q)/rate+(off-u)*c);
-    loc.z+=speed*((cos(angle0)-c)/rate-(off-u)*q);
+    const {x,z,dx:c,dz,angle,speed}=path(s,s.elapsed),q=-dz;
+    const loc=ski.position.set(x,deck.position.y,z).add(offset);
     const sample=(x,z)=>height(loc.x+x,loc.z+z);
     const y=sample(0,0);
     if(Number.isFinite(y))loc.y=y+.015;
@@ -425,11 +617,11 @@ function towGear(scene,height){
       const lateral=V().crossVectors(worldPull,Y).normalize();
       handle.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(
         worldPull,V().crossVectors(lateral,worldPull),lateral));
-      held.copy(handle.position).sub(origin).sub(s.position);
+      held.copy(handle.position).sub(offset).sub(s.position);
       bar.copy(handle.quaternion);
     }else{
       const angle=blend(off/.87);
-      const tip=handle.position.copy(release.p).add(origin).add(held).addScaledVector(release.v,off);
+      const tip=handle.position.copy(release.p).add(offset).add(held).addScaledVector(release.v,off);
       tip.y-=4.905*off*off;
       tip.lerp(pin.clone().addScaledVector(horizontal,-max(.4,release.length-2)),angle);
       const h=height(tip.x,tip.z);
@@ -449,22 +641,24 @@ function towGear(scene,height){
     }
     pts.needsUpdate=true;
     line.visible=handle.visible=true;
-    foam.add(loc.x,loc.z,{angle,speed:min(16,speed)},s.t);
+    const current=s.open?s.weather.current*knot:0;
+    foam.add(loc.x,loc.z,{angle,speed:min(16,hypot(speed*c-current,speed*dz))},s.t);
     foam.draw(globalThis.innerHeight||720);
   }
-  return {draw,clear};
+  return {draw,hide};
 }
 
 export function gearArt(scene,mesh){
   const surf=mesh&&surfaceProbe(mesh);
+  const surfWake=mesh&&surfaceProbe(mesh,true);
   const prepare=wingStance();
-  let flag=0,hand=1,vane=0;
   let print,foil,canopy,boat,prior,saved,run,at,loose;
   const water=(s,x,z)=>s.open?
     seaHeight(x+s.position.x,z+s.position.z,s.elapsed,s.weather):
     surf?surf(x,z):NaN;
   function update(s,doug,stance=prepare(s)){
     const {rig}=doug;
+    const kit=kitFor(s.board?.design);
     loose=null;
     if(prior&&(rig!==prior||!s.foil)){
       foil.board.removeFromParent();
@@ -475,6 +669,7 @@ export function gearArt(scene,mesh){
     if(s.foil){
       print??=foilPrint();
       foil??=foilBoard(print);
+      foil.resize(kit);
       if(s.wing)canopy??=windWing(scene,print);
       print.dress(rig.group.name);
       if(rig!==prior){
@@ -487,32 +682,23 @@ export function gearArt(scene,mesh){
       rig.leash.visible=false;
       foil.leash.visible=true;
     }
-    const previous=run,dt=run===s?max(0,s.t-at):0;
     run=s;at=s.t;
-    if(s.rope||boat){
-      boat??=towGear(scene,(x,z)=>water(run,x,z));
+    if(s.rope||s.towExit||boat){
+      boat??=towGear(scene,water,(w,x,z)=>w.open?water(w,x,z):surfWake?surfWake(x,z):NaN);
       boat.draw(s,rig);
     }
     if(s.wing){
       const {tack}=stance;
-      if(previous!==s)flag=0;
-      // Hold the same hand through a flagged gybe. When sailing
-      // near wind speed, avoid a 180° flip in a momentary lull.
-      const {x,z}=s.apparentVector,heading=Math.atan2(z,x);
-      if(!flag){hand=sign(tack)||1;vane=heading}
-      else{
-        const a=heading-vane,rate=min(11,2*hypot(x,z));
-        vane+=Math.atan2(sin(a),cos(a))*(1-Math.exp(-rate*dt));
-      }
-      flag=s.flagFraction;
-      flyWing(s,rig,canopy,tack,flag,hand,vane);
+      const hand=s.flagHand||sign(tack)||1;
+      const vane=s.flagHeading??Math.atan2(s.apparentVector.z,s.apparentVector.x);
+      flyWing(s,rig,canopy,tack,s.flagFraction,hand,vane,canopy.resize(kit.wing));
     }else{
       if(canopy){canopy.wing.visible=false;canopy.marks.hide()}
     }
   }
   function hide(wave){
     if(foil)foil.leash.visible=false;
-    boat?.clear();
+    boat?.hide(wave);
     if(!canopy?.wing.visible)return;
     canopy.marks.hide();
     const {wing,focus}=canopy;
@@ -521,7 +707,7 @@ export function gearArt(scene,mesh){
     // speed rapidly, heels over and settles onto the travelling surface.
     if(!loose){
       scene.attach(wing);
-      const wind=airVelocity(run.weather,V()).multiplyScalar(.28);
+      const wind=localAir(run.weather,run.position?.x??0,run.position?.z??0,run.elapsed,V()).multiplyScalar(.28);
       const tip=X.clone().applyQuaternion(wing.quaternion);
       const flat=new T.Quaternion().setFromAxisAngle(Y,Math.atan2(-tip.z,tip.x));
       loose={start:wing.position.clone(),pose:wing.quaternion.clone(),flat,wind};

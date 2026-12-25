@@ -4,6 +4,7 @@
 import * as T from './vendor/three.module.min.js';
 import {geometry,sheetVelocity,sampleWater} from './dynamics.js';
 import {airVelocity,knot} from './conditions.js';
+import {hasLocalWind,localAir} from './local-wind.js';
 import {aeration} from './spill.js';
 import {section,smooth} from './shape.js';
 import {rearPoint,rearScale} from './rear.js';
@@ -88,7 +89,7 @@ export function velocityField(scene,sea,kind='water'){
   const at=new V(),eye=new V(),side=new V(),axis=new V(),center=new V(),tangent=new V();
   const matrix=new T.Matrix4(),color=new T.Color(),clip=new T.Vector4();
   const projection=new T.Matrix4(),origin=new V(),focus=new V();
-  let spacing,scale,range,camera,state,lines,surfaceOnly;
+  let spacing,scale,range,camera,state,lines,surfaceOnly,localWind;
   function visibility(p){
     eye.subVectors(camera.position,p);
     const d=eye.lengthSq(),radius=p.distanceTo(origin);
@@ -124,7 +125,7 @@ export function velocityField(scene,sea,kind='water'){
     submit(n,width,speed,alpha,alpha,false);
   }
 
-  const {position,field,jet}=sea.geometry.attributes;
+  const {position,field}=sea.geometry.attributes;
   const stride=sea.geometry.parameters.widthSegments+1;
   const last=position.count/stride-1,firstRear=last-rearRows+1;
   const sample={},column={},prev=new V(),next=new V(),other=new V();
@@ -132,7 +133,8 @@ export function velocityField(scene,sea,kind='water'){
     const s=state;
     if(s.open){
       const f=geometry({x,a,t:s.elapsed,weather:s.weather});
-      if(wind||current)f.water=uniform;
+      if(localWind)localAir(s.weather,x,-8*a,s.elapsed,f.water);
+      else if(wind||current)f.water=uniform;
       return f;
     }
     const q={x,a,t:s.t-1},point=back?rearPoint:undefined;
@@ -142,7 +144,7 @@ export function velocityField(scene,sea,kind='water'){
     sample.backside=back;
     // A probe has no rider-specific history. Use the local aeration.
     if(s.shoreward)sample.foam=aeration(section(x-s.travel,s,true,false,column),a,s.t);
-    const b=sampleWater(sample,q,f);
+    const b=sampleWater(sample,q,f,undefined,true);
     if(!(b.contact>0))return;
     f.water=b.water;
     return f;
@@ -150,10 +152,16 @@ export function velocityField(scene,sea,kind='water'){
 
   // Interpolate the draw mesh in X and the contact chart. The jet
   // doubles back, so a height-field lookup at (x,z) would jump sheets.
-  const pa=new V(),pb=new V();
+  const pa=new V(),pb=new V(),rearOrigin={};
+  let rearZ;
   function meshAngle(k,u,back){
-    return back?PI-(jet.getY(k)*(1-u)+jet.getY(k+1)*u)/rearScale:
-      field.getX(k)*(1-u)+field.getX(k+1)*u;
+    if(back){
+      // The rear profile label is used for shading. The physics chart
+      // uses the displayed world Z, in the same frame as the rider.
+      const z=position.getZ(k)*(1-u)+position.getZ(k+1)*u;
+      return PI+(rearZ-z)/rearScale;
+    }
+    return field.getX(k)*(1-u)+field.getX(k+1)*u;
   }
   function skin(x,a,back,f){
     if(state.open){
@@ -198,8 +206,11 @@ export function velocityField(scene,sea,kind='water'){
         // Absolute air streamlines stay level even over steep water.
         // Their depth test hides any part that runs into the wave.
         if(wind&&!surfaceOnly){
-          const speed=uniform.length();
-          to.copy(from).addScaledVector(uniform,step/speed);
+          const v=localWind?localAir(state.weather,from.x+state.position.x,from.z+state.position.z,
+            state.elapsed,tangent):uniform;
+          const speed=v.length();
+          if(localWind&&speed<.035)break;
+          to.copy(from).addScaledVector(v,step/speed);
           const nextAlpha=visibility(to)*smooth((5-i)/3)*smooth((speed-.01)/.13);
           axis.subVectors(to,from);
           center.lerpVectors(from,to,.5);
@@ -253,6 +264,10 @@ export function velocityField(scene,sea,kind='water'){
     }
   }
   function surf(s){
+    if(!s.shoreward){
+      const r=section(0,s,false,true,rearOrigin);
+      rearZ=r.rz+r.shift;
+    }
     const end=s.shoreward?last:last-extraRows;
     const x0=round(s.travel/spacing),limit=lines?5:8;
     Object.assign(sample,s);
@@ -296,6 +311,7 @@ export function velocityField(scene,sea,kind='water'){
 
   function update(s,cam,p,options={}){
     state=s;camera=cam;lines=!!options.lines;surfaceOnly=!!options.surface||(!wind&&lines);
+    localWind=wind&&s.open&&s.weather.wind>0&&hasLocalWind(s.weather);
     if(wind||current){
       // open_sample adds this signed background term in world X before
       // the orbital and spill terms. It is already included in Water.

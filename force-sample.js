@@ -23,14 +23,16 @@ export function airForces(e){
 }
 // Called only for committed midpoint samples. Read the original Rust
 // force slots before another solve (including the steering forecast).
-export function waterForces(s,{f,b,line,normal,touch,e,vn},slots){
+export function waterForces(s,{f,b,line,normal,touch,e,vn,arm},slots){
   const kg=s.board.kg||mass;
   const hull=new Vector3().fromArray(slots,0);
   const v=new Vector3();
+  const buoyancy=line.buoyancy*(arm?touch:1);
   // Rail, lateral resistance and hull drag, without paddling or towing.
   // Remove applied hydrostatic support so a stationary float reads zero.
   hull.add(v.fromArray(slots,3)).add(v.fromArray(slots,9)).multiplyScalar(touch)
-    .addScaledVector(f.n,Math.max(0,normal-line.buoyancy)).multiplyScalar(kg);
+    .addScaledVector(v.fromArray(slots,77),1-touch)
+    .addScaledVector(f.n,Math.max(0,normal-buoyancy)).multiplyScalar(kg);
   const sample={hull:splitForce(hull,v.copy(b.relative).addScaledVector(f.n,vn),f.n)};
   if(s.foil)sample.foil=splitForce(v.copy(e.foil).multiplyScalar(kg),e.foilRelative,f.n);
   if(s.wing)sample.wing=airForces(e);

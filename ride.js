@@ -1,44 +1,65 @@
+import {cadence,hasSets,outerStart} from './arrival.js';
+import {nextInSet} from './wave-set.js';
 import {maxBank} from './contact.js';
+import {clearFootLoad} from './foot-load.js';
 import {clamp,damp} from './math.js';
 export {clamp,damp,mix} from './math.js';
 import {legDrive} from './leg-drive.js';
 import {airTurn} from './air-turn.js';
 import {stepContact} from './contact.js';
 import {landAt,crissyLaunch} from './strait.js';
+const modelOptions=new URLSearchParams(globalThis.location?.search);
+const spanYaw=modelOptions.get('wingSpan')==='yaw';
+const resolvedFins=modelOptions.get('finArray')==='1';
 // Player controls, catch and ride state. World motion is integrated in heave.js.
 // Metres, seconds, radians. Coefficients are chosen for play, not calibrated.
 import {swimPosture} from './swimmer.js';
 import {steadyDrink} from './refreshment.js';
 import {activeBreak,courseLength,waveSpeed} from './breaks.js';
-import {towStart,controls,hitch,releaseTow,aero} from './equipment.js';
-import {airVelocity,fixedRig,getSetup,seaHeight} from './conditions.js';
+import {towStart,controls,hitch,releaseTow,aero,riderAir,recordWindage} from './equipment.js';
+import {prepareBed,sectional,riderWind,airVelocity,fixedRig,getSetup,seaHeight} from './conditions.js';
+import {hasLocalWind,localAir} from './local-wind.js';
 import {Vector3} from './vendor/three.module.min.js';
 import {captureCause,rideGap} from './cause.js';
 import {smooth,covered,section,runout,slopeAt,jetRun,flatAngle,boreFraction} from './shape.js';
 import {reach,rearA,rearHeight,rearScale} from './rear.js';
-import {roller,impactDepth,baseAngle,contactEdge} from './plunge.js';
+import {bulkWater,roller,impactDepth,baseAngle,contactEdge} from './plunge.js';
 import {aeration as spillFoam} from './spill.js';
-import {waterline} from './hull.js';
+import {waterline,tunedBoard} from './hull.js';
+import {activeDesign} from './design.js';
 import {trim,rollInertia,g,density,mass} from './draft.js';
-import {frame,flow,swell,support,waterLoad,forces} from './dynamics.js';
+import {frame,flow,swell,inertia,support,waterLoad,forces} from './dynamics.js';
 import {airForces} from './force-sample.js';
-import {floatStart,move as heaveMove} from './heave.js';
+import {floatStart,move as heaveMove,receivingApproach} from './heave.js';
+import {jetLoad,recordJet,queueSpray} from './lip.js';
 import {newWake,track} from './wake.js';
 const {sin,cos,min,max,exp}=Math;
 // Launch coordinates, not minimum hold times. The approaching set is
 // lower here. Starting farther shoreward lets the crest catch up to a
 // stationary paddler. Paddling changes which slope they intercept.
+const clearSpan=modelOptions.has('clearSpan');
+const sideFlow=modelOptions.has('railRate');
 const approaches={
   blacks:[.67,5.7],swamis:[1.10,4.35],pipeline:[.96,6.1],wedge:[.72,6.1],
   mavericks:[1.62,5.95],teahupoo:[.81,5.9],nazare:[1.85,6.5],jaws:[1.525,5.5]
 };
-function paddleStart(site,board){
+function paddleStart(site,board,setup,gear){
   // The prone boards need their own launch depth on the long swell.
   // Only set initial coordinates. Strokes and hull support decide the catch.
   if(site.shoreward&&(board.float||board.bodyboard)){
     return {a:board.float?1.95:2.08,lead:board.float?6.5:11,speed:1.45,turn:-Math.PI/2};
   }
-  const [a,lead]=approaches[site.id];
+  const quick=approaches[site.id];
+  const outer=gear==='surf'&&(setup.startOutside||setup.startApproach)&&outerStart(site,setup.sets);
+  // Keep Quick's face coordinate for Early. At Mavericks the midpoint
+  // puts a coasting board well onto the steepening face. Start one
+  // eighth of the authored interval earlier there, before it steepens.
+  let [a,lead]=outer||quick;
+  if(outer&&setup.startApproach){
+    a=quick[0];
+    lead=(quick[1]+outer[1])/2;
+    if(site.id==='mavericks')lead+=(outer[1]-quick[1])/8;
+  }
   // The bulky lounge sets up 2.65 m farther inside. At this
   // unpitched launch the surface advances site.width metres per radian.
   const offset=board.body?.19:board.bodyboard?.07:board.float?2.65/site.width:0;
@@ -48,17 +69,22 @@ export function makeRide(preview=false,board={turn:1,drag:1,paddle:1},launchStat
   const body=!!board.body,bodyboard=!!board.bodyboard,float=!!board.float;
   const site=activeBreak(),fixed=fixedRig(board),setup=getSetup(site,!fixed);
   const {weather,time:timeOfDay}=setup;
+  prepareBed(site,weather);
   const {gear,launch}=fixed??setup;
   const open=!!site.open,foil=gear==='foil'||gear==='wing',wing=gear==='wing',tow=launch==='tow';
-  if(foil)board={...board,hull:4,length:1.95};
+  const design=activeDesign(gear,setup.design);
+  if(foil)board={...board,hull:4,length:1.95,...(design?{design}:{})};
+  else if(design)board=tunedBoard(board,design);
   const legacy=!!launchState?.legacy;
-  const startPlan=preview||legacy?null:launchState??(tow?towStart(site,foil):open||wing?null:paddleStart(site,board));
+  const startPlan=preview||legacy?null:launchState??(tow?towStart(site,foil):
+    open||wing?null:paddleStart(site,board,setup,gear));
   // Keep the chart origin at East Beach. Move only the launch, so tides,
   // wave phase, land, the tow, and GPS all use the same world coordinates.
   const gate=site.id==='crissy'&&!launchState&&!preview;
   const lead=startPlan?.lead||0,x0=gate?crissyLaunch[0]:startPlan?.x||0;
   const a=gate?-crissyLaunch[1]/8:startPlan?.a??(open?0:preview ? .92 : (site.entry??2.26)-(body?.39:0)),thickness=waterline(board,0).deck;
-  const s={board,body,bodyboard,float,sip:0,brake:0,lead,legacy,timeOfDay,heave:true,wantStand:preview&&!body,armed:false,grab:0,backside:false,
+  const series=hasSets(site)&&!preview&&launch==='paddle'&&gear==='surf'&&setup.sets?1:0;
+  const s={series,sectional:sectional&&gear==='surf',railRate:sideFlow&&gear==='surf',varied:!!setup.varied,board,body,bodyboard,float,neighbors:setup.neighbors,splitFins:gear==='surf',finArray:resolvedFins&&gear==='surf',sip:0,brake:0,lead,legacy,timeOfDay,heave:true,wantStand:preview&&!body,armed:false,grab:0,backside:false,
     deckG:0,negativeTime:0,negativePeak:0,footGap:0,footSpeed:0,replant:0,replantRate:0,
     restTime:0,outside:false,completedAt:0,launch:0,landedAt:0,airTime:0,
     handedness:site.hand,shoreward:!!site.shoreward,target:courseLength(),t:1,travel:x0,elapsed:0,distance:0,pocket:preview?5.65:9,a,va:0,
@@ -68,9 +94,9 @@ export function makeRide(preview=false,board={turn:1,drag:1,paddle:1},launchStat
     // How much can the deck carry before water reaches the rider?
     reserve:max(0,waterline(board,thickness).volume*density/(board.kg||mass)-1),
     sink:0,sinkRate:0,displacement:0,buoyancy:0,planing:0,thickness,freeboard:thickness,
-    rollError:0,rollRate:0,stability:1,gap:0,plane:1,minimum:0,foam:0,wipe:0,end:'',cause:null,message:'',stand:+preview,effort:0,stroke:0,run:0,closing:0,catchNeed:4,wash:+preview,
+    rollError:0,rollRate:0,stability:1,gap:0,plane:1,minimum:0,foam:0,wipe:0,end:'',cause:null,stand:+preview,effort:0,stroke:0,run:0,closing:0,catchNeed:4,wash:+preview,
     stage:preview?'preview':'paddle',caughtAt:0,entry:0,turnAt:0,catchX:0,edge:0,edgeRate:0,hand:0,forward:0,grip:0,fin:0,slip:0,edgeMoment:0,plow:0};
-  Object.assign(s,{open,gear,launchMode:launch,foil,wing,tow,weather,sheeting:wing?.29:0,pump:0,wingSide:1,flagged:false,
+  Object.assign(s,{open,gear,...spanYaw&&wing&&{wingBlades:'yaw'},...clearSpan&&open&&foil&&{clearSpan:true},launchMode:launch,foil,wing,tow,weather,sheeting:wing?.29:0,pump:0,wingSide:1,flagged:false,
     apparentVector:new Vector3(),
     foilWet:0,foilLift:0,foilBank:0,rope:null,driver:null});
   if(open){
@@ -116,16 +142,64 @@ export function makeRide(preview=false,board={turn:1,drag:1,paddle:1},launchStat
     s.keel=-s.sink;
     if(open)s.position.y=seaHeight(0,0,0,weather)+s.keel;
   }
+  if(riderWind(gear))s.riderWind=riderWind(gear);
+  if((wing||s.riderWind==='body')&&weather.wind>0&&hasLocalWind(weather,site.id))s.trueAir=new Vector3();
   if(wing){
     updateWind(s);
-    const side=Math.sign(-sin(s.turn+weather.angle*Math.PI/180))||s.handedness;
+    const a=s.trueAir?Math.atan2(s.trueAir.z,s.trueAir.x):weather.angle*Math.PI/180;
+    const side=Math.sign(-sin(s.turn+a))||s.handedness;
     Object.assign(s,{wingSide:side,wingTravel:side,footSide:side,footTarget:side,
       gripPower:1,flagFraction:0,changeTime:0,footWait:0,grabPump:0});
+    featherWing(s,0);
   }
+  if(s.series)cadence(s,site.id);
   return s;
 }
-function updateWind(s){
-  airVelocity(s.weather,s.apparentVector);
+// Rewinding creates a fresh ride object. Keep the chosen hand and
+// the vane response on the same fixed clock as the tack and foot swap.
+function featherWing(s,dt){
+  // Visual orientation only. A pressure-loaded middle panel would
+  // carry the force along its normal and point its chord upwind in
+  // the perpendicular plane. The two projected targets weaken with
+  // the lift fraction. They vanish at pure drag. Use the hand's
+  // response scale, advancing only on accepted steps (forecasts share
+  // nested state with the live ride).
+  if(s.open&&!s.forecast){
+    const axis=s.aimTarget??=new Vector3(),normal=s.loadTarget??=new Vector3();
+    const k=1-Math.exp(-10*dt);
+    if(s.wingNewtons?.lengthSq()&&!s.flagged&&s.stand>.45){
+      const pull=s.wingNewtons.clone().normalize();
+      const target=s.apparentVector.clone().normalize().negate().projectOnPlane(pull);
+      axis.lerp(target,k);
+      normal.lerp(pull.multiplyScalar(target.length()),k);
+    }else{
+      axis.multiplyScalar(1-k);
+      normal.multiplyScalar(1-k);
+    }
+  }
+  const {x,y,z}=s.apparentVector;
+  const horizontal=Math.hypot(x,z);
+  const heading=Math.atan2(z,x),angle=Math.atan2(y,horizontal);
+  if(!s.flagFraction||s.flagHeading==null){
+    s.flagHand=0;
+    s.flagHeading=heading;
+    s.flagElevation=angle;
+    return;
+  }
+  // Capture a single wrist only when letting go with the other hand.
+  if(!s.flagHand)s.flagHand=Math.sign(s.wingTravel*s.handedness)||1;
+  // The wing follows slowly close to wind speed. Let vertical wind
+  // change elevation without forcing yaw through a horizontal lull.
+  const error=heading-s.flagHeading;
+  const blend=v=>1-Math.exp(-Math.min(11,2*v)*dt);
+  s.flagHeading+=Math.atan2(sin(error),cos(error))*blend(horizontal);
+  s.flagElevation+=(angle-s.flagElevation)*blend(Math.hypot(horizontal,y));
+}
+function updateWind(s,elapsed=s.elapsed){
+  if(s.trueAir){
+    const {x,z}=s.position;
+    s.apparentVector.copy(localAir(s.weather,x,z,elapsed,s.trueAir));
+  }else airVelocity(s.weather,s.apparentVector);
   if(s.velocity)s.apparentVector.sub(s.velocity);
   s.apparent=s.apparentVector.length();
 }
@@ -223,46 +297,78 @@ function switchToBack(s){
 // A rider can turn shoreward again. The back chart stops at the
 // crown on an unbroken swell or the toe of the overturning sheet.
 // Give the same world point and velocity to the forward chart.
-function returnFromBack(s,r){
-  const z=s.position.z-waveSpeed()*(s.elapsed-s.lead),run=-reach(r,z);
+function returnFromBack(s,r,dt){
+  const t=s.elapsed-s.lead,x=s.position.x;
+  const z=s.position.z-waveSpeed()*t,run=-reach(r,z);
   if(run<=0)return;
   const edge=contactEdge(r,s)-Math.PI;
-  if(run<=jetRun(r,edge))return;
+  const above=run<=jetRun(r,edge);
+  // Two sheets may overlap in XZ. An unloading board separating from
+  // the top can approach the lower water before it passes the rim.
+  const separating=!s.rawLoad&&s.normalSpeed>0&&s.velocity.y<0;
+  if(above&&!separating)return;
+  let a=z>=0?flatAngle(z,r):baseAngle(z,r);
+  if(!above&&edge<=.035&&s.position.y>r.h)a=Math.PI-.015;
+  const surface=frame({x,t,a,vx:s.velocity.x,va:0});
+  const keel=s.position.clone().sub(surface.p).dot(surface.n);
+  const closing=separating?receivingApproach(s,surface,a,keel,dt):null;
+  if(above&&closing===null)return;
+  // Preserve the clear approach on the receiving sheet even if the
+  // first pressure sample after the switch is already wet.
+  if(closing>0&&!s.forecast){
+    s.approach={t:s.elapsed,speed:closing,backside:false};
+    s.impact=null;
+  }
   s.backside=false;s.returnAt=s.elapsed;
-  s.travel=s.position.x;
-  s.vx=s.velocity.x;
-  s.va=0;
-  s.a=z>=0?flatAngle(z,r):baseAngle(z,r);
-  // The upper, unbroken face joins smoothly at the peak. The open
-  // barrel instead needs the lower landing surface under the rider.
-  if(edge<=.035&&s.position.y>r.h)s.a=Math.PI-.015;
-  const surface=frame({x:s.travel,t:s.elapsed-s.lead,a:s.a,vx:s.vx,va:0});
-  s.keel=s.position.clone().sub(surface.p).dot(surface.n);
-  s.gap=max(0,s.keel);
+  s.travel=x;s.vx=s.velocity.x;s.va=0;s.a=a;
+  s.keel=keel;s.gap=max(0,keel);
   s.pastEdge=0;
 }
 function riseFree(s,dt){
+  if(s.inspectFootLoads&&!s.forecast)clearFootLoad(s);
   const {position:p,velocity:v}=s;
   s.work={};
   if(s.inspectForces&&!s.forecast)s.forceSample={};
+  const normal=new Vector3(0,1,0);
+  const jet=jetLoad(s,s.elapsed-s.lead,p,v,normal,dt,false);
+  let wing;
   if(s.wing){
-    const up=new Vector3(0,1,0),nose=new Vector3(cos(s.turn),0,-sin(s.turn));
+    const up=normal,nose=new Vector3(cos(s.turn),0,-sin(s.turn));
     const across=up.clone().cross(nose);
     const e=aero(s,v,nose,across,up);
     if(s.inspectForces&&!s.forecast)s.forceSample.wing=airForces(e);
-    const {wing,wingSide,apparent,wingNewtons,pumpPower}=e;
+    if(e.airBudget)(s.fluidBudget??=[]).push({dt,water:undefined,air:e.airBudget});
+    const {wingSide,apparent,wingNewtons,pumpPower}=e;
+    wing=e.wing;
     s.wingNewtons=wingNewtons;s.pumpPower=pumpPower;
-    const avg=v.clone().addScaledVector(wing,.5*dt);avg.y-=.5*g*dt;
     s.wingForce=wing.length();s.wingSide=wingSide;s.apparent=apparent;
-    s.work.wing=dt*avg.dot(wing);
-    stepContact(s,dt,wing.y,wing.y,s.elapsed+dt);
-    p.addScaledVector(avg,dt);v.addScaledVector(wing,dt);v.y-=g*dt;
+  }
+  const air=s.riderWind?riderAir(s,p,v,s.elapsed):null;
+  if(air?.budget)(s.fluidBudget??=[]).push({dt,water:undefined,air:air.budget});
+  if(wing||jet||air){
+    const a=wing?wing.clone():new Vector3();
+    if(jet)a.add(jet.force);
+    if(air)a.add(air.load);
+    stepContact(s,dt,a.y,(wing?.y||air?.load.y||0)+(jet?jet.body*jet.force.y:0),s.elapsed+dt);
+    a.y-=g;
+    const avg=v.clone().addScaledVector(a,.5*dt);
+    if(wing)s.work.wing=dt*avg.dot(wing);
+    if(air)recordWindage(s,air,avg,dt);
+    recordJet(s,jet,avg,dt,jet?s.angular+.5*dt*jet.moment/inertia(s.board):0);
+    p.addScaledVector(avg,dt);v.addScaledVector(a,dt);
   }else{
     stepContact(s,dt,0,0,s.elapsed+dt);
     p.addScaledVector(v,dt);p.y-=.5*g*dt*dt;v.y-=g*dt;
   }
   s.foilLift=s.foilWet=s.foilBank=s.tailDrag=s.limbDrag=0;
-  s.turn+=dt*s.angular;s.grip=s.fin=s.edgeMoment=s.plow=s.side=0;
+  s.turn+=dt*s.angular;
+  if(jet?.moment){
+    const change=dt*jet.moment/inertia(s.board);
+    s.work.yaw=dt*jet.moment*(s.angular+.5*change);
+    s.turn+=.5*dt*change;
+    s.angular+=change;
+  }
+  s.finWet=s.railWet=0;s.grip=s.fin=s.edgeMoment=s.plow=s.side=0;
   s.rawLoad=s.load=s.peakDemand=s.capacity=s.plane=s.sink=s.sinkRate=s.displacement=0;
   s.minDemand=null;s.normalSpeed=s.head=0;
   s.planing=s.buoyancy=0;s.freeboard=s.thickness;s.resultant.set(0,0,0);
@@ -272,27 +378,34 @@ function riseFree(s,dt){
   return {x:p.x,a:s.a,va:0,vx:v.x};
 }
 
-function catchWave(s,dt,power){
-  s.closing=s.downhill-s.catchNeed;
-  s.run=max(0,s.run+s.closing*dt);
-  s.message=s.armed?'Ready to stand':power?'Paddling…':'Hold ↑ to paddle';
-  if(!s.armed&&s.closing>0&&s.run>0)s.message=s.legacy?'Space to stand':'Building speed…';
-  if(sin(s.turn)>sin(-.86))s.message=arrow('Point down the face',cos(s.turn)<0?s.handedness:-s.handedness);
+const catchRun=s=>.11*(s.board.length||2.3);
+const catchContact=s=>!s.gap||s.foilLift>0;
+function catchSupport(s){
   // A wet foil and a planing hull can share takeoff support.
-  if(s.float||s.bodyboard)s.message=power?'Kicking…':'Hold ↑ to kick';
-  if(s.body)s.message=power?'Swimming · Release ↑ to glide':'Hold ↑ to swim';
-  if(s.wantStand&&!s.armed)s.message=s.stand<1?'Popping up':'Standing early · Space to get down';
-  if(s.stage==='down')s.message='Getting down';
   // A submerged rail displaces water even before the board is fully
   // planing. Credit hull buoyancy only, excluding the prone rider.
   const hydrostatic=s.legacy?0:min(.42,s.displacement*density/(s.board.kg||mass));
-  const supported=s.body?(s.planing+s.buoyancy)/g+.2:s.plane+hydrostatic+(s.foil?max(0,s.foilLift)/g:0);
-  if(s.run>.11*(s.board.length||2.3)&&s.closing>0&&supported>=1&&(!s.gap||s.foilLift>0)){
+  return s.body?(s.planing+s.buoyancy)/g+.2:s.plane+hydrostatic+(s.foil?max(0,s.foilLift)/g:0);
+}
+
+// The bar previews the current wave. A weak swell can pass under the
+// board and then lift it again. Re-evaluate its load when that happens.
+export function catchProgress(s){
+  if(s.stage!=='paddle'||s.end||s.open||s.tow||s.wing||s.outside||s.backside||s.kick||s.a>=Math.PI)return null;
+  if(!catchContact(s))return 0;
+  const speed=clamp(s.downhill/max(.1,s.catchNeed));
+  const gain=clamp(s.run/catchRun(s));
+  return min(.45*speed*speed+.55*gain,clamp(catchSupport(s)));
+}
+
+function catchWave(s,dt){
+  s.closing=s.downhill-s.catchNeed;
+  s.run=max(0,s.run+s.closing*dt);
+  if(s.run>catchRun(s)&&s.closing>0&&catchSupport(s)>=1&&catchContact(s)){
     s.caughtAt=s.elapsed;s.catchX=s.travel;s.catchZ=s.position.z;s.entry=s.a;
     if(s.body||s.bodyboard||s.float)s.stage='ride';
     else if(s.stage==='paddle')s.stage=s.wantStand?'drop':'prone';
     s.armed=false;
-    s.message=s.body||s.bodyboard||s.float?guidance(s,0,power):s.wantStand?'Drop in':'Space to stand';
   }
 }
 function water(s,dt){
@@ -304,6 +417,16 @@ function water(s,dt){
   const aeration=s.backside||s.kick?0:s.shoreward?spillFoam(local,s.a,s.t):
     residual+(1-residual)*.37*s.surge.air;
   s.foam=damp(s.foam,aeration,3,dt);
+  if(bulkWater&&!s.shoreward){
+    const front=!s.backside&&!s.kick;
+    const lower=front?(1-residual)*.37*(s.surge.lowerAir||0):0;
+    s.lowerFoam=damp(s.lowerFoam||0,lower,3,dt);
+    // Only hydrostatic pressure changes here. Retain turbulent penalties
+    // in the planing, fin and drag models. The legacy pressure law reads
+    // 1 - 0.55 * foam at the surface. Use the greater of unresolved
+    // aeration and the actual local gas fraction, never charge both.
+    s.hydroFoam=Math.max(s.foam-s.lowerFoam,front?(s.surge.voidFraction||0)/.55:0);
+  }
 }
 
 // Count only time fully down and clear. Brief chop is allowed on a
@@ -321,7 +444,8 @@ function rideOut(s,r){
   const off=s.backside?reach(r,s.position.z-waveSpeed()*(s.elapsed-s.lead))>.6:
     s.a>Math.PI+.07||
     s.a<0&&runout(s.a,r)>3.5&&s.foam<.14;
-  s.outside=!!((off||r.strength<1&&2*r.h<1.65)&&!s.kick&&!s.covered);
+  const approaching=s.series&&!riding(s)&&!s.backside&&s.a<0&&s.elapsed<s.lead;
+  s.outside=!approaching&&!!((off||r.strength<1&&2*r.h<1.65)&&!s.kick&&!s.covered);
   if(!riding(s)&&s.outside){
     if(s.armed)s.armed=s.wantStand=false;
     s.missedAt??=s.elapsed;
@@ -330,7 +454,10 @@ function rideOut(s,r){
   if(!down)s.restAt=null;
   else s.restAt??=s.elapsed;
   s.restTime=down?s.elapsed-s.restAt:0;
-  if(s.restTime+1e-9<restSeconds)return;
+  // Only wait outside while the incoming wave is still offshore.
+  // If a long flight skips that crest, retain the ordinary settled exit.
+  if(s.restTime+1e-9<restSeconds||s.series&&s.backside&&
+     s.position.z-waveSpeed()*(s.elapsed-s.lead-s.nextInterval)>=0)return;
   s.restTime=restSeconds;
   if(!riding(s)){
     s.end='late';s.cause=captureCause(s);
@@ -342,20 +469,29 @@ function rideOut(s,r){
 
 /** @param {boolean|number} back Keyboard hold or fractional stick pressure. */
 export function ride(s,dt,steer,power,toggle=false,back=false){
+  if(s.inspectFluidBudget&&!s.forecast)s.fluidBudget=[];
+  if((s.inspectClearance||s.clearance)&&!s.forecast)s.clearance=null;
+  if(s.inspectGripLoad&&!s.forecast)s.gripLoad=null;
   if(s.end)return;
   steer*=s.handedness;
+  const oldBank=maxBank*s.edge*s.stand;
   posture(s,dt,steer,power,toggle,back);
+  if(s.railRate)s.bankRate=(maxBank*s.edge*s.stand-oldBank)/dt;
   controls(s,dt,power,back);
+  const pumpRate=s.foil&&s.inspectPumpWork&&!s.forecast?s.legRate||0:null;
+  if(pumpRate!==null)s.pumpWork=null;
   if(s.foil)legDrive(s,dt,power,back);
   if(s.driver&&(!s.wantStand||s.kick))releaseTow(s);
   if(!s.open)water(s,dt);
   // Live contact, skips and re-entry always integrate all three axes.
   const rising=s.kick&&!s.backside;
   const previousV=s.float&&!s.forecast?s.velocity.clone():null;
-  const q=rising?riseFree(s,dt):heaveMove(s,dt);
+  s.jetImpulse=s.jetWet=s.jetLoss=0;
+  const q=rising?riseFree(s,dt):heaveMove(s,dt,pumpRate);
   if(previousV)steadyDrink(s,dt,previousV);
-  if(s.wing)updateWind(s);
+  if(s.wing){updateWind(s,s.elapsed+dt);featherWing(s,dt)}
   s.elapsed+=dt;Object.assign(s,swell(s.elapsed-s.lead,q.x));
+  queueSpray(s);
   s.a=q.a;s.va=q.va;s.vx=q.vx;
   s.airTime=s.gap?s.airTime+dt:0;
   airTurn(s,steer,dt);
@@ -372,13 +508,13 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
   }else if(!s.shoreward&&!s.backside&&!s.kick&&s.a>=Math.PI&&s.va>0&&r.edge<=Math.PI+.035){
     switchToBack(s);
   }
-  if(s.backside&&!s.kick)returnFromBack(s,r);
+  if(s.backside&&!s.kick)returnFromBack(s,r,dt);
   if(s.rope&&(s.rope.ahead<=0||s.rope.extension>4)){
     s.handleLost=s.rope.ahead<=0?'Passed the ski':'Lost grip';
     releaseTow(s);
   }
   if(!s.forecast&&!s.open)track(s,dt);
-  if(!s.end&&!riding(s)&&!s.backside&&s.a<Math.PI)catchWave(s,dt,power);
+  if(!s.end&&!riding(s)&&!s.backside&&s.a<Math.PI)catchWave(s,dt);
   // A standing surfer has to balance even when the swell has not
   // been caught. A prone paddler on a missed wave still floats clear.
   if(!riding(s)&&s.stand&&!s.stability&&!s.end&&s.stage!=='down'){
@@ -438,78 +574,5 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
     if(place){s.end='land';s.cause={kind:'land',place,t:s.elapsed,value:s.speed}}
   }
   if(!s.end)rideOut(s,r);
-  if(!s.end&&(riding(s)||s.outside||s.backside))s.message=guidance(s,steer,power);
-}
-
-const arrow=(text,direction)=>direction>0?'← '+text:text+' →';
-function guidance(s,steer,power){
-  if(s.negativeTime>.35)return 'Losing contact · '+s.negativeTime.toFixed(1)+' s';
-  if(s.float){
-    if(s.outside)return riding(s)?'Floating clear':'Missed wave';
-    if(s.brake>.5)return 'Dragging feet';
-    return s.open&&!power?'Hold ↑ to kick':'← → Steer · ↓ Brake';
-  }
-  if(s.bodyboard){
-    if(s.outside)return riding(s)?'Riding clear':'Missed wave';
-    return s.hug?'Rails held · ↑ Kick':'Release ↑ to grip the rails';
-  }
-  if(s.body){
-    if(s.outside)return riding(s)?'Swimming clear':'Missed wave';
-    return s.gliding?'Gliding · ↑ Swim':'Swimming · Release ↑ to glide';
-  }
-  if(s.kick)return s.wantStand?'Space to grab the board':'Hold on!';
-  if(s.stage==='down')return 'Getting down';
-  if(s.restTime)return riding(s)?'Riding out · '+Math.ceil(restSeconds-s.restTime)+' s':'Missed wave · Stay prone';
-  if(!riding(s)&&s.outside)return s.wantStand?'Swell passed · Space to get down':'Missed wave · Stay prone';
-  if(s.rope&&!s.legacy)return s.driver&&s.elapsed<s.driver.duration?'Building speed · Space releases':'Space to release the line';
-  if(s.rope)return s.elapsed<1.6?'Towed in · Space to release':s.rope.tension<5?'Slack line · Space to release':'Space to release the line';
-  if(s.handleLost&&s.elapsed-s.releasedAt<1.3)return s.handleLost+' · Line released';
-  if(s.wing&&s.wantStand&&s.flagged)return 'Wing flagged · ↑ Leg pump · ↓ Grab';
-  if(s.foil&&!s.wing&&s.wantStand&&s.stand===1&&s.elapsed-(s.releasedAt||s.caughtAt||0)<4)return 'Tap ↑ to pump · Alternate ↑ ↓ for more';
-  if(s.open&&s.wantStand){
-    if(s.wing){
-      if(!s.weather.wind)return 'No wind · Change conditions in the spot menu';
-      if(s.elapsed<1.8&&s.sheeting<.91)return '↓ Sheet in · ↑ Ease · Space Flag';
-      const a=s.weather.angle*Math.PI/180;
-      if(cos(a+s.turn)>.68&&s.gap>.06)return 'Downwind · Space to flag';
-      if(s.wet<3.8&&s.sheeting<.69)return 'Sheet in or pump ↓ for lift';
-    }
-    if(s.foil&&s.foilDepth<.13)return 'Tip near surface';
-    if(!s.wing&&s.elapsed-s.releasedAt<1.5)return 'Line released';
-    return '';
-  }
-  if(s.backside||s.outside)return s.wantStand?(s.stability<.7?'Losing balance · Space to get down':'Space to get down'):'Clear of the wave';
-  if(!s.wantStand)return riding(s)?'Space to stand':'Hold ↑ to paddle';
-  const back=cos(s.turn)<0,along=s.handedness;
-  const across=along>0?'left':'right',other=along>0?'right':'left';
-  const down=back?along:-along,rail=down>0?'left':'right';
-  if(activeBreak().id==='wedge'&&s.stage==='ride'&&s.distance>52)return 'Hold left to kick out';
-  if(s.pastEdge>.008)return arrow('Peeling off · Turn '+rail,down);
-  if(s.airTime>.08&&!s.foilWet)return '';
-  if(s.stability<.75)return s.a>.2?arrow('Drop for speed',down):'Losing balance';
-  if(s.shoreward){
-    if(s.stage==='drop')return 'Point down the face';
-    if(s.elapsed-s.turnAt<1.9)return 'Hold either rail to angle out';
-    if(s.foam>.08)return 'Whitewater · steer clear';
-    if(s.a<0||s.a>Math.PI)return '';
-    return '';
-  }
-  if(s.stage==='drop'&&s.a>0){
-    if(!s.legacy){
-      if(s.tow&&sin(s.turn)>-.74)return 'Trim along the face';
-      // At the start of the longer drop the shoulder can already be
-      // inside the cue angle with very little speed to put on the rail.
-      if(s.a>.69&&s.wet<10.45)return 'Drop in';
-    }
-    if(steer<0&&back)return 'Carving '+other;
-    return s.a<activeBreak().cue||sin(s.turn)>sin(-.92)?arrow('Hold '+across+' to carve',along):'Drop in';
-  }
-  if(!s.gap&&s.slip*cos(s.turn)<-2&&s.grip<.48&&s.a>.3)return 'Sliding · Tap '+(back?other:across)+' to stay across';
-  if(s.elapsed-s.turnAt<.68&&steer>0)return 'Ease off the '+across+' rail';
-  if(s.foilLift>0&&s.gap)return '';
-  if(s.plane<1.3&&s.a>.44)return arrow('Turn '+rail+' for speed',down);
-  if(s.plane<1.3||s.a<-.28)return arrow('Return to the face',-down);
-  if(s.a>1.75&&s.va>.3)return arrow('Turn '+rail+' to drop',down);
-  if(s.foam>.08||(s.pocket<2.65&&s.a>-.2))return 'Lean forward for speed';
-  return '';
+  if(s.series)nextInSet(s,r);
 }

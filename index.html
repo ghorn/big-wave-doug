@@ -17,9 +17,10 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/svg+xml" href="./logo.svg?v=a97c887236dd">
   <link rel="stylesheet" href="./style.css?v=9119aa4f4616">
-  <link rel="stylesheet" href="./setup.css?v=a16ea6b4a672">
+  <link rel="stylesheet" href="./setup.css?v=b3917d4cc9b5">
   <link rel="stylesheet" href="./gps.css?v=aa7efa9920ca">
-  <link rel="stylesheet" href="./mobile.css?v=828b2c2a5980">
+  <link rel="stylesheet" href="./mobile.css?v=2825fd930a6a">
+  <link rel="stylesheet" href="./review.css?v=ea8d509c3b49">
   <link rel="manifest" href="./app.webmanifest?v=fd0fffaf6670">
   <link rel="apple-touch-icon" href="./icon-180.png?v=d853a5ee5b9b">
   <meta name="mobile-web-app-capable" content="yes">
@@ -156,6 +157,32 @@
     <span id="easing" role="status">Easing turn</span>
     <div class="rail" aria-hidden="true"><i id="edge"></i></div>
   </div>
+  <section id="review" aria-label="Ride replay" hidden>
+    <div class="replayTop">
+      <button id="replayData" class="replayReadings" title="Cycle replay measurements"><b>REPLAY</b><span id="replaySpeed"></span><span id="replayForces"></span><span class="dataNext" aria-hidden="true">›</span></button>
+      <button id="compareLines" aria-pressed="false" aria-controls="lineChart" hidden>Compare</button>
+      <button id="replayBack"><svg><use href="#i-close"/></svg>Back</button>
+    </div>
+    <div id="lineChart" hidden>
+      <canvas id="replayPlot" width="420" height="224" role="img" aria-label="Ground tracks from the retry point"></canvas>
+      <div><span id="originalSpeed"></span><span id="practiceSpeed"></span></div>
+    </div>
+    <div class="replayDeck">
+      <div class="replayRuler">
+        <output id="replayTime" for="replaySeek"></output>
+        <input type="range" id="replaySeek" min="0" max="1" step="1" aria-label="Ride timeline">
+        <span id="replayLength"></span>
+      </div>
+      <div class="replayActions">
+        <button id="replayPlay" aria-label="Play replay"><svg><use href="#i-play"/></svg></button>
+        <button id="replayFive" aria-label="Rewind five seconds">−5 s</button>
+        <button id="replayRate" aria-label="Playback speed">1×</button>
+        <button id="replayView" aria-label="Replay camera"><svg><use href="#i-camera"/></svg><span>Orbit</span></button>
+        <span class="replayNote">Drag to orbit · Pinch to zoom</span>
+        <button id="replayBranch" title="Continue a practice ride from this point. Personal records stay unchanged.">Ride from here</button>
+      </div>
+    </div>
+  </section>
   <div id="wash"></div>
   <div id="immersion" hidden></div>
   <button id="skip" hidden>Next ride <kbd>R</kbd></button>
@@ -249,7 +276,7 @@
         <p id="splitHint">To finish safely, lie down clear of the wave for three seconds.</p>
         <p id="orbitHelp">Drag the title view to orbit. Pinch or scroll to zoom. Pan with two fingers or Shift-drag. Double-tap to reset.</p>
       </div>
-      <p class="keys">A / D steer · C camera · P pause · R restart · M sound · H help · B location · S surfers · V water · N wind · U current · L forces</p>
+      <p class="keys">A / D steer · C camera · P pause · J replay · R restart · M sound · H help · B location · S surfers · V water · N wind · U current · L forces</p>
     </div>
     <div id="result" hidden>
       <div><span>Distance</span><b id="endDist"></b></div>
@@ -263,13 +290,15 @@
       <button id="changeSetup" aria-keyshortcuts="S B" aria-haspopup="dialog" aria-controls="breaks">
         <svg aria-hidden="true"><use href="#i-setup"/></svg>Change setup
       </button>
-      <div class="secondary"><button id="restart">Restart</button><button id="instructions">How to play</button><button id="screenMode" hidden>Full screen</button><button id="home">Main menu</button></div>
+      <div class="secondary"><button id="restart">Restart</button><button id="reviewRide" aria-keyshortcuts="J" hidden>Replay</button><button id="instructions">How to play</button><button id="screenMode" hidden>Full screen</button><button id="home">Main menu</button></div>
     </div>
   </dialog>
   <dialog id="breaks" aria-labelledby="breakTitle">
     <header class="setupHeader">
       <button id="setupBack" hidden><svg aria-hidden="true"><use href="#i-left"/></svg>Back</button>
       <h2 id="breakTitle">Set up your ride</h2>
+      <button id="shapeBoard" aria-controls="workshop" hidden><svg aria-hidden="true"><use href="#i-board"/></svg>Workshop</button>
+      <button id="resetShape" hidden>Stock</button>
       <button class="round" id="cancelBreak" aria-label="Cancel setup"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
     </header>
     <div class="setupGrid">
@@ -344,6 +373,16 @@
             <button data-launch="sail"><svg aria-hidden="true"><use href="#i-flag"/></svg>Wing start</button>
             <button data-launch="tow"><svg aria-hidden="true"><use href="#i-launch"/></svg>Tow in</button>
           </div>
+          <div id="sessionChoices">
+          <label id="neighborRow" hidden><input type="checkbox" id="neighbors">Surfer on the shoulder</label>
+          <label id="setRow" hidden title="Wait outside for the next swell after a miss or kick-out"><input type="checkbox" id="waveSets">Wave sets</label>
+          <label id="timingRow" hidden title="Alternate the time between crests with a repeating wave group"><input type="checkbox" id="variedSets">Vary spacing</label>
+          </div>
+          <fieldset id="startStations" aria-label="Starting position" hidden>
+            <label><input type="radio" id="startQuick" name="paddleStation" checked>Quick start</label>
+            <label id="approachChoice"><input type="radio" id="startApproach" name="paddleStation">Early paddle</label>
+            <label title="Start farther offshore for a longer paddle to the wave"><input type="radio" id="startOutside" name="paddleStation"><span id="outsideText">Start farther out</span></label>
+          </fieldset>
         </div>
         <div id="timeBlock">
           <div id="timeSet" class="segment" role="group" aria-labelledby="breakTitle">
@@ -362,9 +401,20 @@
         </div>
         <div id="setAdvice">
           <strong id="setupLabel"></strong>
-          <div class="choicehint"><span id="rigHint" hidden></span><span id="paddleHint"><span id="startKeys">Hold <strong class="command">↑</strong> to paddle for about 4–7 seconds. Tap <strong class="standCommand">Space</strong> to stand.</span><span id="startTaps">Push the stick up for 4–7 seconds. Tap Stand with your left thumb.</span> <span id="lineStart">On the drop, hold</span> <strong id="lineKey">←</strong> <span id="lineVerb">to carve</span> <span id="lineTurn">left</span>.</span></div>
+          <div class="choicehint"><span id="rigHint" hidden></span><span id="paddleHint"><span id="startKeys">Hold <strong class="command">↑</strong> to paddle. When you see Prone, tap <strong class="standCommand">Space</strong> to stand.</span><span id="startTaps">Push up to paddle. When you see Prone, tap Stand.</span> <span id="lineStart">On the drop, hold</span> <strong id="lineKey">←</strong> <span id="lineVerb">to carve</span> <span id="lineTurn">left</span>.</span></div>
           <p id="setupGuide"></p>
         </div>
+      </section>
+      <section id="workshop" aria-labelledby="breakTitle" hidden>
+        <div class="draftBoard">
+          <div class="draftCard">
+            <span id="shapeCaption"></span>
+            <svg id="shapeDrawing" aria-hidden="true" viewBox="0 0 360 210"></svg>
+            <strong id="shapeMetric"></strong>
+          </div>
+          <div id="finLayout" role="group" aria-label="Fin setup"></div>
+        </div>
+        <div id="shapeInputs"></div>
       </section>
       <section id="weatherBlock" aria-labelledby="breakTitle" hidden>
         <div id="weatherPresets" role="group" aria-label="Weather presets"></div>
@@ -392,7 +442,7 @@
   <div id="loading"><svg><use href="#i-wave"/></svg><div>Setting up the wave…</div></div>
 </main>
 <script src="./sound.js?v=2ed56626a2a9"></script>
-<script type="importmap">{"imports":{"./bail.js":"./bail.js?v=6cf87083d089","./balance.js":"./balance.js?v=bc402ba50789","./bathymetry.js":"./bathymetry.js?v=e8ae6f4958ca","./bay-coast.js":"./bay-coast.js?v=e470c45a65de","./break-picker.js":"./break-picker.js?v=b46b10bd7304","./breaks.js":"./breaks.js?v=f8265f0cf78e","./breeze.js":"./breeze.js?v=362daf5397cc","./camera.js":"./camera.js?v=9dcc914cefe1","./cause.js":"./cause.js?v=4f31dd3d4173","./coast.js":"./coast.js?v=83dae60b343f","./conditions.js":"./conditions.js?v=0fa125490d8e","./contact.js":"./contact.js?v=97701bdf1657","./crest.js":"./crest.js?v=1481eaf1274b","./daylight.js":"./daylight.js?v=1dcf2a317f47","./display.js":"./display.js?v=ed4d285930a9","./draft.js":"./draft.js?v=c0ce1b008c5e","./dynamics.js":"./dynamics.js?v=dd2b2b99512a","./eddies.js":"./eddies.js?v=3852ae548456","./equipment.js":"./equipment.js?v=2880d5f8a3b4","./fall.js":"./fall.js?v=1c71fbfeab25","./flock.js":"./flock.js?v=cad27fa2f040","./foam.js":"./foam.js?v=d569ad1dea0a","./foil.js":"./foil.js?v=ef46f9396baa","./gear-art.js":"./gear-art.js?v=d23e5358d9d5","./golden-gate.js":"./golden-gate.js?v=ec774f0f5727","./gps.js":"./gps.js?v=11a21489fea3","./heave.js":"./heave.js?v=00f8525de961","./hull.js":"./hull.js?v=6841d3c6f965","./ice-art.js":"./ice-art.js?v=5840cc7a6156","./impact.js":"./impact.js?v=44a4ba0eafe6","./jets.js":"./jets.js?v=28b5e619d17a","./lineup.js":"./lineup.js?v=8c1bbc2f2532","./loose-board.js":"./loose-board.js?v=368f64aa4a71","./native.js":"./native.js?v=9059625f357f","./offshore.js":"./offshore.js?v=4078c2c7f0a2","./pilot.js":"./pilot.js?v=f881687af9a1","./plunge.js":"./plunge.js?v=e8455e384cfc","./poolside.js":"./poolside.js?v=7973ab119a88","./power.js":"./power.js?v=94f3aabc0e39","./ragdoll.js":"./ragdoll.js?v=db9e0139548a","./rear.js":"./rear.js?v=b6012d2fe834","./reef.js":"./reef.js?v=e71071845a7d","./refreshment.js":"./refreshment.js?v=ed9f6e34b7fa","./ride.js":"./ride.js?v=2b8540f3c6f1","./rider-art.js":"./rider-art.js?v=e09a11c8ada0","./sea.js":"./sea.js?v=a390bf5373de","./shape.js":"./shape.js?v=f33d09d33106","./sheet-pages.js":"./sheet-pages.js?v=a811555a56cb","./spill.js":"./spill.js?v=2a813be186d2","./splash.js":"./splash.js?v=b154d05ebcb4","./spray-state.js":"./spray-state.js?v=a23ae64fd746","./spray.js":"./spray.js?v=7c5bbc0956fb","./steering.js":"./steering.js?v=199ef62f92e7","./strait.js":"./strait.js?v=d030ae7cfc54","./surfer.js":"./surfer.js?v=2922a941ca2a","./swell.js":"./swell.js?v=d94410df1058","./swimmer.js":"./swimmer.js?v=51cfc191e9c4","./title-camera.js":"./title-camera.js?v=d7a1eac8cfc3","./touch.js":"./touch.js?v=4feb989013ce","./trace.js":"./trace.js?v=28248d3ae12e","./traffic.js":"./traffic.js?v=a9edef74a74f","./transmission.js":"./transmission.js?v=2a3adef14de3","./velocity-field.js":"./velocity-field.js?v=986c907d47a1","./vendor/three.core.min.js":"./vendor/three.core.min.js?v=6486aa0d719c","./vendor/three.module.min.js":"./vendor/three.module.min.js?v=36a60b012033","./wake.js":"./wake.js?v=118ee76b7f40","./wash.js":"./wash.js?v=f3a263a26201","./whitewater.js":"./whitewater.js?v=e4002a0f70d1","./wind-art.js":"./wind-art.js?v=0872e10c3c91","./wind-fleet.js":"./wind-fleet.js?v=b56242b19743","./foil-livery.js":"./foil-livery.js?v=5251a81ffbeb","./bail-brace.js":"./bail-brace.js?v=3fe6bb2e7896","./air-turn.js":"./air-turn.js?v=2f9e67d73015","./body-water.js":"./body-water.js?v=4c2a85b98fa0","./entry-splash.js":"./entry-splash.js?v=d618ecbcc947","./force-sample.js":"./force-sample.js?v=d446e7002d15","./polar-panel.js":"./polar-panel.js?v=dc68fb17ba3e","./leg-drive.js":"./leg-drive.js?v=8538446aa092","./surface-light.js":"./surface-light.js?v=51624d4eabd9","./math.js":"./math.js?v=9e626656fc7d","./random.js":"./random.js?v=be3a36f51f6f","./storage.js":"./storage.js?v=0c88f6645c0f","./clock.js":"./clock.js?v=baf1cf135f9f","./dom.js":"./dom.js?v=fc729fddb4b8","./open-depth.js":"./open-depth.js?v=ac3ce80c2040","./shoaling.js":"./shoaling.js?v=5a93e54c37a5","./wing-grip.js":"./wing-grip.js?v=e7f16a99821c","./approach.js":"./approach.js?v=0f7e36113445","./cap-history.js":"./cap-history.js?v=05089468e969"}}</script>
-<script type="module" src="./game.js?v=417046771347"></script>
+<script type="importmap">{"imports":{"./bail.js":"./bail.js?v=48de8860ee33","./balance.js":"./balance.js?v=49fcd68226d0","./bathymetry.js":"./bathymetry.js?v=3efa90d11fbf","./bay-coast.js":"./bay-coast.js?v=e470c45a65de","./break-picker.js":"./break-picker.js?v=f76f86c1ac3e","./breaks.js":"./breaks.js?v=f8265f0cf78e","./breeze.js":"./breeze.js?v=578de3c9e853","./camera.js":"./camera.js?v=10c49dd8eeb4","./cause.js":"./cause.js?v=3f9f8dabbd0d","./coast.js":"./coast.js?v=83dae60b343f","./conditions.js":"./conditions.js?v=8c2acf46363e","./contact.js":"./contact.js?v=4e36912db860","./crest.js":"./crest.js?v=22de79fbd7de","./daylight.js":"./daylight.js?v=1dcf2a317f47","./display.js":"./display.js?v=fc8fb96bc60b","./draft.js":"./draft.js?v=cc9851ea4d2d","./dynamics.js":"./dynamics.js?v=bb69fc5c0ecb","./eddies.js":"./eddies.js?v=3852ae548456","./equipment.js":"./equipment.js?v=9751787a112e","./fall.js":"./fall.js?v=c757785484a5","./flock.js":"./flock.js?v=cad27fa2f040","./foam.js":"./foam.js?v=6bf82dbe823e","./foil.js":"./foil.js?v=dfb613ce7c8e","./gear-art.js":"./gear-art.js?v=e9df2cd9eb09","./golden-gate.js":"./golden-gate.js?v=ec774f0f5727","./gps.js":"./gps.js?v=11a21489fea3","./heave.js":"./heave.js?v=6d6d479dbf21","./hull.js":"./hull.js?v=5d208f4b1fec","./ice-art.js":"./ice-art.js?v=5840cc7a6156","./impact.js":"./impact.js?v=427e0ad1ad43","./jets.js":"./jets.js?v=c57ab0c11882","./lineup.js":"./lineup.js?v=8c1bbc2f2532","./loose-board.js":"./loose-board.js?v=173fd4a20fa3","./native.js":"./native.js?v=a037676ecdef","./offshore.js":"./offshore.js?v=0ee91355b7d0","./pilot.js":"./pilot.js?v=f881687af9a1","./plunge.js":"./plunge.js?v=860ca9f88b5e","./poolside.js":"./poolside.js?v=7973ab119a88","./power.js":"./power.js?v=94f3aabc0e39","./ragdoll.js":"./ragdoll.js?v=e73ad6adfadd","./rear.js":"./rear.js?v=b6012d2fe834","./reef.js":"./reef.js?v=a0cb5f26a8e7","./refreshment.js":"./refreshment.js?v=ed9f6e34b7fa","./ride.js":"./ride.js?v=d5846b9a35fc","./rider-art.js":"./rider-art.js?v=e09a11c8ada0","./sea.js":"./sea.js?v=e18cd99ec236","./shape.js":"./shape.js?v=6c7423d873b1","./sheet-pages.js":"./sheet-pages.js?v=0b3c39ab600d","./spill.js":"./spill.js?v=2a813be186d2","./splash.js":"./splash.js?v=618b8d5acc92","./spray-state.js":"./spray-state.js?v=967eaa5462dd","./spray.js":"./spray.js?v=d90ab386e9f4","./steering.js":"./steering.js?v=5923dbd85294","./strait.js":"./strait.js?v=d030ae7cfc54","./surfer.js":"./surfer.js?v=d36e7f006d05","./swell.js":"./swell.js?v=4f9a00c9f3ba","./swimmer.js":"./swimmer.js?v=51cfc191e9c4","./title-camera.js":"./title-camera.js?v=3579914b27f7","./touch.js":"./touch.js?v=4feb989013ce","./trace.js":"./trace.js?v=b6f991180f1a","./traffic.js":"./traffic.js?v=50ffc67b8138","./transmission.js":"./transmission.js?v=e1a884e8ad04","./velocity-field.js":"./velocity-field.js?v=63a28572d9fd","./vendor/three.core.min.js":"./vendor/three.core.min.js?v=6486aa0d719c","./vendor/three.module.min.js":"./vendor/three.module.min.js?v=36a60b012033","./wake.js":"./wake.js?v=45119539c367","./wash.js":"./wash.js?v=d591711315cd","./whitewater.js":"./whitewater.js?v=5a2d63099188","./wind-art.js":"./wind-art.js?v=0872e10c3c91","./wind-fleet.js":"./wind-fleet.js?v=43dcc0f44fbb","./foil-livery.js":"./foil-livery.js?v=5251a81ffbeb","./bail-brace.js":"./bail-brace.js?v=fcd73586a26e","./air-turn.js":"./air-turn.js?v=92616180370f","./body-water.js":"./body-water.js?v=8833d4aae222","./entry-splash.js":"./entry-splash.js?v=c29dea325868","./force-sample.js":"./force-sample.js?v=bc65c06f9ab5","./polar-panel.js":"./polar-panel.js?v=dc68fb17ba3e","./leg-drive.js":"./leg-drive.js?v=4c20b717b4ef","./surface-light.js":"./surface-light.js?v=51624d4eabd9","./math.js":"./math.js?v=9e626656fc7d","./random.js":"./random.js?v=be3a36f51f6f","./storage.js":"./storage.js?v=0c88f6645c0f","./clock.js":"./clock.js?v=baf1cf135f9f","./dom.js":"./dom.js?v=418ab2dc7bbc","./open-depth.js":"./open-depth.js?v=6d86bb980e3e","./shoaling.js":"./shoaling.js?v=a0c28718f83c","./wing-grip.js":"./wing-grip.js?v=ae7febb25c38","./approach.js":"./approach.js?v=d5529ce55f78","./cap-history.js":"./cap-history.js?v=05089468e969","./lip.js":"./lip.js?v=29970be4974a","./review.js":"./review.js?v=8d9f50d8e112","./replay.js":"./replay.js?v=fd8ed389f22f","./compare.js":"./compare.js?v=e25d3f5f41ea","./local-wind.js":"./local-wind.js?v=cda1c68b7ed0","./workshop.js":"./workshop.js?v=37976fb69e41","./design.js":"./design.js?v=be1bb4b2af0c","./craft-wake.js":"./craft-wake.js?v=6d9465efb5d0","./foil-budget.js":"./foil-budget.js?v=35e25bea5dd9","./fish.js":"./fish.js?v=073a6f229431","./foot-load.js":"./foot-load.js?v=66cbf59f8886","./adjacent-rides.js":"./adjacent-rides.js?v=1945cc5c2a31","./reef-contact.js":"./reef-contact.js?v=cc3fcd046d0e","./foil-geometry.js":"./foil-geometry.js?v=1290a6f072f8","./adjacent-takes.js":"./adjacent-takes.js?v=86b9a7737e9e","./wave-set.js":"./wave-set.js?v=ce4e2f7e68bc","./jet-feedback.js":"./jet-feedback.js?v=0aa704975c89","./gate-field.js":"./gate-field.js?v=7328307a4fab","./jet-visual.js":"./jet-visual.js?v=6c428f0e2374","./arrival.js":"./arrival.js?v=74cf92ae18de","./second-takes.js":"./second-takes.js?v=4cd1b7d1a654","./foil-tip.js":"./foil-tip.js?v=b9779a439eed","./wake-atlas.js":"./wake-atlas.js?v=68d7b1772710","./entry-air.js":"./entry-air.js?v=177f5bf1e687","./water-window.js":"./water-window.js?v=2c8349a912c5","./pump-work.js":"./pump-work.js?v=74c699d85bd1","./fin-array.js":"./fin-array.js?v=f7754808df36","./grip-load.js":"./grip-load.js?v=69e5a3f6fd4c","./jet-flight.js":"./jet-flight.js?v=4cde7fa409d8","./ridge-transects.js":"./ridge-transects.js?v=02a6397975c0","./ridge.js":"./ridge.js?v=6e35e8aff1c5","./foam-advection.js":"./foam-advection.js?v=eb99413d967c","./release-mixture.js":"./release-mixture.js?v=fdafc8b1a0b0","./detached.js":"./detached.js?v=a9ff1ac70d98","./veil.js":"./veil.js?v=55d34fd4a831","./sole.js":"./sole.js?v=d70075589463","./deck-space.js":"./deck-space.js?v=5a5ce93e8d1f","./contact-slip.js":"./contact-slip.js?v=3230558b4cb6","./airway-probe.js":"./airway-probe.js?v=5077e0e32d89","./wing-blades.js":"./wing-blades.js?v=65df02b59fcc","./roller-depth.js":"./roller-depth.js?v=87df2cd244c1"}}</script>
+<script type="module" src="./game.js?v=6803f3d76385"></script>
 </body>
 </html>

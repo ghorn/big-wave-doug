@@ -7,7 +7,7 @@ const stride=18,linkOffset=stride*20,chainOffset=linkOffset+128*4;
 const stopOffset=chainOffset+4*6,result=stopOffset+15*2;
 const data=new Float64Array(wasm.memory.buffer,wasm.doll_ptr(),wasm.doll_size());
 if(data.length!==result+7)throw new Error('Rebuild ocean.wasm for the current ragdoll layout');
-export function makeDoll(THREE, rig, initialVelocity, spin) {
+export function makeDoll(THREE, rig, initialVelocity, spin, riderMass=rig.riderMass) {
   const {body,pelvis,chest,head,limbs}=rig;
   // Contacts and distance constraints are measured in world metres.
   // draw() solves the arms and legs in the unscaled joint frame.
@@ -19,7 +19,8 @@ export function makeDoll(THREE, rig, initialVelocity, spin) {
   body.updateWorldMatrix(true,true);
   // Work in the fixed parent frame when rebuilding the pose. This also
   // handles a mirrored stance without extracting a quaternion from a reflection.
-  const inverse=body.matrixWorld.clone().invert();
+  const releaseFrame=body.matrixWorld.clone();
+  const inverse=releaseFrame.clone().invert();
   const local=a=>a.p.clone().applyMatrix4(inverse);
   let total=0, age=0, impact=0;
   function point(node,mass,radius,offset=V()) {
@@ -60,12 +61,15 @@ export function makeDoll(THREE, rig, initialVelocity, spin) {
         maxReach:max(a+b-.006,initial)});
     }
   }
-  if(rig.riderMass){
+  // Keep the original modeled silhouette reference independently of
+  // the mass assigned by the riding assembly.
+  const nominalMass=rig.riderMass??total;
+  if(riderMass){
     for(const a of particles){
-      a.mass*=rig.riderMass/total;
+      a.mass*=riderMass/total;
       a.w=1/a.mass;
     }
-    total=rig.riderMass;
+    total=riderMass;
   }
   if(rig.bodyboard){
     // Approximate each cuff as 1.35 litres of extra displacement.
@@ -192,6 +196,19 @@ export function makeDoll(THREE, rig, initialVelocity, spin) {
     .map(node=>({node,q:invStart.clone().multiply(node.quaternion)}));
   const startingHead=local(skull);
   const headRest=startingHead.sub(pelvis.position).applyQuaternion(invStart);
+  function locateHead(torso,rotation,right,p,q){
+    const neck=V(0,.495,.008).applyQuaternion(rotation).add(torso);
+    const offset=local(skull).sub(neck).normalize();
+    p.copy(neck).addScaledVector(offset,.15);
+    q.copy(rotation).slerp(basis(offset,right),.62)
+      .multiply(faceRest.clone().slerp(Q(),1-exp(-age*4)));
+  }
+  function facePoints(lip,nose){
+    const rotation=orientation().multiply(chestRest),p=V(),q=Q();
+    locateHead(local(hip),rotation,V(1).applyQuaternion(rotation),p,q);
+    lip.set(.001,-.063,.090).multiply(head.scale).applyQuaternion(q).add(p).applyMatrix4(releaseFrame);
+    nose.set(0,-.038,.099).multiply(head.scale).applyQuaternion(q).add(p).applyMatrix4(releaseFrame);
+  }
   function draw(){
     const base=orientation();
     chest.position.copy(local(hip));
@@ -200,11 +217,7 @@ export function makeDoll(THREE, rig, initialVelocity, spin) {
     pelvis.quaternion.copy(base).multiply(pelvisRest);
     const right=V(1).applyQuaternion(chest.quaternion);
     const forward=V(0,0,1).applyQuaternion(chest.quaternion);
-    const neck=V(0,.495,.008).applyQuaternion(chest.quaternion).add(chest.position);
-    const offset=local(skull).sub(neck).normalize();
-    head.position.copy(neck).addScaledVector(offset,.15);
-    head.quaternion.copy(chest.quaternion).slerp(basis(offset,right),.62)
-      .multiply(faceRest.clone().slerp(Q(),1-exp(-age*4)));
+    locateHead(chest.position,chest.quaternion,right,head.position,head.quaternion);
     for(const {side,leg,root,mid,end,a,b,minReach,maxReach,loose} of chains) {
       const s=side.s;
       const start=loose?local(root):leg ? V(s*.096).applyQuaternion(pelvis.quaternion).add(pelvis.position)
@@ -252,6 +265,41 @@ export function makeDoll(THREE, rig, initialVelocity, spin) {
     }
   }
 
+  // Non-central joint stops (especially a knee folding from surf stance)
+  // can leak angular momentum in projection. Restore only the difference
+  // from AFTER water, leash and gravity loads. Never undo a bed collision.
+  const spinBefore=V(),spinAfter=V(),scratch=V(),zero=V();
+  function angular(out){
+    out.set(0,0,0);
+    let energy=0;
+    for(const a of particles){
+      const v=scratch.subVectors(a.v,velocity);
+      out.addScaledVector(delta.subVectors(a.p,center).cross(v),a.mass);
+      energy+=a.mass*v.lengthSq();
+    }
+    return energy;
+  }
+  function restoreSpin(budget){
+    angular(spinAfter);
+    distribute(particles,center,total,zero,spinAfter.subVectors(spinBefore,spinAfter));
+    const omega=spinAfter.copy(spinBefore).applyMatrix3(inverseI);
+    const rigid=omega.dot(spinBefore);
+    let internal=0;
+    for(const a of particles){
+      delta.subVectors(a.p,center).cross(omega);
+      internal+=a.mass*scratch.subVectors(a.v,velocity).add(delta).lengthSq();
+    }
+    if(rigid+internal<=budget)return;
+    // Match the native energy cap. If even rigid rotation would exceed
+    // the budget, lose some spin rather than injecting kinetic energy.
+    const k=sqrt(max(0,budget-rigid)/max(1e-15,internal));
+    const f=min(1,sqrt(budget/max(1e-15,rigid)));
+    for(const a of particles){
+      delta.subVectors(a.p,center).cross(omega);
+      a.v.sub(velocity).multiplyScalar(k).addScaledVector(delta,k-f).add(velocity);
+    }
+  }
+
   function step(dt,apply,floor) {
     if(!(dt>0))return;
     age+=dt;
@@ -268,6 +316,8 @@ export function makeDoll(THREE, rig, initialVelocity, spin) {
       a.n.set(floor(x-r,z)-floor(x+r,z),2*r,floor(x,z-r)-floor(x,z+r)).normalize();
       a.ground.set(x,h+a.radius/max(.65,a.n.y),z);
     }
+    updateCenter();
+    const budget=angular(spinBefore);
     const start=begin();
     data.set(layout,linkOffset);
     for(const a of particles){
@@ -284,7 +334,8 @@ export function makeDoll(THREE, rig, initialVelocity, spin) {
     }
     end('physics.doll',start);
     if(contact)breakaway();
+    else if(!lost.length)restoreSpin(budget);
   }
-  return {distribute,shoulders,cage,chains,scale,center,velocity,mass:total,impulseAt,step,draw,particles,ribs,hip,skull,lost,get peakHit(){return peakHit;},
+  return {facePoints,distribute,mirror,shoulders,cage,chains,scale,center,velocity,mass:total,nominalMass,impulseAt,step,draw,particles,ribs,hip,skull,lost,get peakHit(){return peakHit;},
     ankle:chains.find(c=>c.leg&&c.side.s<0).end,get impact(){return impact;}};
 }

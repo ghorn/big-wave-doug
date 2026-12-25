@@ -39,6 +39,9 @@ export function looseBoard(rig,velocity,spin,doll){
     const dv=moment.subVectors(at,position).cross(impulse).multiplyScalar(1/mass);
     omega.add(dv.applyQuaternion(inverse.copy(rotation).invert()).divide(I).applyQuaternion(rotation));
   }
+  // Keep the pre-impulse sample. Sampling separation again after the
+  // board moves would pair different geometry with this force.
+  let leashLength=0,tension=0;
   function step(dt,at,floor){
     const impulse=V(),torque=V();
     function add(delta,lever){
@@ -51,18 +54,19 @@ export function looseBoard(rig,velocity,spin,doll){
       r.copy(station).applyQuaternion(rotation);
       p.copy(position).add(r);
       const water=at(p);
-      const wet=immersed(water.depth,.52*thickness);
+      const wet=immersed(water.depth,.52*thickness)*(water.liquid??1);
+      const mixture=water.mixture;
       u.crossVectors(omega,r).add(v);
       dv.copy(u);
-      drag(dv,water.velocity,wet,1.25,dt);
+      drag(dv,water.velocity,wet*(mixture??1),1.25,dt);
       dv.sub(u);
       const approach=water.velocity.dot(water.normal)-u.dot(water.normal);
       const slap=max(0,approach)*Math.abs(normal.dot(water.normal));
-      dv.addScaledVector(water.normal,wet*dt*min(62,slap*slap*2.1));
+      dv.addScaledVector(water.normal,wet*(mixture??1)*dt*min(62,slap*slap*2.1));
       // Integrate the local wetted cross-section under the empty raft.
       // Limit large impulses on deep re-entry like the loose board.
       const lift=rig.float?min(7.5,density*waterline(rig,water.depth+loungeHull.radius).volume/mass):wet*7.5;
-      dv.y+=dt*lift*g*(1-.48*water.foam);
+      dv.y+=dt*lift*g*(mixture??(1-.48*water.foam));
       const penetration=floor(p.x,p.z)+(rig.bodyboard||rig.float?thickness/2:.04)-p.y;
       if(penetration>0)dv.y+=dt*max(0,740*penetration-30*u.y);
       add(dv.multiplyScalar(1/stations.length),r);
@@ -73,7 +77,8 @@ export function looseBoard(rig,velocity,spin,doll){
       const water=at(p);
       u.crossVectors(omega,r).add(v);
       dv.copy(u);
-      drag(dv,water.velocity,immersed(water.depth,.045),1.45,dt);
+      const liquid=water.mixture===undefined?1:(water.liquid??1)*water.mixture;
+      drag(dv,water.velocity,immersed(water.depth,.045)*liquid,1.45,dt);
       dv.sub(u);
       const penetration=floor(p.x,p.z)+.025-p.y;
       if(penetration>0)dv.y+=dt*max(0,740*penetration-30*u.y);
@@ -96,10 +101,12 @@ export function looseBoard(rig,velocity,spin,doll){
       add(dv,r);a.v.addScaledVector(dv,-mass/a.mass);
     }
     const length=pull.subVectors(ankle.p,plug()).length();
+    leashLength=tetherLength?length:0;
+    tension=0;
     if(tetherLength&&length>tetherLength){
       pull.multiplyScalar(1/length);r.subVectors(tail,position);
       const opening=u.crossVectors(omega,r).add(v).sub(ankle.v).dot(pull);
-      const tension=max(0,105*(length-tetherLength)-14*opening);
+      tension=max(0,105*(length-tetherLength)-14*opening);
       dv.copy(pull).multiplyScalar(tension*dt/mass);
       add(dv,r);ankle.v.addScaledVector(dv,-mass/ankle.mass);
     }
@@ -114,5 +121,5 @@ export function looseBoard(rig,velocity,spin,doll){
     rotation.premultiply(arc.setFromAxisAngle(u.copy(moment).normalize(),moment.length()*dt/I.z)).normalize();
     omega.copy(moment).applyQuaternion(inverse.copy(rotation).invert()).divide(I).applyQuaternion(rotation).multiplyScalar(exp(-.035*dt));
   }
-  return {position,rotation,v,omega,mass,tetherLength,float:rig.float,impulseAt,step,plug};
+  return {position,rotation,v,omega,mass,tetherLength,get leashLength(){return leashLength},get tension(){return tension},float:rig.float,impulseAt,step,plug};
 }

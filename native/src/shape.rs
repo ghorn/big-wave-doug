@@ -21,7 +21,7 @@ fn fade(x: f64) -> f64 {
 }
 #[derive(Clone, Copy)]
 pub struct Wave {
-    site: i32,
+    pub(crate) site: i32,
     w: f64,
     rz: f64,
     bank: f64,
@@ -97,6 +97,12 @@ const BLACK: i32 = 0;
 const NAZ: i32 = 1;
 const MAV: i32 = 2;
 const WEDGE: i32 = 3;
+pub(crate) const RETURN_SPEED: f64 = 4.5;
+#[path = "shed.rs"]
+mod shed;
+pub(crate) fn reflected_seam(u: f64, t: f64) -> f64 {
+    132. - u - RETURN_SPEED * t
+}
 const PIPE: i32 = 4;
 const TAH: i32 = 5;
 const SWAMI: i32 = 6;
@@ -111,12 +117,27 @@ pub extern "C" fn approach_ptr(site: i32) -> usize {
     if !(0..8).contains(&site) {
         return 0;
     }
+    if site == WEDGE {
+        shed::reset();
+    }
     unsafe { core::ptr::addr_of_mut!(BANK[site as usize]) as usize }
+}
+// The optional offshore boundary replaces the hand-shaped broad
+// shoulder. Keep the nearshore ledges, saddle and fitted offshore peak.
+static mut INCIDENT_MAV: bool = false;
+#[no_mangle]
+pub extern "C" fn mavericks_incident(enabled: bool) {
+    unsafe { INCIDENT_MAV = enabled }
 }
 fn transect(site: i32, u: f64) -> (f64, f64, f64) {
     if !(0..8).contains(&site) || !(-357.0..357.0).contains(&u) {
         return (0., 1., 0.);
     }
+    let field = unsafe { &*core::ptr::addr_of!(BANK[site as usize]) };
+    interpolate(field, u)
+}
+
+fn interpolate(field: &[[f64; 3]; N], u: f64) -> (f64, f64, f64) {
     let v = (u + 360.) / 3.;
     let i = (v as usize).min(N - 3); // guard rounding at the last knot
     let f = v - i as f64;
@@ -124,7 +145,6 @@ fn transect(site: i32, u: f64) -> (f64, f64, f64) {
     let b = (4. - 6. * f * f + 3. * f * f * f) / 6.;
     let d = f * sq(f) / 6.;
     let c = 1. - a - b - d;
-    let field = unsafe { &*core::ptr::addr_of!(BANK[site as usize]) };
     let read = |k: usize| {
         field[i - 1][k] * a + field[i][k] * b + field[i + 1][k] * c + field[i + 2][k] * d
     };
@@ -176,6 +196,23 @@ pub extern "C" fn swell_roll(site: i32, t: f64) -> f64 {
     smooth((t - start) / span)
 }
 
+// Set height at a wave-clock time. Spray and the simulated free
+// surface use one envelope, independently of frame rate and observer.
+#[no_mangle]
+pub extern "C" fn swell_height(site: i32, t: f64, meters: f64, advance: f64) -> f64 {
+    match site {
+        // A broad incoming ridge shoals over a long run into the canyon.
+        NAZ => 11.2 + (meters - 11.2) * fade((advance * t + 164.) / 230.),
+        BLACK => meters - 0.42 + 0.47 * smooth(t / 3.4) + 0.16 * sin(t * 0.75),
+        SWAMI => meters - 0.43 + 0.43 * smooth(t / 4.) + 0.16 * sin(t * 0.71),
+        TAH => meters - 1.32 + 1.21 * smooth((t - 0.6) / 3.65) + 0.26 * sin(0.74 * t),
+        JAWS => meters - 1.63 + 1.7 * smooth(t / 4.5) + 0.48 * sin(0.68 * t),
+        MAV => meters - 1.2 + 1.22 * smooth(t / 3.6) + 0.36 * sin(t * 0.74),
+        WEDGE => meters - 0.77 + 0.32 * sin(t * 0.83),
+        _ => meters - 0.6 + 0.56 * smooth(t / 3.4) + 0.26 * sin(t * 0.55),
+    }
+}
+
 // Age of the overturn at this station. Find when the crest tangent
 // turned vertical, including acceleration of the peel and growth of
 // the whole set. Bank and short corrugations are frozen during this
@@ -214,12 +251,48 @@ fn focus_line(site: i32, focus: f64) -> f64 {
         focus
     }
 }
-fn spill(axial: f64, time: f64, lag_bed: f64) -> (f64, f64, f64) {
+// Local complex interference determines the amplitude, coherence and timing
+// of a focused incident group. Zero speed leaves the legacy boundary intact.
+// Choose at startup, before the bed sampler uses approach_station.
+static mut CANYON_SPEED: f64 = 0.;
+#[no_mangle]
+pub extern "C" fn canyon_incident(speed: f64) {
+    unsafe { CANYON_SPEED = speed }
+}
+#[derive(Clone, Copy)]
+struct Focus {
+    delay: f64,
+    level: f64,
+    coherence: f64,
+    speed: f64,
+}
+impl Focus {
+    fn at(site: i32, u: f64) -> Option<Self> {
+        if site != NAZ { return None; }
+        let speed = unsafe { CANYON_SPEED };
+        if speed <= 0. { return None; }
+        let (delay, level, coherence) = if (-357.0..357.0).contains(&u) {
+            interpolate(&crate::canyon::GROUP, u)
+        } else {
+            (0., 0., 0.)
+        };
+        Some(Self { delay, level, coherence, speed })
+    }
+}
+
+fn spill(axial: f64, time: f64, lag_bed: f64, focus: Option<Focus>) -> (f64, f64, f64) {
     let radius = sqrt(sq(axial) + 169.) - 13.;
-    let overlap = exp(-sq((axial + 7. - 1.35 * time) / 44.));
-    let crest = 0.68 * exp(-radius / 86.) + 0.32 * overlap;
-    let age = time - lag_bed - 3.8 - (sqrt(sq(axial) + 16.) - 4. - 0.08 * axial) / 5.4;
-    let side = (0.38 + 0.62 * crest) * (1. - fade((radius - 108.) / 164.));
+    let (crest, amplitude, delay) = if let Some(group) = focus {
+        // Replace both lateral envelopes here. Multiplying by the old
+        // Gaussian as well would narrow the focused peak a second time.
+        (group.coherence, group.level, group.delay)
+    } else {
+        let overlap = exp(-sq((axial + 7. - 1.35 * time) / 44.));
+        let strength = 0.68 * exp(-radius / 86.) + 0.32 * overlap;
+        (strength, 0.38 + 0.62 * strength, 0.)
+    };
+    let age = time - lag_bed - delay - 3.8 - (sqrt(sq(axial) + 16.) - 4. - 0.08 * axial) / 5.4;
+    let side = amplitude * (1. - fade((radius - 108.) / 164.));
     let energy = side * (1. - 0.87 * fade((age - 5.) / 17.)) * (1. - fade((time - 17.) / 15.));
     (age, crest, energy)
 }
@@ -239,6 +312,7 @@ pub extern "C" fn approach_station(
     focus: f64,
     decay: f64,
 ) -> f64 {
+    let group = Focus::at(site, x);
     let mut lo = 0.;
     // The spill has died out completely at 32 s. Plunging sites can
     // use the extrapolated front even past the end of the ride.
@@ -247,7 +321,7 @@ pub extern "C" fn approach_station(
         let t = (lo + hi) * 0.5;
         let d = x + 10. - swell_front(site, t);
         let past = if site == NAZ {
-            spill(d, t, 0.).0 >= 0.
+            spill(d, t, 0., group).0 >= 0.
         } else {
             swell_roll(site, t) * roll
                 >= vertical * (1. + exp((d - focus_line(site, focus)) / decay))
@@ -259,14 +333,15 @@ pub extern "C" fn approach_station(
         }
     }
     let t = (lo + hi) * 0.5;
+    let local = t - group.map_or(0., |g| g.delay);
     let run = if site == NAZ {
-        let (_, crest, energy) = spill(x + 10. - swell_front(site, t), t, 0.);
-        let (w, shape) = spill_shape(width, roll, swell_roll(site, t), crest, energy);
+        let (_, crest, energy) = spill(x + 10. - swell_front(site, t), t, 0., group);
+        let (w, shape) = spill_shape(width, roll, swell_roll(site, local), crest, energy);
         w * (1. - shape)
     } else {
         width * (1. - vertical)
     };
-    c * t - PI * run
+    c * local - PI * run
 }
 
 fn spill_shape(w: f64, roll: f64, dev: f64, crest: f64, energy: f64) -> (f64, f64) {
@@ -277,6 +352,46 @@ fn spill_shape(w: f64, roll: f64, dev: f64, crest: f64, energy: f64) -> (f64, f6
 }
 
 impl Wave {
+    // Impact spray only needs the moving cross-shore origin at its landing
+    // station. Keep the same phase and arithmetic as the full section.
+    #[inline]
+    pub(crate) fn trough(&self, x: f64) -> f64 {
+        self.rz + self.shift(x, false, Focus::at(self.site, x + self.travel))
+    }
+    #[inline]
+    fn shift(&self, x: f64, carrier: bool, group: Option<Focus>) -> f64 {
+        let (u, d, clock, site) = (x + self.travel, x + self.pocket, self.t, self.site);
+        0.22 * sin(u * 0.2 + clock * 0.74)
+            + if carrier {
+                0.
+            } else {
+                0.025 * sin(0.55 * u - clock * 0.42)
+            }
+            - if let Some(g) = group {
+                // Z increases shoreward. A positive delay is farther out.
+                g.speed * g.delay
+            } else {
+                0.12 * ((if site == NAZ { d.abs() } else { d }) - 14.).max(0.)
+            }
+    }
+
+    // An adjacent carrier uses the same inertial stations and incident
+    // envelope at a different arrival time. The primary wave is unchanged.
+    pub(crate) fn sibling(self, dt: f64, speed: f64) -> Self {
+        let t = self.t - 1. + dt;
+        Self {
+            t: t + 1.,
+            pocket: 10. + self.travel - swell_front(self.site, t),
+            height: swell_height(self.site, t, 2. * self.head, speed),
+            dev: swell_roll(self.site, t),
+            ..self
+        }
+    }
+
+    pub(crate) fn secondary_peak(&self) -> Option<f64> {
+        (self.site == WEDGE).then(|| reflected_seam(self.travel, self.t - 1.))
+    }
+
     // Reconstruct a launch at its own time and X, independent of the
     // current geometry grid. Rendering never suppresses carrier chop.
     pub fn section(self, x: f64, filtered: bool) -> (Column, f64) {
@@ -288,6 +403,11 @@ impl Wave {
     // removes fine detail. Carrier omits only the short ripples used by
     // the heave pressure difference.
     fn evaluate(self, x: f64, filtered: bool, carrier: bool) -> (Column, f64, f64, f64) {
+        self.section_at::<true>(x, filtered, carrier)
+    }
+    fn section_at<const TRACK: bool>(
+        self, x: f64, filtered: bool, carrier: bool,
+    ) -> (Column, f64, f64, f64) {
         let Self {
             site,
             w,
@@ -308,6 +428,7 @@ impl Wave {
         let d = x + pocket;
         let u = x + travel;
         let t = clock - 1.;
+        let group = Focus::at(site, u);
         let (lag_bed, gain, spread) = transect(site, u);
         let decay = decay + spread;
         let peak = if filtered {
@@ -332,6 +453,7 @@ impl Wave {
         let mut broken = 0.;
         let (mut shape, mut breaking, mut arc, mut bowl_out);
         let mut age = 0.;
+        let mut primary = 0.;
         let mut flight_age: f64 = 0.;
         // Shape controls are fitted artistic scales, not depth surveys.
         // Both the player and the mesh sample this same, world-fixed bank.
@@ -355,12 +477,25 @@ impl Wave {
             // back and a spilling front rather than a lip with a cavity.
             let time = if preview { 5.9 } else { t };
             let axial = if preview { x + 4. } else { d };
-            let (age_at, crest, energy) = spill(axial, time, lag_bed);
+            let (age_at, crest, energy) = spill(axial, time, lag_bed, group);
+            let incident = if let Some(g) = group.filter(|_| !preview) {
+                let local = time - g.delay;
+                h = gain * swell_height(site, local, 2. * head, g.speed);
+                swell_roll(site, local)
+            } else {
+                dev
+            };
             age = age_at;
-            let sweep = 0.55 * sin(0.057 * u - 0.54 * t) * sin(0.033 * u + 0.37 * t)
-                + 0.35 * (1. - cos(0.093 * u)) * sin(0.47 * t);
+            // The legacy sweep emulates a crossing wave. The conditional
+            // group already contains direct and scattered swell phases.
+            let sweep = if group.is_some() {
+                0.
+            } else {
+                0.55 * sin(0.057 * u - 0.54 * t) * sin(0.033 * u + 0.37 * t)
+                    + 0.35 * (1. - cos(0.093 * u)) * sin(0.47 * t)
+            };
             h = (1.1 + (h + sweep - 1.1) * energy) * chop;
-            (width, shape) = spill_shape(w, roll, dev, crest, energy);
+            (width, shape) = spill_shape(w, roll, incident, crest, energy);
             breaking = smooth(age / 3.4) * smooth(energy * 3.6);
             arc = bank * width * (1. - shape);
             bowl_out = bowl * (1. - shape);
@@ -458,11 +593,15 @@ impl Wave {
                     // stand up again over the next reef finger.
                     let ledge = ridge(25., 21.) + 0.78 * ridge(88., 20.);
                     let saddle = ridge(58., 15.);
-                    h *= (1. - 0.51 * smooth((d - 9.) / 47.))
-                        * (0.94 + 0.13 * ledge - 0.09 * saddle - 0.25 * smooth((u - 117.) / 62.));
+                    let mut fade = 0.25 * smooth((u - 117.) / 62.);
+                    if unsafe { INCIDENT_MAV } {
+                        fade *= smooth((u.abs() - 180.) / 168.);
+                    }
+                    let head = 0.94 + 0.13 * ledge - 0.09 * saddle - fade;
+                    h *= (1. - 0.51 * smooth((d - 9.) / 47.)) * head;
                     width *= 1.16 - 0.13 * ledge + 0.10 * saddle;
                     local_bank += 0.035 * ledge;
-                    supply *= 0.94 + 0.13 * ledge - 0.09 * saddle - 0.25 * smooth((u - 117.) / 62.);
+                    supply *= head;
                     pitch_gain = 0.91 + 0.09 * ledge - 0.11 * saddle;
                     throw = 0.92 + 0.19 * ledge;
                     delay = 0.19 * saddle - 0.22 * ledge;
@@ -472,7 +611,7 @@ impl Wave {
                     // One oblique return from the jetty. The high spot,
                     // crest advance and opposing jet use the same phase.
                     let a = sin(0.123 * u - 0.93 * t);
-                    let seam = 132. - u - 4.5 * t;
+                    let seam = reflected_seam(u, t);
                     let reflected = exp(-sq(seam / 17.5));
                     let b = cos(0.145 * seam);
                     let stack = reflected * (0.7 + 0.3 * b) * smooth((t - 1.8) / 3.);
@@ -483,7 +622,7 @@ impl Wave {
                     // trailing side until the main front overtakes it.
                     // Use the overlap at arrival. The main front moving
                     // on cannot turn a past near-miss into a new impact.
-                    let arrival = (132. - u) / 4.5;
+                    let arrival = (132. - u) / RETURN_SPEED;
                     let separation = u + 10. - swell_front(WEDGE, arrival);
                     let reach = 1. - smooth((separation - 18.) / 38.);
                     let tilted = if seam < 0. {
@@ -492,7 +631,7 @@ impl Wave {
                         stack
                     };
                     cross = 0.92 * tilted * reach;
-                    return_age = (9.4 - seam) / 4.5;
+                    return_age = (9.4 - seam) / RETURN_SPEED;
                     width *= 1. + 0.06 * a - 0.14 * stack;
                     throw = 0.93; // stack sampled at material release
                     1.44 * b + 3.2 * stack
@@ -573,6 +712,7 @@ impl Wave {
             flight_age = group.min(shoulder) - blend * blend / 1.52;
             // The Wedge has a second, opposing breaking front.
             if site == WEDGE {
+                primary = flight_age;
                 flight_age = flight_age.max(return_age.min(2.2) * smooth(cross / 0.66));
             }
             // The outer reef finger feathers before the main ledge.
@@ -689,14 +829,20 @@ impl Wave {
             (flight_age + smooth(flight_age / 0.38) * (scallop + ragged)).max(0.) / time_scale;
         let end = 2.04 + 0.18 * cross;
         let active = smooth(breaking * 7.) * strength * (1. - smooth((broken - 0.46) / 0.42));
-        let edge = PI + pitch * active * flight.min(end);
-        let shift = 0.22 * sin(u * 0.2 + clock * 0.74)
-            + if carrier {
-                0.
-            } else {
-                0.025 * sin(0.55 * u - clock * 0.42)
-            }
-            - 0.12 * ((if site == NAZ { d.abs() } else { d }) - 14.).max(0.);
+        let mut edge = PI + pitch * active * flight.min(end);
+        if TRACK && site == WEDGE && !preview && edge > PI && flight_age > primary {
+            let main =
+                (primary + smooth(primary / 0.38) * (scallop + ragged)).max(0.) / time_scale;
+            let tail = shed::age(self, u, t) / time_scale;
+            edge = edge.min(PI + (pitch * active * main.min(end)).max(tail));
+        }
+        // Vertical tangent used by the ride chart near a fold. Cache it
+        // once per station, including historical spray launch stations.
+        let back = (1. - shape) * width + arc - rz * shape;
+        let lift = if site == NAZ { 0. } else {
+            2.6 * (1. - smooth(back / (3.4 + 1.6 * shelf))) * exp(-sq(back / 3.5))
+        };
+        let shift = self.shift(x, carrier, group);
         (
             Column {
                 x,
@@ -720,6 +866,7 @@ impl Wave {
                 breaking,
                 slab,
                 spill: site == NAZ,
+                crown_tangent: lift,
             },
             age,
             strength,

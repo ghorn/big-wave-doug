@@ -4,6 +4,7 @@ import {smooth as fade} from './math.js';
 import * as T from './vendor/three.module.min.js';
 import {seaHeight,seaSample,knot} from './conditions.js';
 import {landAt} from './strait.js';
+import {craftWakes,profiles} from './craft-wake.js';
 const {PI,cos,sin,abs,hypot,floor,min}=Math;
 const random=x=>{const y=sin(x*787.726+13)*43758.55;return y-floor(y)};
 const V=(...a)=>new T.Vector3(...a);
@@ -20,8 +21,9 @@ export function reachPath(i,j,t,w){
   const swing=.29*sin(cross/64+seed),drift=110*j+42+42*(random(seed+5)-.5);
   const along=drift-18.56*cos(cross/64+seed);
   const dx=direction*(a*swing-b),dz=direction*(b*swing+a);
-  return {x:a*along-b*cross,z:b*along+a*cross,dx,dz,kite,side:-direction,
-    style:(floor(random(seed+7)*palettes.length)+2*i+j)&3,phase:seed+t*.69};
+  const turnRate=-.29*cos(cross/64+seed)*speed*direction/(64*(1+swing*swing));
+  return {x:a*along-b*cross,z:b*along+a*cross,dx,dz,speed:speed*hypot(dx,dz),kite,side:-direction,
+    style:(floor(random(seed+7)*palettes.length)+2*i+j)&3,phase:seed+t*.69,turnRate};
 }
 
 // One combined coloured silhouette per sailor. +X along the hull,
@@ -83,23 +85,20 @@ function makeModel(kite,style){
 }
 export function windFleet(scene){
   const models=[],pool=[];
+  const wakeLimit=12,wakes=craftWakes(scene,wakeLimit,'Wind fleet trails');
   function create(){
     const mesh=new T.Mesh(undefined,new T.MeshBasicMaterial({
       side:T.DoubleSide,vertexColors:true,transparent:true,depthWrite:false,forceSinglePass:true}));
     mesh.renderOrder=1;
     const strings=new T.LineSegments(undefined,new T.LineBasicMaterial({color:0x253740,transparent:true,depthWrite:false}));
     mesh.add(strings);scene.add(mesh);
-    const g=new T.BufferGeometry(),attr=new T.BufferAttribute(new Float32Array(18*3),3);
-    g.setAttribute('position',attr);
-    const trail=new T.Mesh(g,new T.MeshBasicMaterial({color:0xd4ecfa,transparent:true,side:T.DoubleSide,forceSinglePass:true,depthWrite:false}));
-    trail.frustumCulled=false;
-    scene.add(trail);
-    return {mesh,strings,trail,attr};
+    return {mesh,strings};
   }
   return (s,site,day)=>{
     const t=s.elapsed,w=s.weather,a=w.angle*PI/180,origin=s.position;
     const x=origin.x*cos(a)+origin.z*sin(a),z=origin.z*cos(a)-origin.x*sin(a);
     let n=0;
+    const trails=[];
     const breeze=fade((w.wind-8)/7);
     // Invert the lane velocity to find the same moving riders even
     // far from the launch point or an hour into the session.
@@ -114,7 +113,7 @@ export function windFleet(scene){
         const sea=seaSample(r.x,r.z,t,w);
         const index=2*r.style+Number(r.kite);
         const model=models[index]??=makeModel(r.kite,r.style);
-        const {mesh,strings,trail,attr}=pool[n++]??=create();
+        const {mesh,strings}=pool[n++]??=create();
         mesh.name=r.kite?'Distant kiteboarder':'Distant wingfoiler';
         mesh.geometry=model.geo;mesh.visible=true;
         mesh.position.set(dx,sea.y,dz);
@@ -122,27 +121,20 @@ export function windFleet(scene){
         mesh.rotation.set(.074*sin(r.phase),-Math.atan2(r.dz,r.dx),
           (r.kite?.52:.24)*(sea.dx*r.dx+sea.dz*r.dz),'YZX');
         mesh.material.opacity=alpha;mesh.material.color.setScalar(day===0?1:.83);
-        // Short tapered foam tongue following the swell under the hull.
-        // Sample the moving surface so the stern never drags a flat quad.
-        const back=r.kite?4.8:2.7;
-        let px=dx,pz=dz,py=sea.y+.035,prior=.065;
-        for(let k=0;k<3;k++){
-          const x=px-r.dx*back/3,z=pz-r.dz*back/3;
-          const y=seaHeight(origin.x+x,origin.z+z,t,w)+.035;
-          const half=(r.kite?.42:.21)*[.73,1,0][k],m=k*6;
-          attr.setXYZ(m,px+prior*r.dz,py,pz-prior*r.dx);
-          attr.setXYZ(m+1,px-prior*r.dz,py,pz+prior*r.dx);
-          attr.setXYZ(m+2,x+half*r.dz,y,z-half*r.dx);
-          attr.copyAt(m+3,attr,m+2);attr.copyAt(m+4,attr,m+1);
-          attr.setXYZ(m+5,x-half*r.dz,y,z+half*r.dx);
-          prior=half;px=x;py=y;pz=z;
-        }
-        attr.needsUpdate=true;
-        trail.visible=true;trail.material.opacity=.58*alpha;
+        trails.push({i,j,d,alpha,kite:r.kite});
         strings.visible=r.kite;
         if(r.kite){strings.geometry=model.lines;strings.material.opacity=.27*alpha}
       }
     }
-    for(;n<pool.length;n++)pool[n].trail.visible=pool[n].mesh.visible=false;
+    for(;n<pool.length;n++)pool[n].mesh.visible=false;
+    trails.sort((a,b)=>a.d-b.d);
+    const room=(x,z)=>site==='crissy'&&landAt(x,z)?0:fade((hypot(x-origin.x,z-origin.z)-12)/10);
+    const height=(x,z)=>seaHeight(origin.x+x,origin.z+z,t,w);
+    for(const {i,j,alpha,kite} of trails.slice(0,wakeLimit)){
+      wakes.add(at=>reachPath(i,j,at,w),t,height,origin,kite?profiles.kite:profiles.foil,{
+        currentX:w.current*knot,opacity:alpha,room,
+      });
+    }
+    wakes.draw(day);
   };
 }

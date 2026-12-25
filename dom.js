@@ -1,7 +1,8 @@
 // Look up the current element, including controls replaced by a menu render.
 /** @overload @param {'sheet'|'breaks'|'turnDevice'} id @returns {HTMLDialogElement} */
 /** @overload @param {'flowMode'|'windMode'|'currentMode'} id @returns {HTMLSelectElement} */
-/** @overload @param {`weather-${string}`} id @returns {HTMLInputElement} */
+/** @overload @param {`weather-${string}`|'replaySeek'|'neighbors'|'startOutside'|'startApproach'|'startQuick'|'waveSets'|'variedSets'} id @returns {HTMLInputElement} */
+/** @overload @param {'replayBranch'|'replayData'|'resetShape'} id @returns {HTMLButtonElement} */
 /** @overload @param {'scene'} id @returns {HTMLCanvasElement} */
 /** @overload @param {string} id @returns {HTMLElement} */
 export function $(id){

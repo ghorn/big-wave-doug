@@ -1,10 +1,122 @@
 // Spray is passive. Inputs are snapshots of the same water, wake, and
 // impact grids used by the rider. Reuse the staging buffers per draw.
 use crate::math::{mix, sat, smooth, sq};
-use crate::sea::{water_at, Column, REEF_RUN};
+use crate::sea::{jet_time, water_at, Column, UpperPoint, REEF_RUN};
 use crate::{cos, exp, floor, hypot, pow, sin, sqrt};
 use core::f64::consts::PI;
 const CAP: usize = 22200;
+
+// Sparse material cells staged from committed JS momentum. Cell indices
+// refer to the centres of the same along-crest and release-time bins.
+// Rows are sorted by (along, release); history is sorted by detach gate.
+const FEEDBACK_CELLS: usize = 512;
+const FEEDBACK_SAMPLES: usize = 8192;
+static mut FEEDBACK_ROWS: [[i32; 4]; FEEDBACK_CELLS] = [[0; 4]; FEEDBACK_CELLS];
+static mut FEEDBACK_HISTORY: [[f32; 4]; FEEDBACK_SAMPLES] =
+    [[0.; 4]; FEEDBACK_SAMPLES];
+static mut FEEDBACK_PROBE: [f64; 3] = [0.; 3];
+
+#[derive(Clone, Copy)]
+struct Feedback {
+    count: usize,
+    width: f64,
+    release: f64,
+    shift_x: f64,
+    shift_t: f64,
+    a0: i32,
+    a1: i32,
+    b0: i32,
+    b1: i32,
+}
+static mut FEEDBACK: Feedback = Feedback {
+    count: 0, width: 1., release: 1., shift_x: 0., shift_t: 0.,
+    a0: 0, a1: 0, b0: 0, b1: 0,
+};
+
+#[no_mangle]
+pub extern "C" fn spray_feedback_rows() -> *mut i32 {
+    core::ptr::addr_of_mut!(FEEDBACK_ROWS).cast()
+}
+#[no_mangle]
+pub extern "C" fn spray_feedback_history() -> *mut f32 {
+    core::ptr::addr_of_mut!(FEEDBACK_HISTORY).cast()
+}
+#[no_mangle]
+pub unsafe extern "C" fn spray_feedback(count: usize, width: f64, release: f64, shift_x: f64, shift_t: f64) {
+    let count = count.min(FEEDBACK_CELLS);
+    FEEDBACK.count = count;
+    if count == 0 {
+        return;
+    }
+    let mut bounds = [i32::MAX, i32::MIN, i32::MAX, i32::MIN];
+    for i in 0..count {
+        let [a, b, _, _] = FEEDBACK_ROWS[i];
+        bounds = [bounds[0].min(a), bounds[1].max(a), bounds[2].min(b), bounds[3].max(b)];
+    }
+    FEEDBACK = Feedback { count, width, release, shift_x, shift_t,
+        a0: bounds[0], a1: bounds[1], b0: bounds[2], b1: bounds[3] };
+}
+
+#[inline]
+unsafe fn feedback_cell(a: i32, b: i32, born: f64, n: usize) -> [f64; 3] {
+    let (mut lo, mut hi) = (0, n);
+    while lo < hi {
+        let m = (lo + hi) / 2;
+        let [u, t, _, _] = FEEDBACK_ROWS[m];
+        if (u, t) < (a, b) { lo = m + 1 } else { hi = m }
+    }
+    if lo == n || FEEDBACK_ROWS[lo][0] != a || FEEDBACK_ROWS[lo][1] != b {
+        return [0.; 3];
+    }
+    let [_, _, from, len] = FEEDBACK_ROWS[lo];
+    let from = from as usize;
+    let (mut lo, mut hi) = (from, from + len as usize);
+    while lo < hi {
+        let m = (lo + hi) / 2;
+        if FEEDBACK_HISTORY[m][0] as f64 <= born + 1e-7 { lo = m + 1 } else { hi = m }
+    }
+    if lo == from {
+        return [0.; 3];
+    }
+    let [_, x, y, z] = FEEDBACK_HISTORY[lo - 1];
+    [x as f64, y as f64, z as f64]
+}
+
+#[inline]
+unsafe fn feedback_velocity(u: f64, release: f64, born: f64) -> [f64; 3] {
+    let p = FEEDBACK;
+    if p.count == 0 {
+        return [0.; 3];
+    }
+    let x = (u - p.shift_x) / p.width - 0.5;
+    let y = (release - p.shift_t) / p.release - 0.5;
+    if x <= (p.a0 - 1) as f64 || x >= (p.a1 + 1) as f64
+        || y <= (p.b0 - 1) as f64 || y >= (p.b1 + 1) as f64 {
+        return [0.; 3];
+    }
+    let (a, b) = (floor(x) as i32, floor(y) as i32);
+    let (s, t) = (x - a as f64, y - b as f64);
+    let mut result = [0.; 3];
+    for (i, f) in [(a, 1. - s), (a + 1, s)] {
+        for (j, g) in [(b, 1. - t), (b + 1, t)] {
+            if f * g == 0. {
+                continue;
+            }
+            let cell = feedback_cell(i, j, born, p.count);
+            for k in 0..3 {
+                result[k] += f * g * cell[k];
+            }
+        }
+    }
+    result
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn spray_feedback_probe(u: f64, release: f64, born: f64) -> *const f64 {
+    FEEDBACK_PROBE = feedback_velocity(u, release, born);
+    core::ptr::addr_of!(FEEDBACK_PROBE).cast()
+}
+
 static mut POS: [[f32; 3]; CAP] = [[0.; 3]; CAP];
 static mut FX: [[f32; 4]; CAP] = [[0.; 4]; CAP];
 static mut PLANE: [[f32; 3]; ROLL] = [[0.; 3]; ROLL];
@@ -305,9 +417,14 @@ const ROLL: usize = RX * RZ;
 // no need to re-evaluate the full pressure surface for every droplet.
 static mut ROLLER: [[f32; 5]; ROLL] = [[0.; 5]; ROLL];
 #[no_mangle]
-pub unsafe extern "C" fn spray_whitewater() {
+pub unsafe extern "C" fn spray_whitewater() -> f64 {
     let s = render_frame();
     let t = s.t;
+    // Keep the existing empirical travel scale but use the nominal set
+    // height. Multiplying the changing local speed by the full clock
+    // causes a spurious t * dc/dt drift of the entire skin.
+    // One analytic phase also supports seeks, independent of frame rate.
+    let phase = t * 0.89 * sqrt(9.81 * (0.25 + 2. * s.head * 0.29));
     for i in 0..RX {
         let x = -s.pocket - 51. + 51. * i as f64 / (RX - 1) as f64;
         let r = s.section(x, true).0;
@@ -318,7 +435,6 @@ pub unsafe extern "C" fn spray_whitewater() {
             + 0.42 * cos(1.76 * r.u + 1.6 * t);
         // Foam fans out along the leading edge. Its lobes travel down
         // the front at a fraction of the gravity wave speed.
-        let speed = 0.89 * sqrt(9.81 * (0.25 + s.height * 0.29));
         let bore = 1.03 * r.rz;
         let bulge =
             0.24 * h.min(r.rz) * lip + 0.107 * r.rz * smooth(h / 1.1) * sin(0.34 * r.u + 0.94 * t);
@@ -330,7 +446,7 @@ pub unsafe extern "C" fn spray_whitewater() {
             let z = r.rz + r.shift + z0;
 
             let skin = water_at(x, z);
-            let flow = a * bore - t * speed;
+            let flow = a * bore - phase;
             let eddy =
                 sin(0.91 * r.u + 0.46 * flow + 1.58 * t) + 0.62 * cos(1.38 * flow - 0.52 * r.u);
             let folds = sin(1.57 * r.u + 1.08 * flow + eddy)
@@ -371,34 +487,54 @@ pub unsafe extern "C" fn spray_whitewater() {
             plane(k, nx / len, ny / len, nz / len);
         }
     }
+    phase
 }
 #[no_mangle]
 pub unsafe extern "C" fn spray_splash(contacts: usize) -> usize {
     let s = render_frame();
-    let x0 = floor(s.travel / 0.32) - 112.;
+    // Keep the impact bank in fixed beach coordinates, even when the
+    // surfer races far ahead. The crossing wave at The Wedge needs
+    // a wider bank for the return off the jetty. Its two fronts can
+    // land ~40 m apart. Keep the same sample budget and scale optical
+    // input by station spacing. Physical source rates stay unchanged.
+    let centre = -s.pocket;
+    let dx = if s.secondary_peak().is_some() { 0.40 } else { 0.32 };
+    let x0 = floor((s.travel + centre) / dx) - 112.;
     let mut count = 0;
     for i in 0..225 {
-        let u = (x0 + i as f64) * 0.32;
+        // Stratify by fixed bank station and birth interval. Jitter sampling
+        // inside a cell, never the velocity of a parcel already in flight.
+        // A moving camera and its advancing mesh can't drag old spray along.
+        let station = x0 + i as f64;
+        let u = (station + 0.5 * (fract(station * 0.618033989) - 0.5)) * dx;
         let x = u - s.travel;
-        let r = s.section(x, false).0;
+        let origin = s.trough(x);
         let border = smooth(i.min(224 - i) as f64 / 9.);
-        let seed = s.t / 0.046 + (x0 + i as f64) * 0.618;
+        let seed = s.t / 0.046 + fract(station * 0.414213562);
+        let latest = floor(seed);
         for j in 0..44 {
-            let age = (j as f64 + seed - floor(seed)) * 0.046;
+            let age = (j as f64 + (seed - latest)) * 0.046;
             let hit = source(u, age);
             if hit.rate < 0.004 {
                 continue;
             }
-            let born = s.t - age;
-            let rip = 0.57 * sin(2.4 * u + 5.1 * born) + 0.43 * sin(6.9 * u - 8.2 * born);
             for inward in [false, true] {
-                let (v, w, fraction) = fan(hit, inward);
+                let (mut v, mut w, fraction) = fan(hit, inward);
+                // Match the three equal-volume reflected launches in
+                // plunge.step. Sample one branch per packet and cycle
+                // through all three over consecutive release intervals.
+                if inward && hit.back > 0.10 {
+                    let cycle = (latest as i32 - j + floor(station * 1.618) as i32).rem_euclid(3);
+                    let factor = [0.86, 1., 1.14][cycle as usize];
+                    v *= factor;
+                    w *= factor;
+                }
                 let q = hit.rate * fraction;
                 if age > 2. * v / 9.81 + 0.36 {
                     continue;
                 }
-                let z = r.rz + r.shift + (hit.z + age * w * (1. + 0.082 * rip));
-                let y = hit.y + age * (v * (1. + 0.105 * rip) - 4.905 * age);
+                let z = origin + hit.z + age * w;
+                let y = hit.y + age * (v - 4.905 * age);
                 let level = water_at(x, z);
                 let clear = y - level;
                 if clear < -0.4 {
@@ -411,7 +547,7 @@ pub unsafe extern "C" fn spray_splash(contacts: usize) -> usize {
                 fx(
                     count,
                     age,
-                    fade * q / (q + 0.28),
+                    (fade * q / (q + 0.28) * (dx / 0.32)).min(1.),
                     clear + 0.055,
                     (v - 9.81 * age).abs() / hit.vn,
                 );
@@ -420,23 +556,16 @@ pub unsafe extern "C" fn spray_splash(contacts: usize) -> usize {
         }
     }
     for i in 0..contacts {
-        let [x, y, z, speed, wet] = crate::sea::contact(i);
-        let u = x + s.travel;
-        let pulse = 0.53 + 0.31 * sin(1.29 * u - 5.1 * s.t) + 0.16 * sin(3.74 * u + 2.49 * s.t);
-        for j in 0..7 {
-            let j = j as f64;
-            let f = fract(s.t * 4.8 + u * 0.39 + j / 7.);
-            let age = (0.116 + 0.22 * pulse) * f;
-            let spread = sin(1.7 * u + 4.13 * j + 2.1 * s.t);
-            let rise = age * (speed * (0.275 + 0.12 * spread) - 4.905 * age);
-            let drift = speed * age * (0.16 + 0.22 * sin(3.74 * u - j * 4.1 + s.t));
-            let intensity = wet
-                * (0.28 + 0.68 * pulse)
-                * (1. - f * f)
-                * (speed / 18.).min(1.)
-                * smooth((38. - x.abs()) / 6.);
-            pos(count, x + 0.12 * spread, y + rise, z + drift);
-            fx(count, age, intensity, rise + 0.14, 0.84);
+        let ([x, _, _, speed, wet], foot) = crate::sea::contact(i);
+        // Only the wet seam follows the live contact. There is no
+        // ballistic age here. All airborne water above uses history.
+        let intensity = wet * (speed / 18.).min(1.) * smooth((119. * dx - (x-centre).abs()) / 6.);
+        // Three quadrature points with constant total optical weight.
+        // A negative final component marks an anchor and its share.
+        // 225 * 44 * 2 + 321 * 3 <= CAP and the JS staging buffers.
+        for [y,z] in foot {
+            pos(count, x, y, z);
+            fx(count, 0., intensity, 0.14, -1./3.);
             count += 1;
         }
     }
@@ -613,6 +742,107 @@ pub unsafe extern "C" fn spray_roller() -> usize {
     }
     count
 }
+use crate::shape::{swell_front, swell_height, swell_roll, Wave};
+static mut ADVANCE: f64 = 0.;
+#[no_mangle]
+pub unsafe extern "C" fn spray_origin(speed: f64) {
+    ADVANCE = speed;
+}
+
+// A droplet samples one birth station for its entire flight. Only cache
+// that wave column, never the rider-relative coordinates, eddies or cover.
+// Explicit zero tag keeps the empty table in zero-filled Wasm memory.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum Slot {
+    Empty,
+    Full { site: i32, head: f64, advance: f64, dev: f64, column: Column },
+}
+static mut BIRTHS: [Slot; 4400 + 1800] = [Slot::Empty; 4400 + 1800];
+
+#[inline]
+unsafe fn birth(i: usize, mut wave: Wave, x: f64, age: f64) -> (f64, f64, Column, bool) {
+    wave.t -= age;
+    if wave.preview {
+        // The title pose holds its own fixed wave.
+        wave.pocket += 1.5 * age;
+        return (wave.t, wave.dev, wave.section(x, false).0, false);
+    }
+    let time = wave.t - 1.;
+    let speed = ADVANCE;
+    if let Slot::Full { site, head, advance, dev, column } = &BIRTHS[i] {
+        // Site defines an immutable profile. Match launch time and absolute
+        // station to roundoff, including after scrubs and origin changes.
+        if *site == wave.site && *head == wave.head && *advance == speed
+            && (column.release_clock - time).abs() < 1e-10
+            && (column.u - (wave.travel + x)).abs() < 1e-10
+        {
+            return (wave.t, *dev, Column { x, ..*column }, true);
+        }
+    }
+    wave.pocket = 10. + wave.travel - swell_front(wave.site, time);
+    wave.height = swell_height(wave.site, time, wave.head * 2., speed);
+    wave.dev = swell_roll(wave.site, time);
+    let column = wave.section(x, false).0;
+    BIRTHS[i] = Slot::Full {
+        site: wave.site, head: wave.head, advance: speed, dev: wave.dev, column,
+    };
+    (wave.t, wave.dev, column, false)
+}
+// The rim uses the undisturbed profile at the birth, without the
+// curtain's live tracer or pressure data. Keep those derived launch inputs
+// beside the existing birth horizon and leave age, wind and cover live.
+#[derive(Clone, Copy)]
+enum RimSample {
+    Crown { y: f64, z: f64, gust: f64, rise: f64 },
+    Edge { y: f64, z: f64, vy: f64, vz: f64 },
+}
+#[derive(Clone, Copy)]
+struct RimLaunch {
+    sample: RimSample,
+    seed: f64,
+    spill: bool,
+}
+static mut RIM_LAUNCH: [RimLaunch; 4400] = [RimLaunch {
+    sample: RimSample::Crown { y: 0., z: 0., gust: 0., rise: 0. },
+    seed: 0., spill: false,
+}; 4400];
+
+#[inline]
+unsafe fn rim_launch(
+    i: usize, r: &Column, born: f64, developed: f64, seed: f64, spill: bool,
+    crown: bool, cacheable: bool, same_birth: bool,
+) -> RimSample {
+    let prev = &mut RIM_LAUNCH[i];
+    // Only the launch-angle seed enters this sample. The other per-drop
+    // seeds affect the live trajectory or are already in the birth key.
+    if same_birth && prev.seed == seed && prev.spill == spill {
+        return prev.sample;
+    }
+    let sample = if crown {
+        let (y, z) = r.bare(PI, born, developed);
+        let gust = sat(0.48
+            + 0.29 * sin(1.31 * r.u - born * 2.4)
+            + 0.17 * sin(3.87 * r.u + 2.11 * born)
+            + 0.23 * r.breaking);
+        let rise = if spill { 0.94 * r.breaking } else { r.crown(born) };
+        RimSample::Crown { y, z, gust, rise }
+    } else {
+        let angle = r.edge - 0.075 * seed;
+        let (y, z) = r.bare(angle, born, developed);
+        let curl = angle - PI;
+        let (vy, vz) = if curl > 0. && !spill {
+            let jet = r.parcel(curl);
+            (jet.vy, jet.speed)
+        } else { (0., 0.) };
+        RimSample::Edge { y, z, vy, vz }
+    };
+    if cacheable {
+        *prev = RimLaunch { sample, seed, spill };
+    }
+    sample
+}
+
 // Reconstruct a moving launch at the original age of each droplet,
 // then integrate the linear air drag and gravity analytically.
 #[no_mangle]
@@ -629,65 +859,68 @@ pub unsafe extern "C" fn spray_rim(wind: f64, spill: bool) {
         };
         let phase = fract(t * (1.11 + c * 0.62) + d);
         let age = phase / (1.11 + c * 0.62);
-        let mut launch = s;
-        launch.t = t - age;
-        if !spill {
-            launch.pocket += age * if s.preview { 1.5 } else { 11.6 } * s.dev
-        }
-        let r = launch.section(x, false).0;
+        let (born, developed, r, same_birth) = birth(i, s, x, age);
         let k = r.breaking;
         let fringe = if spill {
             sat((60. - x.abs()) * 0.083)
         } else {
             sat((26. - r.d.abs()) * 0.24)
         };
-        let (mut opacity, mut size, px, mut y, z);
-        if i % 3 == 0 || (!spill && mist) {
-            let (py, pz) = r.bare(PI, launch.t, s.dev);
-            let gust = sat(0.48
-                + 0.29 * sin(1.31 * r.u - t * 2.4)
-                + 0.17 * sin(3.87 * r.u + 2.11 * t)
-                + 0.23 * k);
-            let drift = age * (1.4 + 4.1 * gust) * (1. + wind * 0.75);
-            // Start the wind plume at the upper boundary of the
-            // aerated crown, including the raised reef slab.
-            let crown = if spill { 0.94 * k } else { r.crown(launch.t) };
-            y = py
-                + (0.12 + crown + age * (1.45 + 2.9 * f + (1.3 + 2.1 * k + 3.4 * wind) * gust)
-                    - 4.905 * age * age);
-            px = x + drift * (0.5 + g);
-            z = pz + (1.85 * e - drift * (0.38 + e));
-            size = if mist {
-                0.73 + age * (2.42 + 1.53 * wind) + g * 0.48
-            } else {
-                0.019 + 0.078 * f
-            };
-            opacity = sat(0.24 + 1.86 * k)
-                * gust
-                * (1. - pow(phase, 2.4))
-                * if mist { 0.83 } else { 0.96 }
-                * if spill { fringe } else { fringe };
-        } else {
-            let (py, pz) = r.bare(r.edge - 0.075 * f, launch.t, s.dev);
-            let sheet = sat((r.edge - 3.22) * 1.2);
-            let rate = if mist { 2.2 } else { 0.64 };
-            let flight = (1. - exp(-rate * age)) / rate;
-            let lift = (0.45 + 5.4 * c * f) * (1. - 0.65 * sheet) - sheet * (r.edge - 3.14) * 6.15;
-            let v = if mist { 2.4 } else { 0.7 };
-            y = py + (0.22 * (c - 0.5) + (lift + 9.81 / rate) * flight - age * 9.81 / rate);
-            px = x + (age * v + (3. * (g - 0.5) - v) * flight);
-            z = pz + ((0.4 + 2.9 * e) * flight + 0.31 * b - 0.14);
-            let fade = if spill {
-                fringe * sat((y + 0.25) * 4.)
-            } else {
-                fringe
-            };
-            opacity =
-                fade * sat(0.25 + s.dev) * (1. - phase * phase) * if mist { 0.54 } else { 0.94 };
-            size = if mist {
-                0.43 + f * 0.69 + age * 1.15
-            } else {
-                0.013 + 0.078 * f
+        let (mut opacity, mut size, mut px, mut y, mut z);
+        let crown = i % 3 == 0 || (!spill && mist);
+        match rim_launch(i, &r, born, developed, f, spill, crown, !s.preview, same_birth) {
+            RimSample::Crown { y: py, z: pz, gust, rise } => {
+                let drift = age * (1.4 + 4.1 * gust) * (1. + wind * 0.75);
+                // Start the wind plume at the upper boundary of the
+                // aerated crown, including the raised reef slab.
+                y = py
+                    + (0.12 + rise + age * (1.45 + 2.9 * f + (1.3 + 2.1 * k + 3.4 * wind) * gust)
+                        - 4.905 * age * age);
+                px = x + drift * (0.5 + g);
+                z = pz + (1.85 * e - drift * (0.38 + e));
+                size = if mist {
+                    0.73 + age * (2.42 + 1.53 * wind) + g * 0.48
+                } else {
+                    0.019 + 0.078 * f
+                };
+                opacity = sat(0.24 + 1.86 * k)
+                    * gust
+                    * (1. - pow(phase, 2.4))
+                    * if mist { 0.83 } else { 0.96 }
+                    * fringe;
+            }
+            RimSample::Edge { y: py, z: pz, vy, vz } => {
+                let sheet = sat((r.edge - 3.22) * 1.2);
+                let rate = if mist { 2.2 } else { 0.64 };
+                let flight = (1. - exp(-rate * age)) / rate;
+                // A released packet already has vertical and shoreward
+                // momentum. Only the small bursting velocity is prescribed.
+                let lift = vy + (0.45 + 5.4 * c * f) * (1. - 0.65 * sheet);
+                let v = if mist { 2.4 } else { 0.7 };
+                y = py + (0.22 * (c - 0.5) + (lift + 9.81 / rate) * flight - age * 9.81 / rate);
+                px = x + (age * v + (3. * (g - 0.5) - v) * flight);
+                z = pz + ((vz + 0.4 + 2.9 * e) * flight + 0.31 * b - 0.14);
+                let curl = r.edge - 0.075 * f - PI;
+                if FEEDBACK.count > 0 && !s.preview && !spill && curl > 0. {
+                    let release = r.release_clock - curl * jet_time(r.h);
+                    let [dx, dy, dz] = feedback_velocity(r.u, release, r.release_clock);
+                    px += flight * dx;
+                    y += flight * dy;
+                    z += flight * dz;
+                }
+
+                let fade = if spill {
+                    fringe * sat((y + 0.25) * 4.)
+                } else {
+                    fringe
+                };
+                opacity =
+                    fade * sat(0.25 + s.dev) * (1. - phase * phase) * if mist { 0.54 } else { 0.94 };
+                size = if mist {
+                    0.43 + f * 0.69 + age * 1.15
+                } else {
+                    0.013 + 0.078 * f
+                }
             }
         }
         if spill && mist {
@@ -714,6 +947,73 @@ unsafe fn eddy(addr: usize, offset: f64, r: &Column) -> (f64, f64) {
     let [u, v] = crate::water::sample_foam(data, offset, r.d, r.edge, [0, 1]);
     (u, v)
 }
+// Cache only terms fixed at detachment. Live pressure and tracer motion,
+// eddies, water clearance and the optional jet reaction remain per frame.
+#[derive(Clone, Copy)]
+struct CurtainJet {
+    root_offset: f64,
+    extra_vy: f64,
+    vy: f64,
+    vz: f64,
+    stretch: f64,
+    speed: f64,
+    depth: f64,
+    breakup: f64,
+    thinning: f64,
+}
+#[derive(Clone, Copy)]
+struct CurtainLaunch {
+    b: f64,
+    g: f64,
+    spill: bool,
+    angle: f64,
+    upper: Option<UpperPoint>,
+    cluster: f64,
+    fall: f64,
+    jet: Option<CurtainJet>,
+}
+static mut CURTAIN_LAUNCH: [Option<CurtainLaunch>; 1800] = [None; 1800];
+
+#[inline]
+unsafe fn curtain_launch(
+    i: usize, r: &Column, born: f64, developed: f64, b: f64, g: f64, spill: bool,
+    cacheable: bool, same_birth: bool,
+) -> CurtainLaunch {
+    if same_birth {
+        if let Some(last) = CURTAIN_LAUNCH[i] {
+            if last.b == b && last.g == g && last.spill == spill {
+                return last;
+            }
+        }
+    }
+    let surf = !spill && r.edge > PI;
+    let angle = if surf {
+        PI + (r.edge - PI).min(1.82) * (1. - b * b * b * g)
+    } else {
+        r.edge - 0.015 * b
+    };
+    let upper = r.upper_profile(angle, born, developed);
+    let fall = sat((r.edge - 3.14) / 1.5);
+    let cluster = 0.5 + 0.3 * sin(4. * r.u + 3. * born) + 0.2 * sin(r.u * 12. - 7. * born);
+    let jet = if surf {
+        let packet = r.parcel(angle - PI);
+        let speed = hypot(packet.vy, packet.stretch).max(0.1);
+        let (depth, air) = r.emission(packet, angle - PI);
+        // Stretched, aerated edges shed more mist. This is an optical
+        // weight for tracer particles, not a second mass source.
+        let breakup = 0.45 + 0.85 * sqrt(air * packet.thinning());
+        Some(CurtainJet { root_offset:r.root_offset(angle-PI,packet,-depth*packet.vy/speed),
+            extra_vy:r.root_shear(angle-PI,packet.stretch)*packet.stretch, vy: packet.vy, vz: packet.speed, stretch: packet.stretch, speed, depth, breakup, thinning: packet.thinning() })
+    } else {
+        None
+    };
+    let result = CurtainLaunch { b, g, spill, angle, upper, cluster, fall, jet };
+    if cacheable {
+        CURTAIN_LAUNCH[i] = Some(result);
+    }
+    result
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn spray_curtain(spill: bool, addr: usize, offset: f64) {
     let s = render_frame();
@@ -723,38 +1023,26 @@ pub unsafe extern "C" fn spray_curtain(spill: bool, addr: usize, offset: f64) {
         let center = if spill { -3. } else { -s.pocket };
         let x = fract(d - (s.travel + center) / 42.) * 42. - 21. + center;
         let age = 0.38 * fract(t / 0.38 + a);
-        let mut past = s;
-        past.t -= age;
-        if !spill {
-            past.pocket += age * if s.preview { 1.5 } else { 11.6 } * s.dev;
-        }
-        let r = past.section(x, false).0;
-        let surf = !spill && r.edge > PI;
-        let angle = if surf {
-            PI + (r.edge - PI).min(1.82) * (1. - b * b * b * g)
+        let (born, developed, r, same_birth) = birth(4400 + i, s, x, age);
+        let CurtainLaunch { angle, upper, cluster, fall, jet, .. } =
+            curtain_launch(i, &r, born, developed, b, g, spill, !s.preview, same_birth);
+        let (py, pz) = if let Some(point) = upper {
+            r.trace_upper_profile(angle, point)
         } else {
-            r.edge - 0.015 * b
+            r.profile(angle, born, developed)
         };
-        let (py, pz) = r.profile(angle, past.t, s.dev);
-        let fall = sat((r.edge - 3.14) / 1.5);
-        let cluster = 0.5 + 0.3 * sin(4. * r.u + 3. * t) + 0.2 * sin(r.u * 12. - 7. * t);
+        let surf = jet.is_some();
         let (u, v) = eddy(addr, offset, &r);
-        let x1 = x + age * (2.3 * (b - 0.5) + u);
+        let mut x1 = x + age * (2.3 * (b - 0.5) + u);
         // Spray from the ventilated side of the turning sheet.
         // Advect along its flight tangent with a smaller normal velocity
         // for bursting bubbles. Previously the entire source was inside
         // the mesh, falling vertically from the inner branch.
-        let (y, z) = if surf {
-            let packet = r.parcel(angle - PI);
-            let (vy, vz) = (packet.vy, packet.speed);
-            let speed = hypot(vy, packet.stretch).max(0.1);
-            let incoming = r.wet_depth(packet);
-            let skin = 0.10 + 1.7 * incoming;
-            let depth = skin + (r.crown(past.t) - skin) * (1. - smooth((angle - PI) / 1.87));
-            let eject = depth * (0.72 + 0.56 * e) + age * (0.5 + 3.4 * f * cluster);
+        let (mut y, mut z) = if let Some(CurtainJet { root_offset, extra_vy, vy, vz, stretch, speed, depth, .. }) = jet {
+            let eject = depth + age * (0.5 + 3.4 * f * cluster);
             (
-                py + eject * packet.stretch / speed
-                    + age * (vy + v + 1.45 * (c - 0.29) - 4.905 * age),
+                py + root_offset + eject * stretch / speed
+                    + age * (vy + extra_vy + v + 1.45 * (c - 0.29) - 4.905 * age),
                 pz - eject * vy / speed + age * (vz + 1.5 * e),
             )
         } else {
@@ -764,9 +1052,36 @@ pub unsafe extern "C" fn spray_curtain(spill: bool, addr: usize, offset: f64) {
             let z = pz + ((e - 0.6) * (0.55 + age * 1.3) + age * 2.1);
             (y, z)
         };
+        if FEEDBACK.count > 0 && !s.preview && surf {
+            let release = r.release_clock - (angle - PI) * jet_time(r.h);
+            let [dx, dy, dz] = feedback_velocity(r.u, release, r.release_clock);
+            x1 += age * dx;
+            y += age * dy;
+            z += age * dz;
+        }
+        // A stretched piece of the ventilated rim separating into
+        // smaller drops. Its endpoints follow the same ballistic path as
+        // the head, sampled over a short emission interval, including
+        // eddy and rider-induced slip. No new mass, contact, or RNG.
+        let mut tail = [0.;3];
+        if let Some(j) = jet {
+            if i >= 1000 && age > 0. {
+                let stretch = sqrt(j.thinning);
+                let dt = age.min(0.024 + 0.058 * f) * stretch
+                    * (1. - smooth((age - 0.073) / (0.082 + 0.16 * g)));
+                let h0 = py + j.root_offset + j.depth * j.stretch / j.speed;
+                let z0 = pz - j.depth * j.vy / j.speed;
+                tail = [
+                    dt * (x1 - x) / age,
+                    dt * ((y - h0) / age - 4.905 * (age - dt)),
+                    dt * (z - z0) / age,
+                ];
+            }
+        }
+        plane(i,tail[0],tail[1],tail[2]);
         let mut fade = sat((21. - (x - center).abs()) * 0.32) * sat(1. - age / 0.38);
-        if surf {
-            fade *= smooth(r.breaking * 1.6);
+        if let Some(jet) = jet {
+            fade *= jet.breakup * smooth(r.breaking * 1.6);
         }
         if spill {
             fade *= sat((y + 0.28) * 3.)
@@ -934,9 +1249,8 @@ pub unsafe extern "C" fn spray_impacts(wind: f64, cross: bool) -> usize {
                 continue;
             }
             ox = x + age * (0.55 * flow + 1.3 * (f - 0.5));
-            let local = s.section(ox, false).0;
             let dz = hit.z + k + 0.42 * age * w;
-            z = local.rz + local.shift + dz;
+            z = s.trough(ox) + dz;
             gap = (0.03 + 0.38 * e * air) * sin(PI * phase);
             y = water_at(ox, z) + gap;
             size = 0.48 + 1.5 * air * (0.3 + g);
@@ -955,9 +1269,8 @@ pub unsafe extern "C" fn spray_impacts(wind: f64, cross: bool) -> usize {
             let forward = reach * w;
             let up = up * v;
             ox = x + sideways * flight + 1.4 * wind * (age - flight);
-            let local = s.section(ox, false).0;
             let dz = hit.z + forward * flight - (0.6 + wind) * (age - flight);
-            z = local.rz + local.shift + dz;
+            z = s.trough(ox) + dz;
             y = hit.y + 0.045 + (up + 9.81 / drag) * flight - age * 9.81 / drag;
             gap = y - water_at(ox, z);
             if gap <= 0. {
@@ -1018,8 +1331,7 @@ pub unsafe extern "C" fn spray_impacts(wind: f64, cross: bool) -> usize {
         let flight = (1. - exp(-drag * age)) / drag;
         let px = x + flight * side + 1.67 * wind * (age - flight);
         let py = hit.y + flight * lift - 9.81 * (age - flight) / drag;
-        let r = s.section(px, false).0;
-        let pz = r.rz + r.shift + hit.z + flight * out - 1.63 * wind * (age - flight);
+        let pz = s.trough(px) + hit.z + flight * out - 1.63 * wind * (age - flight);
         let gap = py - water_at(px, pz);
         if gap < 0. {
             continue;

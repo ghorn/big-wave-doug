@@ -12,6 +12,7 @@ const {hypot,abs,min,max,exp}=Math;
 // tangent frame. Retain three seconds of the 120 Hz physics history.
 export const ACROSS=8,RANGE=21,SIZE=352,SPRAY_HZ=60;
 const N=384,life=3;
+export const wakePackets=()=>new Float32Array(wasm.memory.buffer,wasm.wake_packets(),N*24);
 export function newWake(){
   return {i:0,count:0,history:[]};
 }
@@ -37,7 +38,10 @@ export function track(s,dt=fixedStep){
   const released=spill*(1+.48*min(4,rollOff));
   const jet=wet?min(1,.28*head+.79*released):0;
   s.fan=wet?(s.fan||0)+(jet-(s.fan||0))*(1-exp(-dt/(jet>(s.fan||0) ? .029 : .13))):0;
-  const w=s.wake,i=w.i,point=w.history[i]??={};
+  const w=s.wake,i=w.i;
+  // Published release samples may be shared by live and replay histories.
+  w.history[i]={};
+  const point=w.history[i];
   point.fan=s.fan;point.bank=side||s.lastBank||0;
   if(side&&edge>.035)s.lastBank=side;
   point.t=s.t;point.x=s.travel;point.a=s.a;point.turn=s.turn;
@@ -86,25 +90,33 @@ export function transport(p,age,s,out={}){
 }
 
 const frames=new WeakMap();
+// Borrowed renderer state. Read the scalars after this state's paint and
+// before another paint by the same map changes the field.
 export const wakeFrame=s=>frames.get(s);
+// Capture the latest paint of this state for diagnostics. The returned
+// scalars, array and rows are owned by the caller.
+export const wakeSnapshot=s=>wakeFrame(s)?.snapshot();
 const pixels=new Uint8Array(wasm.memory.buffer,wasm.wake_pixels(),SIZE*SIZE*4);
-export function wakeMap(){
+export function wakeMap(drawPackets=null){
   const data=new Uint8Array(pixels.length);
-  // Keep independent map snapshots for diagnostics. The renderer reads
-  // count/length/beam only and never constructs the per-sample objects.
-  const rows=new Float64Array(trackView.length),points=[];
-  const field={count:0,get points(){
-    for(let j=0;j<field.count;j++){
-      const p=points[j]??={};
+  // Keep the latest rows separate from native scratch. Only an explicit
+  // snapshot allocates diagnostic objects.
+  const rows=new Float64Array(trackView.length);
+  let currentState;
+  const field={count:0,length:0,beam:0,snapshot(){
+    const {count,length,beam}=field;
+    const points=Array.from({length:count},(_,j)=>{
+      const p={};
       for(let i=0;i<names.length;i++)p[names[i]]=rows[j*23+i];
-    }
-    return points;
+      return p;
+    });
+    return {count,length,beam,points};
   }};
   function paint(s){
     const start=begin();
     sprayState(s);
     const w=s.wake,ready=s.stage==='preview';
-    const length=s.board.length||2.3,beam=beams[s.board.hull]??.237;
+    const length=s.board.length||2.3,beam=(beams[s.board.hull]??.237)*(s.board.design?.beamScale??1);
     const n=ready?1+life*SPRAY_HZ:w.count;
     // The title camera needs a steady synthetic wake. While playing or
     // falling, draw only releases from the simulation's circular history.
@@ -121,10 +133,13 @@ export function wakeMap(){
       if(ready)p.x=s.travel-age*s.speed;
       release(count++,p,age);
     }
-    wasm.wake_paint(0,count,length,beam,s.a,s.developed,s.travel);
+    const packets=wasm.wake_paint(drawPackets?3:0,count,length,beam,s.a,s.developed,s.travel);
     rows.set(trackView.subarray(0,count*23));
-    data.set(pixels);
+    if(drawPackets)drawPackets(packets);
+    else data.set(pixels);
     field.count=count;field.length=length;field.beam=beam;
+    if(currentState!==s&&frames.get(currentState)===field)frames.delete(currentState);
+    currentState=s;
     frames.set(s,field);
     end('water.wake',start);
   }

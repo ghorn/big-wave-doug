@@ -1,9 +1,15 @@
+import {waveSpeed} from './breaks.js';
 import {stageWave} from './shape.js';
 import {wasm} from './native.js';
 
 // Staged once per breaking-water frame before sampling any section.
 export function sprayState(s){
   stageWave(wasm.spray_state,s);
+}
+
+// Launches evaluate the same continuous history as the board.
+export function preparePeel(){
+  wasm.spray_origin(waveSpeed());
 }
 
 // Render buffers share a staging area, so copy each completed batch before

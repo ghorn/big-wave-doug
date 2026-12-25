@@ -2,6 +2,7 @@
 // local patch around the break. The board samples the particle velocities
 // directly, so screen resolution, draw frequency and camera never steer.
 import {ARC,particles,current} from './eddies.js';
+import {foamAdvection} from './foam-advection.js';
 import {smooth} from './shape.js';
 import {swell} from './swell.js';
 import {plunge} from './plunge.js';
@@ -32,7 +33,8 @@ const plumes=[0,1].map(i=>new Float32Array(memory,
   fades.byteOffset+fades.byteLength+i*W*H*4,W*H));
 rows.set(mean);fades.set(columnFade);fades.set(rowFade,W);
 let active;
-export function makeFoam(){
+export function makeFoam(renderer=null){
+  const transport=renderer?foamAdvection(renderer,W,H,SCALE,mean,columnFade,rowFade):null;
   let prev,gas,velocity,index=0,last=null,clock=-1,left=0,tick=0;
   const pixels=new Uint8ClampedArray(size);
   function activate(){
@@ -92,10 +94,15 @@ export function makeFoam(){
     // during a manual seek where the camera hasn't drawn a frame yet.
     const layers=s.developed>=.48?plunge(s)?.mesh:null;
     if(layers)sprayState(s);
-    wasm.foam_step(index,a.length/8,f,s.developed,region.offset,dx,dt,init,
-      layers?.nx||0,layers?.leftA||0,layers?.leftB||0,layers?.f||0);
+    const nx=layers?.nx||0,la=layers?.leftA||0,lb=layers?.leftB||0,mix=layers?.f||0;
     prev=fields[index];gas=plumes[index];
-    pixels.set(packed);
+    if(transport){
+      wasm.foam_forcing(index,a.length/8,f,s.developed,region.offset,nx,la,lb,mix);
+      transport.step(prev,dx,init);
+    }else{
+      wasm.foam_step(index,a.length/8,f,s.developed,region.offset,dx,dt,init,nx,la,lb,mix);
+      pixels.set(packed);
+    }
   }
-  return {prepare,region};
+  return {prepare,region,transport};
 }

@@ -1,8 +1,12 @@
 // Scenario data. Wind and tide are expressed in the rider's launch frame.
 // Positive X is left. A positive angle turns the wind toward the start line (+Z).
+import {hasSets,outerStart,longSetLane} from './arrival.js';
+import {jetTrial} from './jet-feedback.js';
+import {gateSize,gateSolve} from './gate-field.js';
+import {designKey,cleanDesign,activeDesign} from './design.js';
 import {readJSON,writeJSON} from './storage.js';
 import {wasm} from './native.js';
-import {transects,shoals} from './open-depth.js';
+import {defaultReef,useReef,transects,shoals,ridges} from './open-depth.js';
 import {wavenumber,ray,count,stride,sumBand} from './shoaling.js';
 import {activeBreak} from './breaks.js';
 export const knot=1852/3600;
@@ -13,7 +17,9 @@ export function airVelocity(weather,out){
   return out.set(speed*cos(a),0,speed*sin(a));
 }
 function day(name,wind,waves,current,period,angle=0){
-  return {name,weather:{wind,waves,current,period,angle}};
+  /** @type {{wind:number,waves:number,current:number,period:number,angle:number,localWind?:boolean,reef?:boolean,gateField?:boolean}} */
+  const weather={wind,waves,current,period,angle};
+  return {name,weather};
 }
 export function presets(site){
   const third=site.id==='third',maui=site.id==='hookipa';
@@ -30,7 +36,7 @@ export function presets(site){
   ];
 }
 export function defaultSetup(site=activeBreak()){
-  return {time:'sunset',gear:site.open?'wing':'surf',launch:site.open?'sail':(site.id==='jaws'||site.shoreward)?'tow':'paddle',
+  return {sets:false,startOutside:false,varied:false,neighbors:false,time:'sunset',gear:site.open?'wing':'surf',launch:site.open?'sail':(site.id==='jaws'||site.shoreward)?'tow':'paddle',
     weather:site.open?presets(site)[0].weather:day('',site.id==='jaws'?24:20,site.meters,0,10,-15).weather};
 }
 // Special riders bring their own kit, including at open-water spots.
@@ -53,6 +59,14 @@ export const weatherBounds={wind:[0,40],angle:[-180,180],waves:[0,4],period:[4,1
 const settings=new Map(),previews=new Map();
 function clean(site,entry){
   const config=defaultSetup(site);
+  if(site.id==='hookipa'){
+    const crossing=typeof entry?.weather?.reef==='boolean'?entry.weather.reef:defaultReef;
+    if(crossing||defaultReef)config.weather.reef=crossing;
+  }
+  if(site.id==='crissy'){
+    const crossing=entry?.weather?.gateField??gateTrial;
+    if(crossing||gateTrial)config.weather.gateField=!!crossing;
+  }
   if(!entry)return config;
   const {gear,launch,weather}=entry;
   if(['day','dawn','sunset'].includes(entry.time))config.time=entry.time;
@@ -60,7 +74,16 @@ function clean(site,entry){
   if(site.open)for(const [key,[lo,hi]] of Object.entries(weatherBounds)){
     if(Number.isFinite(weather?.[key]))config.weather[key]=min(hi,max(lo,weather[key]));
   }
-  return {...config,gear,launch};
+  // Gusts modify local air, never the offshore swell parameters.
+  if((site.id==='crissy'||site.id==='third')&&weather?.localWind===true)config.weather.localWind=true;
+  config.sets=hasSets(site)&&entry.sets===true;
+  config.startOutside=entry.startOutside===true&&!!outerStart(site);
+  config.varied=config.sets&&entry.varied===true;
+  config.neighbors=!site.open&&entry.neighbors===true;
+  const design=cleanDesign(entry.design);
+  const startApproach=entry.startApproach===true&&gear==='surf'&&launch==='paddle'&&
+    !config.sets&&!config.startOutside&&!!outerStart(site);
+  return {...config,gear,launch,...(startApproach?{startApproach}:{}),...(design?{design}:{})};
 }
 export function getSetup(site=activeBreak(),preferBoard=false){
   if(!settings.has(site.id)){
@@ -90,6 +113,7 @@ export function getSetup(site=activeBreak(),preferBoard=false){
 }
 export function setSetup(entry,temporary=false){
   const site=activeBreak(),config=clean(site,{time:getSetup(site).time,...entry});
+  prepareBed(site,config.weather);
   if(temporary){previews.set(site.id,config);return}
   previews.delete(site.id);
   const prior=getSetup(site);
@@ -99,10 +123,27 @@ export function setSetup(entry,temporary=false){
   settings.set(site.id,config);
   writeJSON('doug.setup.'+site.id,{...config,seaVersion:2});
 }
+
+// Experimental runs keep separate records. Wing gear already carries
+// standing drag, and prone equipment never develops the standing area.
+const trials=new URLSearchParams(globalThis.location?.search);
+const windage=trials.get('windage');
+export const sectional=trials.has('sectional');
+export const riderWind=gear=>(gear==='surf'||gear==='foil')&&(windage==='body'||windage==='still')?windage:null;
 export function recordSuffix(){
-  const {gear,launch,weather:w}=getSetup();
-  if(gear==='surf'&&launch==='paddle')return '';
-  return '.'+[gear,launch,...(activeBreak().open?[w.wind,w.waves,w.period,w.angle,w.current]:[])].join('_');
+  const setup=getSetup(),{gear,launch,weather:w}=setup;
+  const key=designKey(activeDesign(gear,setup.design));
+  const responsive=jetTrial&&!activeBreak().open;
+  const paddle=gear==='surf'&&launch==='paddle';
+  const setTags=[];
+  if(trials.has('bulk')&&!activeBreak().open&&!activeBreak().shoreward)setTags.push('bulk');
+  if(gear==='surf'&&sectional)setTags.push('sectional');
+  if(riderWind(gear))setTags.push('windage-'+riderWind(gear));
+  if(paddle&&setup.sets)setTags.push(setup.varied?'sets-varied':'sets');
+  if(paddle&&setup.startOutside)setTags.push(longSetLane(activeBreak(),setup.sets)?'offshore':'outer');
+  if(paddle&&setup.startApproach)setTags.push(activeBreak().id==='mavericks'?'approach5of8':'approach');
+  if(paddle&&!key&&!setTags.length&&!responsive)return '';
+  return '.'+[gear,launch,...(responsive?['jet']:[]),...setTags,...(activeBreak().open?[w.wind,w.waves,w.period,w.angle,w.current]:[]),...(activeBreak().id==='crissy'&&w?.gateField?['gate-field']:[]),...(w?.localWind?['gust']:[]),...(activeBreak().id==='hookipa'&&w.reef?['reef-transit']:[]),...(key?[key]:[])].join('_');
 }
 
 // Directional waves in a translating current. Crissy uses a narrower
@@ -111,7 +152,7 @@ export function recordSuffix(){
 // Finite-depth dispersion over fitted transects. No tide prediction.
 // Heights, orbital motion, mesh normals and the board use the same phases.
 const spectra=new Map();
-function spectrum(weather){
+export function spectrum(weather){
   const site=activeBreak().id,gate=site==='crissy';
   const profile=transects[site]||transects.hookipa;
   if(!spectra.has(site))spectra.set(site,new WeakMap());
@@ -164,15 +205,32 @@ function spectrum(weather){
 }
 // Keep setup and the bird model's primary-swell description in JS. Only
 // stage the spectral terms when changing weather or switching between replays.
+import {presidioShelf} from './open-depth.js';
 const capacity=9; // Matches open.rs TERMS, six free plus three bound.
 const termsView=new Float64Array(wasm.memory.buffer,wasm.open_spectrum(),capacity*8);
 const sampleView=new Float64Array(wasm.memory.buffer,wasm.open_result(),12);
 const raysView=new Float64Array(wasm.memory.buffer,wasm.open_rays(),capacity*count*stride);
 new Float64Array(wasm.memory.buffer,wasm.open_bed(),20).set(shoals.flat());
-let staged,stageSite;
+new Float64Array(wasm.memory.buffer,wasm.open_presidio_shelf(),presidioShelf.length).set(presidioShelf);
+let staged,stageSite,gateKey;
+const gateTrial=new URLSearchParams(globalThis.location?.search).get('gateField')==='1';
+function enableField(w,c){
+  const key=[w.current,c.a].join('/');
+  if(key===gateKey)return true;
+  const data=new Float32Array(wasm.memory.buffer,wasm.gate_field(),gateSize);
+  gateKey=null;
+  const solve=gateSolve(c,w.current*knot,data);
+  if(!solve||!(Math.abs(solve.error)<1e-8))return false;
+  gateKey=key;
+  return true;
+}
+export function prepareBed(site,weather){
+  useReef(site.id==='hookipa'&&(weather.reef??defaultReef));
+}
 function stageSpectrum(weather){
   const site=activeBreak().id,gate=site==='crissy';
   if(staged===weather&&site===stageSite)return;
+  prepareBed(activeBreak(),weather);
   stageSite=site;
   const {start,step}=transects[site]||transects.hookipa;
   const terms=spectrum(weather);
@@ -185,7 +243,13 @@ function stageSpectrum(weather){
   }
   // Wind and opposing current make it easier for a steep crest to spill.
   const opposition=max(0,-weather.current*terms[0].x);
-  wasm.open_weather(.235-.045*min(1,weather.wind/28)-.011*opposition,gate,start,step,weather.current*knot);
+  wasm.open_weather(.235-.045*min(1,weather.wind/28)-.011*opposition,gate,start,step,weather.current*knot,site==='hookipa'&&!!transects.hookipa.spilling);
+  if(gate&&terms[5].a>0&&(weather.gateField??gateTrial))wasm.gate_enable(enableField(weather,terms[5]));
+  if(ridges[site]){
+    const {amplitude,kx,kz,channel}=ridges[site];
+    wasm.open_ridge(amplitude,kx,kz,channel?.start??0,channel?.end??0,
+      channel?.depth??0,channel?.rise??0);
+  }
   staged=weather;
 }
 export function seaHeight(x,z,t,weather){

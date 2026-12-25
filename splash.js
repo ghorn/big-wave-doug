@@ -38,6 +38,9 @@ export function makeSplash(scene,uniforms){
         water.y*=smoothstep(.36,2.67,-mv.z);
         visible=smoothstep(-.24,.23,water.z)
                 *(.06+.94*smoothstep(.45,1.59,length(view-f*ray)));
+        // The stationary seam samples the whole footprint. Preserve
+        // optical weight independently of point diameter and colour.
+        if(flux.w<0.){visible*=-flux.w;water.w=.84;}
         if(water.y*visible<=0.)gl_Position=vec4(2.,2.,2.,1.);
       }`,
     fragmentShader:droplets+sprayAir+`
