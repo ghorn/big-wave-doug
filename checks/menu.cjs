@@ -33,8 +33,8 @@ async function check(browser,width,height,touch){
       return;
     }
     assert.equal(await page.locator('.launch button[aria-controls="breaks"]').count(),1);
-    assert.equal(await page.locator('.launch button').count(),2);
-    const clipped=await page.evaluate(()=>['start','openSetup'].filter(id=>{
+    assert.equal(await page.locator('.launch button').count(),3);
+    const clipped=await page.evaluate(()=>['start','openSetup','watchStart'].filter(id=>{
       const b=document.getElementById(id),r=b.getBoundingClientRect();
       const keys=document.querySelector('.controls').getBoundingClientRect();
       return (r.left<keys.right&&r.bottom>keys.top&&r.top<keys.bottom)||b.scrollWidth>b.clientWidth||r.left<0||r.top<0||r.bottom>innerHeight||r.right>innerWidth||

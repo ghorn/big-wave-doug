@@ -435,7 +435,9 @@ export function offshore(scene){
         gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);
       }`}));
   dome.frustumCulled=false;dome.renderOrder=-10;scene.add(dome);
-  const wake=trail(scene,uniforms),fleet=windFleet(scene);
+  const visitors=new T.Group();
+  scene.add(visitors);
+  const wake=trail(visitors,uniforms),fleet=windFleet(visitors);
   const water=surface(scene,uniforms);
   function update(s,p){
     const {id}=activeBreak(),{weather:w}=s;
@@ -455,9 +457,11 @@ export function offshore(scene){
     uniforms.clockT.value=s.elapsed;uniforms.wind.value=sat(w.wind/30);
     uniforms.waveHeight.value=w.waves;uniforms.current.value=w.current*knot;
     uniforms.direction.value.set(cos(s.turn),-sin(s.turn));
-    uniforms.board.value.set(p.x,p.z);uniforms.clearance.value=s.gap||0;
+    uniforms.board.value.set(s.watch?1e4:p.x,p.z);uniforms.clearance.value=s.gap||0;
     uniforms.wing.value=Number(!!s.wing);
-    water(s,p);wake(s,p);fleet(s,site,uniforms.hour.value);
+    water(s,p);
+    visitors.visible=!s.watch;
+    if(!s.watch){wake(s,p);fleet(s,site,uniforms.hour.value)}
   }
   return {update};
 }

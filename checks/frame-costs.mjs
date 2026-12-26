@@ -44,31 +44,57 @@ cost.finish();
 assert.equal(cost.read(),null);
 assert.equal(cost.enter(water),-1);
 
-const make=()=>({textContent:'—',hidden:true,setAttribute(){}});
+const make=()=>({
+  textContent:'—',hidden:true,attributes:new Map(),
+  setAttribute(name,value){this.attributes.set(name,value);}
+});
 const labels=new Map(['#fpsValue','#fpsRange','#fpsCpuTotal','#fpsCpu-simulation',
   '#fpsCpu-water','#fpsCpu-spray','#fpsCpu-submit','#fpsCpu-other',
-  'canvas'].map(id=>[id,make()]));
+  '#fpsDetails','#fpsDetailsToggle','canvas'].map(id=>[id,make()]));
 labels.get('canvas').getContext=()=>null;
-const panel={hidden:true,querySelector:id=>labels.get(id)};
+const view={matchMedia:()=>({matches:false}),addEventListener(){},removeEventListener(){}};
+const main={ownerDocument:{defaultView:view},querySelectorAll:()=>[]};
+const panel={hidden:true,offsetWidth:0,closest:()=>main,querySelector:id=>labels.get(id)};
+const previousObserver=globalThis.ResizeObserver;
+const observed=new Set();
+globalThis.ResizeObserver=class{
+  observe(element){observed.add(element);}
+  disconnect(){observed.clear();}
+};
 let renders=0;
 const renderer={render(){renders++;return this;}};
 const original=renderer.render;
-const meter=fpsMeter(panel,make(),new URLSearchParams('fps=0'),renderer);
-assert.equal(renderer.render,original);
-assert.equal(meter.enabled,false);
-meter.toggle();
-assert(meter.enabled&&renderer.render!==original);
-const cpu=meter.frame(100,true);
-assert.equal(panel.hidden,false);
-assert.equal(renderer.render(),renderer);
-assert.equal(renders,1);
-cpu.finish();
-meter.frame(220,true).finish();
-assert.match(labels.get('#fpsCpuTotal').textContent,/^\d+\.\d$/);
-meter.frame(720,false);
-assert.equal(panel.hidden,true);
-assert.equal(labels.get('#fpsCpuTotal').textContent,'—');
-assert.equal(labels.get('#fpsCpu-submit').textContent,'—');
-meter.toggle();
-assert.equal(renderer.render,original);
+try{
+  const meter=fpsMeter(panel,make(),new URLSearchParams('fps=0'),renderer);
+  assert.equal(renderer.render,original);
+  assert.equal(meter.enabled,false);
+  meter.toggle();
+  assert(meter.enabled&&renderer.render!==original);
+  const cpu=meter.frame(100,true);
+  assert.equal(panel.hidden,false);
+  assert(observed.has(panel));
+  const details=labels.get('#fpsDetails'),disclosure=labels.get('#fpsDetailsToggle');
+  assert(details.hidden);
+  disclosure.onclick({detail:0});
+  assert.equal(details.hidden,false);
+  assert.equal(disclosure.attributes.get('aria-expanded'),'true');
+  disclosure.onclick({detail:0});
+  assert(details.hidden);
+  assert.equal(disclosure.attributes.get('aria-expanded'),'false');
+  assert.equal(renderer.render(),renderer);
+  assert.equal(renders,1);
+  cpu.finish();
+  meter.frame(220,true).finish();
+  assert.match(labels.get('#fpsCpuTotal').textContent,/^\d+\.\d$/);
+  meter.frame(720,false);
+  assert.equal(panel.hidden,true);
+  assert.equal(observed.size,0);
+  assert.equal(labels.get('#fpsCpuTotal').textContent,'—');
+  assert.equal(labels.get('#fpsCpu-submit').textContent,'—');
+  meter.toggle();
+  assert.equal(renderer.render,original);
+}finally{
+  if(previousObserver===undefined)delete globalThis.ResizeObserver;
+  else globalThis.ResizeObserver=previousObserver;
+}
 console.log('Exclusive CPU phases, nested render, frame averages, pause and opt-out passed.');

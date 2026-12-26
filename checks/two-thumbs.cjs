@@ -46,7 +46,7 @@ async function run(browser){
      const gps=document.getElementById('gps');
      for(const expanded of [false,true]){
        if((gps.getAttribute('aria-expanded')==='true')!==expanded)gps.click();
-       const items=['#fpsMeter','#flowKey','#wingPad','.stats','#readout','#speedTarget','.windDial','.windReading','#lieDown','#powerGauge','nav','#gps','#bearing','#stance','#stick','#warning'];
+       const items=['#fpsMeter','#flowKey','#wingPad','#foilAltitude','.stats','#readout','#speedTarget','.windDial','.windReading','#lieDown','#powerGauge','nav','#gps','#bearing','#stance','#stick','#warning'];
        for(const [i,id] of items.entries()){
          const a=rect(id);
          if(!a.width)continue;
@@ -63,10 +63,13 @@ async function run(browser){
        }
      }
      gps.click();
-     // Protect a clear middle band. With the wind strip beside Flag, the old
-     // one-sided ceiling on the bottom of that strip would reject it off-center.
+     // The old top strip had to stay above the rider. A vertical stack must
+     // leave the entire central third clear, including on short displays.
      const hull=rect('.ridePanel');
-     if(!debug&&hull.bottom>innerHeight*(innerHeight>=375?.34:.46))bad.push('stats cover wing');
+     const above=hull.bottom<=innerHeight*(innerHeight>=375?.34:.46);
+     if(!above&&hull.right>innerWidth/3)bad.push('stats cover wing');
+     const height=rect('#foilAltitude');
+     if(!height.width||height.right>innerWidth/3)bad.push('missing or intrusive foil altitude');
 
      if(!rect('#powerGauge canvas').width&&!rect('.powerSummary').width)bad.push('unreadable graph');
      for(const id of ['#rideSetup','#lieDown','#powerGauge']){

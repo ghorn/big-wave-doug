@@ -1,0 +1,33 @@
+.startModes{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:10px;grid-column:1/-1}
+.startModes #start{grid-column:auto}
+.startModes #start kbd{display:none}
+#watchStart{border:1.5px solid #8ee4e8;background:#05263fd9;color:#d5ffff;border-radius:50px;font-weight:800;box-shadow:0 4px 0 #033445}
+#watchStart:hover{background:#11445b}
+body:not([data-mode=watch]) #watch,body[data-mode=watch] main>:not(#watch,#scene,dialog,#loading,#fpsMeter){display:none!important}
+body[data-mode=watch] #scene{cursor:grab;touch-action:none}
+body[data-mode=watch] #scene:active{cursor:grabbing}
+#watch{--left:max(14px,env(safe-area-inset-left));--right:max(14px,env(safe-area-inset-right));--top:max(14px,env(safe-area-inset-top));font-size:15px;font-weight:700}
+#watchExit,.watchLens,.watchBar{position:fixed;display:flex;align-items:center;background:#052139ac;border:1px solid #c4f5ff55;backdrop-filter:blur(9px);border-radius:32px;box-shadow:0 3px 16px #00172c27}
+#watch button{height:44px;padding:0 14px;font-weight:700;border-radius:24px}
+#watch button:hover{background-color:#24506acc}
+#watch svg{width:21px;height:21px}
+#watchExit{left:var(--left);top:var(--top);gap:5px;max-width:calc(100vw - var(--left) - var(--right) - 229px)}
+#watchExit svg{flex:none}
+#watchPlace{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.watchLens{top:var(--top);right:var(--right);padding:3px}
+#watch .watchLens button{height:38px}
+#watch .watchLens button[aria-pressed=true]{background:#adf4ec;color:#07354a}
+.watchBar{left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(500px,calc(100vw - var(--left) - var(--right)));padding:0 3px}
+#watchPause{color:#ffca62}
+#watchTime{width:0;min-width:36px;flex:1;margin:0;height:40px;cursor:pointer;touch-action:none;accent-color:#a4f5f1}
+#watchClock{min-width:65px;text-align:right;font-variant-numeric:tabular-nums;font-size:14px}
+#watch #watchSpeed{min-width:64px;justify-content:center;padding:0 5px;color:#abfffa}
+#watch #watchRestart,#watch #watchReset{width:43px;padding:0}
+@media(max-height:520px),(max-width:560px){
+  #watchStart{font-size:15px;gap:6px}
+  #watchStart svg{width:19px;height:19px}
+  #watch{font-size:13px;--top:max(7px,env(safe-area-inset-top))}
+  #watch button{padding:0 9px}
+  #watchExit{max-width:calc(100vw - var(--left) - var(--right) - 185px)}
+  .watchBar{bottom:max(8px,env(safe-area-inset-bottom));width:min(372px,calc(100vw - var(--left) - var(--right)))}
+}

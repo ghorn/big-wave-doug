@@ -1,0 +1,89 @@
+#fpsMeter{
+  --fps-right:var(--rs,4vw);
+  position:fixed;
+  top:var(--fps-y,calc(var(--ts,4vh) + 50px));
+  left:var(--fps-x,auto);
+  right:var(--fps-right);
+  bottom:auto;
+  z-index:4;
+  display:block;
+  width:116px;
+  padding:0;
+  border:1px solid #b6eaf145;
+  border-radius:10px;
+  background:var(--hud-bg,rgba(2,26,45,.42));
+  box-shadow:0 1px 5px #0313233b;
+  text-shadow:0 1px 2px #021325;
+  line-height:1.1;
+}
+body[data-mode=ready] #fpsMeter{top:var(--fps-y,calc(var(--ts,4vh) + 50px))}
+#fpsMeter:has(#fpsDetailsToggle[aria-expanded=true]){width:164px}
+#fpsDetailsToggle{
+  display:grid;
+  grid-template-columns:max-content minmax(0,1fr) 8px;
+  width:100%;
+  min-height:35px;
+  gap:5px;
+  padding:3px 5px;
+  text-align:left;
+  border-radius:inherit;
+  pointer-events:auto;
+  touch-action:manipulation;
+}
+#fpsDetailsToggle:focus-visible{outline:2px solid #9af7ed;outline-offset:2px}
+#fpsDetailsToggle .fpsHead{display:grid;align-items:center;gap:0;font-size:9px}
+#fpsDetailsToggle #fpsValue{font-size:16px}
+#fpsDetailsToggle #fpsRange{min-height:9px;font-size:8px;color:#d3f2f4}
+#fpsDetailsToggle .fpsHistory{grid-template-columns:minmax(0,1fr);height:23px;margin:0}
+#fpsDetailsToggle .fpsTicks{display:none}
+#fpsDetailsToggle .fpsCaret{width:8px;height:9px;stroke-width:1.3}
+#fpsDetailsToggle[aria-expanded=true] .fpsHistory{
+  grid-template-columns:17px minmax(0,1fr);
+  height:30px;
+}
+#fpsDetailsToggle[aria-expanded=true] .fpsTicks{display:flex}
+#fpsDetailsToggle[aria-expanded=true] .fpsCaret{transform:rotate(180deg)}
+#fpsDetails{
+  grid-column:1/-1;
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:2px 6px;
+  margin:0;
+  padding:4px 0 2px;
+  font-size:9px;
+}
+#fpsDetails .fpsCosts{display:contents}
+#fpsDetails :is(.fpsCpuTotal,.fpsCosts>span){
+  display:flex;
+  justify-content:space-between;
+  gap:2px;
+  white-space:nowrap;
+}
+#fpsDetails .fpsCosts>span>span:last-child{color:white}
+@media(pointer:coarse){
+  #fpsDetailsToggle{min-height:42px}
+}
+@media(pointer:coarse) and (orientation:landscape) and (max-height:350px){
+  #fpsMeter:has(#fpsDetailsToggle[aria-expanded=true]){width:155px}
+  #fpsDetailsToggle[aria-expanded=true]{row-gap:1px;padding-block:2px}
+  #fpsDetailsToggle[aria-expanded=true] .fpsHead{display:flex;gap:4px}
+  #fpsDetailsToggle[aria-expanded=true] .fpsHistory{height:23px}
+  #fpsDetails{padding-block:2px 1px;line-height:1;row-gap:1px}
+}
+
+@media (pointer: coarse) and (orientation: landscape) and (max-width: 620px) and (max-height: 300px) {
+  #fpsMeter:has(#fpsDetailsToggle[aria-expanded=true]) { width: 108px; }
+  #fpsDetailsToggle[aria-expanded=true] { column-gap: 3px; }
+  #fpsDetailsToggle[aria-expanded=true] .fpsHistory { height: 17px; grid-template-columns: 13px minmax(0, 1fr); }
+  #fpsDetailsToggle[aria-expanded=true] .fpsTicks { font-size: 6px; }
+  #fpsDetailsToggle[aria-expanded=true] .fpsHead { align-items: baseline; gap: 2px; }
+  #fpsDetailsToggle[aria-expanded=true] #fpsValue { font-size: 12px; }
+  #fpsDetailsToggle[aria-expanded=true] #fpsRange { font-size: 7px; }
+  #fpsMeter #fpsDetails { font-size: 8px; gap: 1px 3px; padding-block: 2px 0; }
+  #fpsMeter #fpsDetails :is(.fpsCpuTotal,.fpsCosts>span) { gap: 1px; }
+  #fpsDetails .fpsCosts > span:is(:nth-child(1), :nth-child(4)) > span:first-child {
+    font-size: 0;
+  }
+  #fpsDetails .fpsCosts > span:nth-child(1) > span:first-child::after { content: 'Sim'; font-size: 8px; }
+  #fpsDetails .fpsCosts > span:nth-child(4) > span:first-child::after { content: 'Render'; font-size: 8px; }
+}

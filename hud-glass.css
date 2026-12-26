@@ -1,0 +1,72 @@
+/* Apply only to instrument backplates. Labels and inputs stay opaque. */
+#flowOptions .hudOptions{display:flex;gap:4px;grid-column:1/-1}
+#flowOptions .hudOptions button{flex:1 1 auto;justify-content:center;min-width:0;white-space:nowrap}
+#flowOptions #hudGlass:before{display:none}
+#flowOptions #hudGlass{color:#c2faf8;font-variant-numeric:tabular-nums}
+@media(pointer:coarse){
+  #flowOptions #hudGlass{min-height:36px}
+  #flowOptions:has(#twoThumbs:not([hidden])) .hudOptions button{padding-inline:3px}
+}
+@media(max-width:660px),(max-height:350px){
+  #flowOptions .hudOptions #twoThumbs{font-size:0;gap:3px}
+  #flowOptions .hudOptions #twoThumbs:after{content:'Two thumbs';font-size:11px}
+}
+body[data-mode=play] :is(#bearing,#gps,#forcePolars,#flowKey,#phase,#speedTarget,nav button):not([aria-pressed=true]):not(:active){
+  background-color:var(--hud-bg);
+  text-shadow:0 1px 3px #00101f,0 0 5px #021e34cc;
+}
+body[data-mode=play] .ridePanel{font-variant-numeric:tabular-nums;text-shadow:0 1px 3px #00101f,0 0 5px #021e34cc}
+body[data-mode=play] .ridePanel:has(#foilAltitude:not([hidden])){--foil-altitude-slot:38px}
+@media (pointer:fine),(orientation:portrait){
+  body[data-mode=play] .ridePanel:has(#foilAltitude:not([hidden])){left:max(4vw,calc(8px + var(--foil-altitude-slot)))}
+  body[data-mode=play] .ridePanel :is(.stats,#trimPanel){background:var(--hud-bg)}
+}
+@media(pointer:coarse) and (orientation:landscape){
+  body[data-mode=play] .controls :is(#stick,#wingPad,#stance):not(:active):not(.pressed){
+    background:var(--hud-bg);text-shadow:0 1px 3px #00101f,0 0 5px #021e34cc;
+  }
+  body[data-mode=play] .ridePanel :is(#phase,#speedTarget){background:transparent}
+}
+/* Nearest hull gap up to the breach point, then a magnified draft band.
+   No blur, filters or transform on .ridePanel, whose buttons can dock
+   independently on the screen. */
+#foilAltitude{
+  position:absolute;right:calc(100% + 4px);top:0;width:34px;
+  height:clamp(145px,28vh,240px);display:flex;flex-direction:column;align-items:center;
+  gap:6px;padding:6px 0 5px;pointer-events:none;
+  color:white;background:var(--hud-bg);border:1px solid #b0eef14f;border-radius:10px;
+  font-weight:750;line-height:1;text-align:center;font-size:9px;
+}
+#foilAltitude .breachLabel{color:#ffdc94}
+#foilAltitude.breaching .breachLabel{color:#fff}
+#foilAltitude.breaching{border-color:#ff946b;background:linear-gradient(#a33316db,transparent 30%),var(--hud-bg)}
+.altitudeScale{position:relative;flex:1;width:6px;margin:2px 0 4px;border-radius:4px;
+  background:linear-gradient(to top,#4099e0 0%,#b1e0ff 22%,#70fff1 22%,#68ded5 85%,#ffbe50 100%);
+  box-shadow:0 0 0 1px #02183170;
+}
+.altitudeScale:before,.altitudeScale:after{
+  position:absolute;content:'';left:-6px;right:-6px;height:2px;bottom:22%;background:#e4ffff;border-radius:3px;
+}
+.altitudeScale:after{bottom:100%;background:#ffc665}
+.altitudeScale span{position:absolute;bottom:calc(22% + 5px);left:-13px;width:32px;text-shadow:0 1px 2px #062533,0 0 4px #001428,0 0 3px #001428}
+.altitudeScale i{
+  position:absolute;left:-10px;width:26px;bottom:var(--board-height,22%);height:6px;
+  transform:translateY(50%);border:1px solid #041e30;background:#fff;
+  border-radius:2px 2px 7px 7px;box-shadow:0 1px 3px #011729c4;z-index:1;
+}
+#foilAltitude.offline :is(i,small){display:none}
+#foilAltitude.breaching i{background:#ff9b65}
+#foilAltitude strong{display:grid;font-size:14px;gap:1px}
+#foilAltitude small{font-size:9px;font-weight:650}
+@media(pointer:coarse) and (orientation:landscape){
+  #foilAltitude{height:min(216px,calc(100dvh - var(--ts) - var(--bs) - var(--action) - 12px))}
+}
+@media(max-height:335px){
+  #foilAltitude{padding-block:4px;gap:4px}
+  #foilAltitude strong{font-size:12px}
+}
+@media(pointer:fine) and (max-width:650px){
+  body[data-mode=play]:has(#foilAltitude:not([hidden])) #forcePolars {
+    width:clamp(130px,calc(97vw - 324px),180px);
+  }
+}

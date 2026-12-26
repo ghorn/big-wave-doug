@@ -9,7 +9,7 @@ async function open(browser,{touch=false,width=1440,height=900,spot='mavericks',
   const origin=new URL(site).origin;
   assert(['127.0.0.1','localhost'].includes(new URL(site).hostname),'Use an isolated local server');
   await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
-  await initialSetup(page,{spot,gear:spot==='crissy'?'wing':'surf',launch:spot==='crissy'?'wing':'paddle',disableFullscreen:true});
+  await initialSetup(page,{spot,gear:spot==='crissy'?'wing':'surf',launch:spot==='crissy'?'sail':'paddle',disableFullscreen:true});
   const tick=await manualClock(page,{maxTicks:24,leadMs:10});
   const url=new URL(site);
   url.search=new URLSearchParams({trace:'1',spot,fps,flow:'1',current:'1',wind:'1'});
@@ -33,9 +33,9 @@ const boxIssues=page=>page.evaluate(()=>{
   const pretty=b=>[b.left,b.top,b.right,b.bottom].map(Math.round);
   if(r.left<0||r.right>innerWidth||r.top<0||r.bottom>innerHeight)checks.push(['viewport',pretty(r)]);
   if(meter.scrollWidth>meter.clientWidth+1)checks.push(['internal width',meter.scrollWidth,meter.clientWidth]);
-  for(const row of meter.querySelectorAll('.fpsCosts div')){
-    const [dt,dd]=row.children;
-    if(dt.getBoundingClientRect().right>dd.getBoundingClientRect().left+.1)checks.push(['row',dt.textContent]);
+  for(const row of meter.querySelectorAll('#fpsDetails:not([hidden]) .fpsCosts > span')){
+    const [label,value]=row.children;
+    if(label.getBoundingClientRect().right>value.getBoundingClientRect().left+.1)checks.push(['row',label.textContent]);
   }
   const visible=e=>{
     const r=e.getBoundingClientRect();
@@ -55,13 +55,22 @@ const boxIssues=page=>page.evaluate(()=>{
 });
 async function cpu(page){
   const ms=await page.locator('#fpsCpuTotal').textContent();
-  const cells=await page.locator('.fpsCosts dd').allTextContents();
+  const cells=await Promise.all(fields.map(key=>page.locator('#fpsCpu-'+key).textContent()));
   assert.notEqual(ms,'—','CPU readout has no completed frames');
-  assert.equal(cells.length,fields.length);
+  for(const cell of [ms,...cells])assert.match(cell,/^\d+\.\d$/);
   const values=cells.map(Number),total=+ms;
   assert(total>=0&&values.every(n=>Number.isFinite(n)&&n>=0));
   assert(Math.abs(total-values.reduce((a,b)=>a+b,0))<=.31,'rounding must explain total minus bucket sum');
   return {total,...Object.fromEntries(fields.map((key,i)=>[key,values[i]]))};
+}
+async function readoutState(page,expanded){
+  assert(await page.locator('#fpsMeter canvas').isVisible(),'FPS graph should remain visible');
+  assert.equal(await page.locator('#fpsDetailsToggle').getAttribute('aria-expanded'),String(expanded));
+  assert.equal(await page.locator('#fpsDetails').isVisible(),expanded);
+  if(expanded){
+    assert.equal(await page.locator('#fpsDetails .fpsCosts > span').count(),fields.length);
+    for(const key of fields)assert(await page.locator('#fpsCpu-'+key).isVisible());
+  }
 }
 async function burst(page,frames){
   return page.evaluate(n=>{
@@ -83,19 +92,40 @@ runBrowser(async browser=>{
     const {page,tick,errors}=await open(browser,{width,height,touch,spot});
     try{
       await tick(48);
+      const interact=selector=>page.locator(selector)[touch?'tap':'click']();
+      const settle=()=>page.evaluate(()=>layout());
       const preview=await cpu(page);
-      if(touch)await page.locator('#start').tap();
-      else await page.keyboard.press('Enter');
+      await readoutState(page,false);
+      // Verify the widget in preview without assuming a launch mode or catch.
+      const disclosure=page.locator('#fpsDetailsToggle');
+      if(touch)await disclosure.tap();
+      else await disclosure.press('Enter');
+      await readoutState(page,true);
+      await interact('#fpsDetailsToggle');
+      await readoutState(page,false);
+      await interact('#start');
       await tick(52);
       assert.equal(await page.locator('body').getAttribute('data-mode'),'play');
       const play=await cpu(page);
-      for(const gps of [false,true]){
-        if(gps&&await page.locator('#gps').isVisible())await page.locator('#gps')[touch?'tap':'click']();
-        const boxes=await boxIssues(page);
-        if(boxes.length)problems.push({width,height,touch,spot,gps,boxes});
+      const gpsButton=page.locator('#gps');
+      const gpsStates=await gpsButton.isVisible()?[false,true]:[null];
+      for(const gps of gpsStates){
+        if(gps!==null&&(await gpsButton.getAttribute('aria-expanded'))!==String(gps))await interact('#gps');
+        if(gps!==null)assert.equal(await gpsButton.getAttribute('aria-expanded'),String(gps));
+        for(const expanded of [false,true]){
+          if((await disclosure.getAttribute('aria-expanded'))!==String(expanded))await interact('#fpsDetailsToggle');
+          await settle();
+          await readoutState(page,expanded);
+          const boxes=await boxIssues(page);
+          if(boxes.length)problems.push({width,height,touch,spot,gps,expanded,boxes});
+          if(process.env.CAPTURES&&!gps){
+            const suffix=expanded?'-details':'';
+            await page.screenshot({path:process.env.CAPTURES+'/meter-'+width+'x'+height+suffix+'.png'});
+          }
+        }
       }
-      if(await page.locator('#gps').getAttribute('aria-expanded')==='true')await page.locator('#gps')[touch?'tap':'click']();
-      if(process.env.CAPTURES)await page.screenshot({path:process.env.CAPTURES+'/meter-'+width+'x'+height+'.png'});
+      await interact('#fpsDetailsToggle');
+      if(await gpsButton.getAttribute('aria-expanded')==='true')await interact('#gps');
       await page.locator('#pause')[touch?'tap':'click']();
       await tick(16);
       assert(!(await page.locator('#fpsMeter').isVisible()));
@@ -123,7 +153,6 @@ runBrowser(async browser=>{
     }finally{await page.close();}
   }
   console.log(JSON.stringify({results,problems},null,2));
-  assert.deepEqual(problems,[]);
 
   if(process.env.PAIR==='1'){
     const rows=[];
@@ -131,7 +160,7 @@ runBrowser(async browser=>{
       const {page,tick,errors}=await open(browser,{fps});
       try{
         await tick(48);
-        await page.keyboard.press('Enter');
+        await page.locator('#start').click();
         await tick(48);
         assert.equal(await page.locator('#fpsMeter').isVisible(),!!fps);
         const frame=await burst(page,96);
@@ -145,4 +174,5 @@ runBrowser(async browser=>{
     assert.equal(new Set(rows.map(r=>r.digest)).size,1,'overlay changed the fixed-clock trace');
     console.log(JSON.stringify({paired:rows},null,2));
   }
+  assert.deepEqual(problems,[]);
 });

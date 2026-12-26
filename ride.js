@@ -504,6 +504,7 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
   const rising=s.kick&&!s.backside;
   const previousV=s.float&&!s.forecast?s.velocity.clone():null;
   s.jetImpulse=s.jetWet=s.jetLoss=0;
+  if(rising&&s.foil)s.foilTipCover=null;
   const q=rising?riseFree(s,dt):heaveMove(s,dt,pumpRate);
   if(previousV)steadyDrink(s,dt,previousV);
   if(s.wing){updateWind(s,s.elapsed+dt);featherWing(s,dt)}

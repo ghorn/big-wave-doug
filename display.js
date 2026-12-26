@@ -174,8 +174,10 @@ export function display(canvas) {
     windField.draw(s,p);
     currentField.draw(s,p);
   }
-  const lineup=traffic(surfGroup,sea.mesh);
-  const adjacent=adjacentRides(surfGroup,new URLSearchParams(location.search).get('lineupRides'),sea.waterAt,()=>canvas.height);
+  const visitors=new T.Group();
+  surfGroup.add(visitors);
+  const lineup=traffic(visitors,sea.mesh);
+  const adjacent=adjacentRides(visitors,new URLSearchParams(location.search).get('lineupRides'),sea.waterAt,()=>canvas.height);
   const impactSpray=contactSpray(surfGroup);
   const spray=makeSpraySystem(surfGroup,sea.uniforms),birds=seabirds(surfGroup);
   const gear=gearArt(scene,sea.mesh),windTracers=breeze(scene);
@@ -204,6 +206,7 @@ export function display(canvas) {
     const {submerged}=doug.rig, depth=s.sink||0;
     submerged.visible=!s.body&&depth>0&&!!hull;
     submerged.material.uniforms.draft.value=depth;
+    visitors.visible=!s.watch;
     windTracers(s,p,hull);
     bayGroup.visible=s.open;surfGroup.visible=!s.open;
     if(s.open){
@@ -214,7 +217,7 @@ export function display(canvas) {
       end('water.open',start);
       cpu?.enter(cpuPhase.other);
       flock.update(s);
-      if(!hull){gear.hide(s);updateFlow(s,p)}
+      if(!hull&&!s.watch){gear.hide(s);updateFlow(s,p)}
       return;
     }
     cpu?.enter(cpuPhase.water);
@@ -227,17 +230,35 @@ export function display(canvas) {
     end('spray.update',sprayStart);
     cpu?.enter(cpuPhase.other);
     birds(s);
-    if(!hull){gear.hide(s);lineup(s,p,camera,canvas.height);adjacent?.(s,p,camera);updateFlow(s,p)}
+    if(!hull&&!s.watch){gear.hide(s);lineup(s,p,camera,canvas.height);adjacent?.(s,p,camera);updateFlow(s,p)}
+  }
+  // No synthetic release, rider proxy, line-up, or rider-clearance
+  // camera. Keep the ordinary water, lighting and depth passes.
+  const absent=new T.Vector3(0,-2000,0),origin=new T.Vector3();
+  function observe(s,aim,cpu){
+    orient(s);
+    doug.group.visible=false;
+    gear.hide(null);
+    aim();
+    camera.updateMatrixWorld();
+    ocean(s,s.open?origin:absent,null,cpu);
+    if(!s.open)sea.prepareDepth(camera);
+    cpu?.enter(cpuPhase.submit);
+    renderer.render(scene,camera);
   }
   const transmit=transmissionView(renderer,scene,sea);
   const deck=new T.Vector3();
   const clear=clearSight(camera,wasm.sea_boom);
   const follow=ridingCamera(camera,sea.waterAt);
-  function draw(s,mode,dt,title=null,cpu) {
+  function orient(s){
     // Convert the wave-local view to shore coordinates once. This
     // also covers spray, the loose board and the underwater camera.
     const direction=s.handedness<0?'scaleX(-1)':'';
     if(canvas.style.transform!==direction)canvas.style.transform=direction;
+  }
+  function draw(s,mode,dt,title=null,cpu) {
+    orient(s);
+    doug.group.visible=true;
     if(doug.group.parent!==scene)scene.add(doug.group);
     if(!s.open){
       cpu?.enter(cpuPhase.water);
@@ -269,5 +290,5 @@ export function display(canvas) {
     renderer.render(scene,camera);
     end('three.submit',submit);
   }
-  return {draw,resize,setFlowVisible:waterField.show,setWindVisible:windField.show,setCurrentVisible:currentField.show,transmit,scene,reef,camera,get doug(){return doug},renderer,ocean,select};
+  return {draw,observe,resize,setFlowVisible:waterField.show,setWindVisible:windField.show,setCurrentVisible:currentField.show,transmit,scene,reef,camera,get doug(){return doug},renderer,ocean,select};
 }

@@ -52,7 +52,7 @@ function wingCamera(camera,waterAt){
     const ahead=profile?.46:reverse?-.66:range*.59;
     const y=s.open?vertical(p.y,dt,cut):p.y;
     const eye=camera.position;
-    eye.set(-range*Math.cos(bearing),range*(profile?.087:wide?.275:reverse?.093:.172),range*Math.sin(bearing));
+    eye.set(-range*Math.cos(bearing),range*(profile?.065:wide?.16:reverse?.067:.095),range*Math.sin(bearing));
     look.set(ahead*Math.cos(course),profile||reverse?.95:range*.14,-ahead*Math.sin(course));
     if(!s.open){
       // Rotate the boom up the face when descending. Fade back to a
@@ -105,7 +105,7 @@ function swellCamera(camera){
     const range=((s.wing?10:8.6)+s.weather.waves*.94)*(1+.34*portrait);
     const x=range*Math.cos(az),z=range*Math.sin(az);
     const y=height(p.y,dt,cut),target=y+(s.wing?1.08:.72);
-    const base=y+range*.19+.46*s.weather.waves;
+    const base=y+(s.foil?range*.105+.20*s.weather.waves:range*.19+.46*s.weather.waves);
     // Keep a sightline down to the deck when a second crest passes
     // between lens and rider. Release the boom gradually as it passes.
     let floor=base;
@@ -160,7 +160,7 @@ export function ridingCamera(camera,waterAt){
         // Sight along the foil board instead of down through its deck.
         // Use the same boom afloat or flying, with no switch at takeoff.
         const eye=camera.position;
-        const raised=y+range*(mode===0?.15:mode===1?.098:.085);
+        const raised=y+range*(mode===0?.105:mode===1?.070:.065);
         // A crest between us and the board needs a steeper sightline.
         // Project its height back up the ray to the lens. The clearance
         // allowance tapers down to zero at the board, not at the eye.
@@ -443,6 +443,23 @@ export function ridingCamera(camera,waterAt){
           *smooth((2.75-s.a)/.43)*smooth((14-s.pocket)/4)*s.developed,dt,cut);
       camera.position.lerp(aim,.46*tight);
       camera.fov+=tight*17;
+    }
+    if(s.foil&&s.stage!=='preview'&&!aerial&&!s.kick&&!s.backside){
+      // Drop toward mast height on an open face. Keep the tube framing
+      // and waterline camera's existing clearance solve below.
+      const room=smooth((1.22-s.a)/.94)*(1-Math.max(clearance,tube))*s.stand;
+      const eye=camera.position,regular=eye.y;
+      let requested=regular-room*(wide?.78:waterline?.12:.38);
+      if(!waterline&&waterAt&&requested<regular){
+        // Refuse extra lowering when it would hide the deck behind the
+        // lower sheet. The rendered-lip probe still runs after framing.
+        for(let i=2;i<=10;i++){
+          const u=i/10,h=waterAt(eye.x*u,mix(p.z,eye.z,u));
+          if(Number.isFinite(h))requested=Math.max(requested,p.y+(h-p.y)/u+.24);
+        }
+      }
+      eye.y=Math.min(regular,requested);
+      aim.y-=.42*(regular-eye.y);
     }
     if(wide&&s.tow&&!s.open&&!s.shoreward){
       const strength=s.rope?1:1-smooth((s.elapsed-s.releasedAt)/.95);

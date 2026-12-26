@@ -40,7 +40,7 @@ async function run(browser){
      const gps=document.getElementById('gps');
      for(const expanded of [false,true]){
        if((gps.getAttribute('aria-expanded')==='true')!==expanded)gps.click();
-       const items=['.stats','#readout','#speedTarget','.windDial','.windReading','#lieDown','#powerGauge','nav','#gps','#bearing','#stance','#stick','#warning'];
+       const items=['#foilAltitude','.stats','#readout','#speedTarget','.windDial','.windReading','#lieDown','#powerGauge','nav','#gps','#bearing','#stance','#stick','#warning'];
        for(const [i,id] of items.entries()){
          const a=rect(id);
          if(!a.width)continue;
@@ -57,12 +57,17 @@ async function run(browser){
        }
      }
      gps.click();
-     // Protect a clear middle band. With the wind strip beside Flag, the old
-     // one-sided ceiling on the bottom of that strip would reject it off-center.
-     const hull=rect('.ridePanel'),wind=rect('#trimPanel');
-     if(hull.bottom>innerHeight*(innerHeight>=375?.34:.46))bad.push('stats cover wing');
-     if(wind.top<innerHeight*.72||wind.left<rect('#stance').right+5||
-       wind.right>rect('#stick').left-5)bad.push('wind strip outside thumb gap');
+     // A vertical stack can extend down the left edge. The horizontal strip
+     // must still lie above the rider, or in the gap between the thumb pads.
+     const hull=rect('.ridePanel'),wind=rect('#trimPanel'),height=rect('#foilAltitude');
+     const above=hull.bottom<=innerHeight*(innerHeight>=375?.34:.46);
+     if(!above&&hull.right>innerWidth/3)bad.push('stats cover wing');
+     if(!height.width||height.right>innerWidth/3)bad.push('missing or intrusive foil altitude');
+     const inGap=wind.top>=innerHeight*.72&&wind.left>=rect('#stance').right+5&&
+       wind.right<=rect('#stick').left-5;
+     const side=wind.right<=innerWidth*.425;
+     const upperLeft=wind.bottom<=innerHeight*.44&&wind.right<=innerWidth*.46;
+     if(!inGap&&!side&&!upperLeft)bad.push('wind overlaps rider corridor');
      if(rect('#powerGauge canvas').width<100)bad.push('unreadable graph');
      for(const id of ['#rideSetup','#lieDown','#powerGauge']){
        if(rect(id).height<(id==='#rideSetup'?30:40))bad.push(id+' tap height');

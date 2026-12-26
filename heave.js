@@ -380,6 +380,7 @@ function integrate(s,start,dt,sampleFeet,pump,press,monitor=true){
       s.foilPitch=s.foilAttitude-e.slope;
       // Commit from the previously accepted value. The midpoint estimate
       // was used only for force and trim sampling.
+      s.foilTipCover=e.foilAir.tip;
       s.ventilation=wasm.foil_air_step(e.foilAir.tip,e.foilAir.forward,air,dt);
       s.foilForward=e.forward;s.foilStall=e.stall;
       s.foilSections=e.sections;s.leeway=e.leeway;
@@ -434,6 +435,7 @@ function integrate(s,start,dt,sampleFeet,pump,press,monitor=true){
   return next;
 }
 export function move(s,dt,initialLegRate=null){
+  if(s.foil)s.foilTipCover=null;
   let q={x:s.travel,a:s.a,t:s.elapsed-(s.lead||0),vx:s.vx,va:s.va,turn:s.turn,angular:s.angular};
   if(s.open)q.weather=s.weather;
   s.peakDemand=0;s.minDemand=null;

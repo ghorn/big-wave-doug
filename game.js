@@ -6,6 +6,7 @@ import {localAir,hasLocalWind} from './local-wind.js';
 import {fixedStep} from './clock.js';
 import {rideTape} from './replay.js';
 import {replayPanel} from './review.js';
+import {drawFoilHeight} from './foil-altitude.js';
 import {readSetting,writeSetting} from './storage.js';
 import {lbf} from './force-sample.js';
 import {polarPanel} from './polar-panel.js';
@@ -19,6 +20,7 @@ import {releaseTow} from './equipment.js';
 import {locals,riderIndex} from './lineup.js';
 import {assistedRail,softRail} from './steering.js';
 import {sheetPages,takeoffHelp} from './sheet-pages.js';
+import {watchWaves} from './watch.js';
 import {titleCamera} from './title-camera.js';
 import {display} from './display.js';
 import {makePilotRide,autopilot,shouldReset} from './pilot.js';
@@ -61,6 +63,21 @@ const gps=makeGPS(),inputs=new Map();
 let stanceTaps=0,stanceTicks=0,pendingKick=false,pendingBrake=false;
 const touchControls=matchMedia('(pointer: coarse)');
 const handOnWing=()=>s.wing&&s.wantStand&&!s.driver;
+const glassButton=$('hudGlass');
+const glassLevels=[40,20,65,85];
+let glassIndex=Math.max(0,glassLevels.indexOf(Number(readSetting('doug.hudOpacity'))));
+function applyGlass(){
+  const alpha=glassLevels[glassIndex];
+  document.body.style.setProperty('--hud-bg','rgba(2, 26, 45, '+alpha/100+')');
+  glassButton.textContent='HUD '+alpha+'%';
+  glassButton.setAttribute('aria-label','HUD background opacity '+alpha+' percent. Press to change.');
+}
+applyGlass();
+glassButton.onclick=()=>{
+  glassIndex=(glassIndex+1)%glassLevels.length;
+  writeSetting('doug.hudOpacity',String(glassLevels[glassIndex]));
+  applyGlass();
+};
 const splitButton=$('twoThumbs');
 let twoThumbs=readSetting('doug.twoThumbs')==='1';
 splitButton.setAttribute('aria-pressed',String(twoThumbs));
@@ -177,6 +194,20 @@ function fitBoard(){
 }
 fitBoard();
 const fixedRider=()=>!!fixedLaunch(s.gear);
+const watch=watchWaves(canvas,view,()=>mode==='watch',()=>{
+  view.doug.group.visible=true;
+  reset(true);
+  $('watchStart').focus({preventScroll:true});
+},!!trace);
+function openWatch(locked=false){
+  if(mode!=='ready'||sheet.open||destinations.open)return;
+  title.reset();screenView.play();
+  const site=activeBreak(),code=drawSwell(site,getSetup(site).varySwell);
+  selectCrest(site,code);
+  set('watch');
+  watch.start(locked,code);
+}
+$('watchStart').onclick=()=>openWatch();
 const title=titleCamera(canvas,()=>mode==='ready'&&!sheet.open&&!destinations.open);
 let fall,dialog='',returnTo='',notice=0,dirty=true;
 // A diagnostic view only. Keep it for the session, without saving it as
@@ -277,6 +308,7 @@ const settled=()=>s.end==='late'||s.end==='land'||s.end==='rest';
 function set(m){
   verdict.clear();
   mode=m;document.body.dataset.mode=m;
+  if(m!=='play')$('foilAltitude').hidden=true;
   polars.reset(m==='play'?s:null);
   // The arms can continue an airborne steering effort during release.
   const turning=m==='fall'&&s.end==='bail'
@@ -496,6 +528,11 @@ function press(code,key){
 }
 window.addEventListener('keydown',e=>{
   if(screenView.blocked||e.altKey||e.metaKey||e.ctrlKey)return;
+  if(mode==='watch'){
+    if(e.code==='KeyF'){e.preventDefault();if(!e.repeat)fps.toggle();return}
+    if(e.code==='KeyM'){if(!e.repeat)$('sound').click();return}
+    return watch.key(e);
+  }
   if(review.active)return review.key(e);
   if(e.code==='KeyJ'&&!destinations.open&&(!sheet.open||dialog!=='help')&&!e.repeat){
     e.preventDefault();openReplay();return;
@@ -577,6 +614,7 @@ matchMedia('(orientation: landscape)').addEventListener('change',()=>{
 touchControls.addEventListener('change',clearInputs);
 function away(){
   if(fps.enabled)fps.reset();
+  if(mode==='watch'){watch.away();sound.update({paused:true,t:s.t});return}
   if(review.active)return review.pause();
   clearInputs();
   if((mode==='play'||mode==='fall')&&!sheet.open&&!destinations.open)show('pause');
@@ -743,6 +781,7 @@ function hud(){
   else if(!airborne&&!s.foil)target='Draft '+draft+' cm';
   write('contactReading',target);
   $('contactReading').hidden=!target;
+  drawFoilHeight($('foilAltitude'),mode==='play'?s:null);
   $('foilDepth').hidden=!s.foil;
   if(s.foil){
     // Solver depth is signed along the local surface normal, including
@@ -757,6 +796,19 @@ function frame(now){
   const cpu=fps.enabled?fps.frame(now,!document.hidden&&!sheet.open&&!destinations.open&&!screenView.blocked&&!review.active):undefined;
   const dt=clamp((now-last)/1000,0,.25);last=now;
   if(now>notice)$('status').hidden=true;
+  if(mode==='watch'){
+    if(!screenView.blocked){
+      const start=begin();
+      const wave=watch.draw(dt,cpu,dirty);
+      dirty=false;
+      sound.update({...wave,speed:0,carve:0,barrel:0,underwater:false});
+      $('loading').hidden=true;
+      finishTiming('frame.cpu',start);nextFrame();
+    }
+    cpu?.finish();
+    requestAnimationFrame(frame);
+    return;
+  }
   if(review.active){
     if(!screenView.blocked){review.update(dt,dirty);dirty=false}
     requestAnimationFrame(frame);
@@ -872,3 +924,5 @@ function frame(now){
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+if(traceOptions.has('watch'))openWatch(traceOptions.get('watch')==='fixed');

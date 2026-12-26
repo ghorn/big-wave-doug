@@ -13,6 +13,7 @@ interface Window {
       underwater?: boolean;
     }): void;
   };
+  dougWatch?: Record<string, number|boolean>;
   dougTrace?: ReturnType<typeof import('./trace.js').sample>[];
   dougFallTrace?: Record<string, unknown>[];
   webkitAudioContext?: typeof AudioContext;

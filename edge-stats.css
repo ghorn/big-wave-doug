@@ -1,0 +1,322 @@
+/* Keep the playing instruments within the leading safe edge. The game
+   still owns which readouts are active, including the wing feedback mode. */
+@media (pointer: coarse) and (orientation: landscape) {
+  body[data-mode=play] .ridePanel:has(> .stats.playing #rideSetup):has(> #trimPanel) {
+    --edge-stats-width: clamp(126px, 16vw, 144px);
+    --edge-stats-left: calc(var(--ls) - 5px + var(--foil-altitude-slot, 0px));
+    --edge-dock: max(calc(max(5vw, var(--ls)) + var(--action) + 6px),
+      calc(var(--edge-stats-left) + var(--edge-stats-width) + 4px));
+    top: var(--ts);
+    left: var(--edge-stats-left);
+    width: var(--edge-stats-width);
+    display: grid;
+    grid-template: none / minmax(0, 1fr);
+    align-items: start;
+    justify-items: stretch;
+    gap: 2px;
+    padding: 2px;
+    background: var(--hud-bg, rgba(2, 26, 45, .42));
+    border: 1px solid #b0eef146;
+    border-radius: 11px;
+
+    .stats {
+      width: 100%;
+      min-width: 0;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 2px 5px;
+      padding: 2px 3px 4px;
+      overflow: visible;
+      border-radius: 8px;
+      background: transparent;
+      backdrop-filter: none;
+      border-bottom: 0;
+    }
+    #rideSetup {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 1px 5px;
+      padding: 3px 4px;
+      margin: 0;
+      width: 100%;
+      min-height: 44px;
+      font-size: 10px;
+      line-height: 1.12;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-align: left;
+    }
+    #rideSetup > span {
+      display: flex;
+      min-width: 0;
+      gap: 2px;
+    }
+    #rideSetup::after {
+      pointer-events: none;
+      position: absolute;
+      top: 8px;
+      right: 8px;
+    }
+    #rideSetup > span:nth-child(-n+2) { grid-column: 1 / -1; }
+    #rideSetup > span:first-child { padding-right: 7px; }
+    #rideSetup svg { width: 10px; height: 10px; }
+    #rideSetup > span:nth-child(n+3) svg { display: none; }
+    .rideLocale { padding: 0; }
+    #ridePlace { display: block; margin: 0; font-size: 8.5px; }
+    #rideGear, #rideLaunch { overflow: visible; text-overflow: clip; }
+    .stats .metric { min-width: 0; font-size: 10px; line-height: 1.05; white-space: normal; }
+    .stats .metric strong { font-size: 16px; }
+    .stats .metric:not(:nth-child(4)):not(#vmg) { line-height: 1; }
+    .stats .metric span { font-size: 9px; letter-spacing: .15px; }
+    .stats :is(.metric:nth-child(4), #vmg) { grid-column: 1 / -1; white-space: nowrap; }
+    .stats :is(.metric:nth-child(4), #vmg) > span:not([hidden]) { display: inline; margin-right: 3px; }
+    #splitTime { overflow-wrap: anywhere; }
+    .progress { height: 2px; }
+    #waterGauge { width: 100%; padding: 0; margin: 0; font-size: 10px; line-height: 1.17; }
+    .waterLabels {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 1px 2px;
+    }
+    .waterFlow { grid-column: 1 / -1; }
+    :is(#foilEstimate, #planeEstimate) { font-size: .9em; letter-spacing: 0; white-space: normal; }
+    .waterLabels:has(#foilEstimate[hidden]) #planeEstimate { grid-column: 1 / -1; }
+    :is(#foilEstimate, #planeEstimate) > span { display: none; }
+    :is(#foilEstimate, #planeEstimate)::before { margin-inline: 0 3px; width: 5px; height: 5px; }
+    .waterTrack { margin-top: 2px; height: 4px; }
+
+    #readout, #speedTarget, #trimPanel {
+      grid-column: 1;
+      grid-row: auto;
+      align-self: start;
+      justify-self: stretch;
+      min-width: 0;
+      max-width: none;
+    }
+    #readout { padding: 0 5px; }
+    #phase { padding: 1px 0; font-size: 10px; line-height: 1.17; letter-spacing: .25px; white-space: normal; }
+    #speedTarget {
+      padding: 0 5px;
+      font-size: 10px;
+      line-height: 1.16;
+      letter-spacing: 0;
+      white-space: normal;
+    }
+    #speedTarget:has(#contactReading[hidden] + #foilDepth[hidden]) { display: none; }
+    #contactReading:not([hidden]) + #foilDepth {
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+    #contactReading:not([hidden]) + #foilDepth:not([hidden]) { display: block; }
+
+    #trimPanel:not([hidden]) {
+      --wind-column: 21px;
+      position: static;
+      display: grid;
+      grid-template-columns: var(--wind-column) minmax(0, 1fr);
+      gap: 2px 3px;
+      width: 100%;
+      height: auto;
+      margin: 0;
+      padding: 1px 1px 3px;
+      border: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    .windDial { width: 20px; height: 20px; }
+    .windDial svg { width: 17px; height: 17px; }
+    .windReading {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 24px;
+      width: 100%;
+      column-gap: 3px;
+      row-gap: 0;
+    }
+    #windText { grid-column: 1 / -1; font-size: 11px; line-height: 1.12; }
+    #windText span:first-child {
+      position: static;
+      clip-path: none;
+      width: auto;
+      height: auto;
+      font-size: 9px;
+    }
+    #sheetBar { width: 100%; }
+    #sheetValue { display: block; text-align: right; }
+    #lieDown:not([hidden]), #powerGauge:not([hidden]) {
+      position: static;
+      grid-column: 1 / -1;
+      margin: 0;
+      min-width: 0;
+      min-height: 44px;
+      width: 100%;
+      height: auto;
+    }
+    #lieDown:not([hidden]) {
+      position: fixed;
+      inset: auto auto var(--bs) var(--edge-dock);
+      min-width: 50px;
+      width: max-content;
+      order: 1;
+    }
+    #powerGauge:not([hidden]) { order: 0; display: flex; align-items: center; padding: 0; border-left: 0; }
+    #powerGauge::before { display: none; }
+    #powerGauge canvas { display: block; width: 100%; max-width: 148px; height: auto; }
+    #powerGauge .powerSummary { display: none; }
+  }
+}
+
+/* A shallow landscape phone has less height than the tall rail plus the
+   left stance target. Keep the wind controls beside that target. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 380px) {
+  body[data-mode=play] .ridePanel:has(> .stats.playing #rideSetup):has(> #trimPanel) #trimPanel:not([hidden]) {
+    position: fixed;
+    inset: auto auto calc(var(--bs) + 49px) var(--edge-dock);
+    width: var(--edge-stats-width);
+    padding: 3px;
+    border: 1px solid #b0eef146;
+    border-radius: 9px;
+    background: var(--hud-bg, rgba(2, 26, 45, .42));
+  }
+}
+
+/* The full sail graph is a separate tall tap target. On taller phones
+   put it beside the left action button rather than over its upper edge. */
+@media (pointer: coarse) and (orientation: landscape) and (min-height: 381px) {
+  body[data-mode=play] .ridePanel:has(> .stats.playing #rideSetup):has(> #trimPanel) #powerGauge:not([hidden]) {
+    position: fixed;
+    inset: auto auto calc(var(--bs) + 49px) var(--edge-dock);
+    width: var(--edge-stats-width);
+    padding-inline: 3px;
+    border: 1px solid #b0eef146;
+    border-radius: 9px;
+    background: var(--hud-bg, rgba(2, 26, 45, .42));
+  }
+}
+
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 345px) {
+  body[data-mode=play] .ridePanel:has(> .stats.playing #rideSetup):has(> #trimPanel) {
+    grid-template-columns: calc(var(--edge-stats-width) - 6px)
+      max(55px, min(var(--edge-stats-width), calc(50vw - var(--edge-dock) - 32px)));
+    grid-template-rows: auto auto 1fr;
+    column-gap: calc(var(--edge-dock) - var(--edge-stats-left) - var(--edge-stats-width) + 3px);
+    .stats { grid-column: 1; grid-row: 1 / 4; }
+    #rideSetup { padding-block: 2px; line-height: 1.03; }
+    #rideSetup > span:nth-child(n+3) { white-space: nowrap; }
+    #readout, #speedTarget {
+      grid-column: 2;
+      background: var(--hud-bg, rgba(2, 26, 45, .42));
+      border-radius: 5px;
+      padding: 1px 4px;
+    }
+    #readout { grid-row: 1; }
+    #speedTarget { grid-row: 2; }
+  }
+}
+
+@media (pointer: coarse) and (orientation: landscape) and (max-height:345px) {
+  body[data-mode=play] .ridePanel #contactReading:not([hidden]) {
+    display: block;
+    white-space: normal;
+    overflow-wrap: normal;
+  }
+  body[data-mode=play] .ridePanel #foilDepth:not([hidden]) {
+    white-space: normal;
+  }
+}
+
+/* In Trial mode the left thumb pad and shifted Flag target use a
+   different footprint. Keep Prone and the power canvas beneath Flag. */
+@media (pointer: coarse) and (orientation: landscape) {
+  body[data-mode=play]:has(#wingPad:not([hidden])) .ridePanel:has(> .stats.playing #rideSetup):has(> #trimPanel) {
+    --trial-chart-width: clamp(120px, 15vw, 134px);
+    --trial-row-left: calc(max(var(--ls), 4vw) + clamp(72px, 10vw, 92px) + 12px);
+    --trial-controls-height: min(var(--dial), 41dvh);
+    #foilAltitude {
+      height: min(216px, calc(100dvh - var(--ts) - var(--bs) - var(--trial-controls-height) - 6px));
+    }
+    #trimPanel:not([hidden]) {
+      position: fixed;
+      inset: auto auto calc(var(--bs) + 57px + clamp(47px, 14dvh, 65px)) var(--edge-dock);
+      width: var(--edge-stats-width);
+      padding: 3px;
+      border-radius: 8px;
+      border: 1px solid #b0eef146;
+      background: var(--hud-bg);
+    }
+    #powerGauge:not([hidden]) {
+      position: fixed;
+      inset: auto auto var(--bs) var(--trial-row-left);
+      width: var(--trial-chart-width);
+      padding-inline: 3px;
+      border: 1px solid #b0eef146;
+      border-radius: 9px;
+      background: var(--hud-bg);
+    }
+    #lieDown:not([hidden]) {
+      position: fixed;
+      inset: auto auto var(--bs) calc(var(--trial-row-left) + var(--trial-chart-width) + 4px);
+    }
+  }
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 345px) {
+  body[data-mode=play]:has(#wingPad:not([hidden])) .ridePanel:has(> .stats.playing #rideSetup):has(> #trimPanel) {
+    .stats { gap: 1px 4px; padding-block: 1px 3px; }
+    #rideSetup { font-size: 9px; padding-block: 1px; }
+    #ridePlace { font-size: 8px; }
+    .stats .metric strong { font-size: 14px; }
+    .stats .metric span { font-size: 8px; }
+    .waterLabels { gap: 0 2px; line-height: 1; font-size: 9px; }
+    .waterLabels :is(#foilEstimate, #planeEstimate) { font-size: 8px; white-space: nowrap; }
+    .waterLabels :is(#foilEstimate, #planeEstimate)::before { width: 4px; height: 4px; margin-right: 2px; }
+  }
+}
+
+/* There is a shallow right corner between the nav and the lower stick at
+   568x265. Keep the complete expandable CPU readout inside that strip. */
+@media(pointer:coarse) and (orientation:landscape) and (min-height:311px) {
+ body[data-mode=play]:not(:has(#wingPad:not([hidden]))) #foilAltitude {
+   height:min(216px,calc(100dvh - var(--ts) - max(var(--bs),5dvh + (var(--dial) - var(--action))*.38) - var(--action) - 6px));
+ }
+}
+@media(pointer:coarse) and (orientation:landscape) and (min-height:311px) and (max-height:380px) {
+  body[data-mode=play]:not(:has(#wingPad:not([hidden]))) .ridePanel:has(> .stats.playing #rideSetup):has(> #trimPanel){
+    --sail-left:calc(max(5vw, var(--ls)) + var(--action) + 6px);
+    #trimPanel:not([hidden]), #lieDown:not([hidden]){left:var(--sail-left)}
+    #trimPanel:not([hidden]){width:clamp(110px,calc(42vw - var(--sail-left)),var(--edge-stats-width))}
+    #windText{font-size:10px}
+  }
+}
+@media(pointer:coarse) and (orientation:landscape) and (max-height:310px) {
+  body[data-mode=play]:not(:has(#wingPad:not([hidden]))) .ridePanel:has(> .stats.playing #rideSetup):has(> #trimPanel) {
+    #trimPanel:not([hidden]) {
+      top:calc(var(--ts) + 60px);
+      bottom:auto;
+      width:clamp(78px,calc(43vw - var(--edge-dock)),120px);
+    }
+    #windText{white-space:normal;font-size:9px}
+    .windReading{min-width:0}
+    #powerGauge:not([hidden]) {
+      position:fixed;
+      inset:auto auto var(--bs) calc(max(5vw,var(--ls)) + 89px);
+      width:120px;
+      padding-inline:2px;
+      border:1px solid #b0eef146;
+      border-radius:9px;
+      background:var(--hud-bg);
+    }
+    #lieDown:not([hidden]){bottom:calc(var(--bs) + 49px)}
+  }
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-width: 820px) {
+  body[data-mode=play]:has(.ridePanel #trimPanel:not([hidden])) #flowKey {
+    left: calc(50vw + 4px);
+    bottom: var(--bs);
+    width: min(125px, calc(50vw - max(var(--rs), 4vw) - var(--dial) - 7px));
+    padding-inline: 4px;
+    transform: none;
+  }
+  body[data-mode=play]:has(.ridePanel #trimPanel:not([hidden])) #flowLabel { white-space: normal; }
+}

@@ -28,7 +28,7 @@ export function sample(s,steer,power,toggle=false,back=false){
     flagHand:s.flagHand,flagHeading:s.flagHeading,flagElevation:s.flagElevation,
     flagFraction:s.flagFraction,rearReach:s.rearReach,handPull:s.handPull,pullRate:s.pullRate,pumpPower:s.pumpPower,
     handForce:s.wingNewtons?.length()||0,
-    pitchStick:s.pitchStick,trimBias:s.trimBias,sheeting:s.sheeting,pump:s.pump,foilWet:s.foilWet,foilDepth:s.foilDepth,foilLift:s.foilLift,foilBank:s.foilBank,
+    pitchStick:s.pitchStick,trimBias:s.trimBias,sheeting:s.sheeting,pump:s.pump,foilWet:s.foilWet,foilDepth:s.foilDepth,foilTipCover:s.foilTipCover,foilLift:s.foilLift,foilBank:s.foilBank,
     impact:s.impact?{...s.impact}:null,
     flagged:s.flagged,air:s.apparentVector.toArray(),leeway:s.leeway,foilPitch:s.foilPitch,sections:s.foilSections,
     ...s.trueAir&&{trueAir:s.trueAir.toArray()},

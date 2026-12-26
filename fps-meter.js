@@ -1,4 +1,5 @@
 import {readSetting,writeSetting} from './storage.js';
+import {dockFrameRate} from './fps-dock.js';
 
 const historyMs=5000,sampleMs=100;
 const capacity=Math.ceil(historyMs/sampleMs)+1;
@@ -78,6 +79,15 @@ export function fpsMeter(panel,button,params,renderer){
   let history,ctx,shown=false;
   const output=panel.querySelector('#fpsValue'),range=panel.querySelector('#fpsRange');
   const chart=panel.querySelector('canvas');
+  const details=panel.querySelector('#fpsDetails'),disclosure=panel.querySelector('#fpsDetailsToggle');
+  const dock=dockFrameRate(panel);
+  disclosure.onclick=event=>{
+    const expanded=details.hidden;
+    details.hidden=!expanded;
+    disclosure.setAttribute('aria-expanded',String(expanded));
+    disclosure.setAttribute('aria-describedby',expanded?'fpsReading fpsRange fpsDetails':'fpsReading fpsRange');
+    if(event.detail||event.pointerType)document.getElementById('scene').focus({preventScroll:true});
+  };
   const cpu=frameCosts(),total=panel.querySelector('#fpsCpuTotal');
   const cells=names.map(name=>panel.querySelector('#fpsCpu-'+name));
   const render=renderer.render;
@@ -92,6 +102,7 @@ export function fpsMeter(panel,button,params,renderer){
     if(!shown)return;
     shown=false;
     panel.hidden=true;
+    dock.stop();
     history?.reset();
     cpu.reset();
     total.textContent='—';
@@ -139,6 +150,7 @@ export function fpsMeter(panel,button,params,renderer){
       }
       shown=true;
       panel.hidden=false;
+      dock.start();
     }
     const refresh=history.record(now);
     if(refresh&&!history.size)cpu.reset();

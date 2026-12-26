@@ -20,7 +20,11 @@
   <link rel="stylesheet" href="./setup.css?v=d9a8bdd40db7">
   <link rel="stylesheet" href="./gps.css?v=aa7efa9920ca">
   <link rel="stylesheet" href="./mobile.css?v=dea3280f3722">
+  <link rel="stylesheet" href="./edge-stats.css?v=01cc7bc9132a">
+  <link rel="stylesheet" href="./edge-fps.css?v=129f41d604bb">
+  <link rel="stylesheet" href="./hud-glass.css?v=a5aaf452d5c4">
   <link rel="stylesheet" href="./review.css?v=ea8d509c3b49">
+  <link rel="stylesheet" href="./watch.css?v=143bea55b310">
   <link rel="manifest" href="./app.webmanifest?v=fd0fffaf6670">
   <link rel="apple-touch-icon" href="./icon-180.png?v=d853a5ee5b9b">
   <meta name="mobile-web-app-capable" content="yes">
@@ -82,10 +86,32 @@
       <span class="kit"><svg aria-hidden="true"><use id="rigIcon" href="#i-board"/></svg><span id="rigName"></span></span>
       <span class="kit"><svg aria-hidden="true"><use href="#i-launch"/></svg><span id="launchName"></span></span>
     </button>
+    <div class="startModes">
     <button class="cta" id="start" aria-keyshortcuts="Enter"><svg><use href="#i-play"/></svg>Play<kbd><svg><use href="#i-return"/></svg></kbd></button>
-
+    <button id="watchStart" aria-label="Watch waves"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>Watch</button>
+    </div>
   </div>
+  <section id="watch" aria-label="Watch waves">
+    <button id="watchExit" title="Main menu · Esc"><svg viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg><span id="watchPlace"></span></button>
+    <div class="watchLens" role="group" aria-label="Camera anchor">
+      <button id="watchFollow" aria-pressed="true" title="Move with the wave">Follow</button>
+      <button id="watchFixed" aria-pressed="false" title="Stay in one spot">Fixed</button>
+      <button id="watchReset" title="Recenter camera" aria-label="Recenter camera"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></svg></button>
+    </div>
+    <div class="watchBar">
+      <button id="watchPause" aria-label="Pause wave" aria-pressed="false"><svg><use href="#i-pause"/></svg></button>
+      <input id="watchTime" type="range" min="0" max="30" step="0.01" value="0" aria-label="Wave time in seconds">
+      <span id="watchClock"></span>
+      <button id="watchSpeed" title="Playback speed">1×</button>
+      <button id="watchRestart" title="Restart wave" aria-label="Restart wave"><svg viewBox="0 0 24 24"><path d="M5 9a8 8 0 1 1 0 7M5 3v6h6"/></svg></button>
+    </div>
+  </section>
   <div class="ridePanel">
+    <div id="foilAltitude" hidden role="group" aria-label="Keel clearance or negative draft in centimeters">
+      <span class="breachLabel">Breach</span>
+      <div class="altitudeScale" aria-hidden="true"><span>Touch</span><i></i></div>
+      <strong><b>—</b><small>cm</small></strong>
+    </div>
     <section class="stats playing" aria-label="Live ride stats">
       <button class="rideIdentity" id="rideSetup" aria-haspopup="dialog" aria-controls="breaks" title="Set up your ride" aria-labelledby="breakTitle rideBreak rideSurfer rideGear rideLaunch">
         <span><svg aria-hidden="true"><use href="#i-wave"/></svg><span class="rideLocale"><span id="rideBreak"></span><small id="ridePlace"></small></span></span>
@@ -212,27 +238,31 @@
     <span id="flowLabel">Absolute · Arrows</span>
     <span class="flowScale"><b>0</b><i></i><b>4</b><i></i><b>12+ m/s</b></span>
   </div>
-  <section id="fpsMeter" aria-label="Frame rate" hidden>
-    <div class="fpsHead">
-      <span><strong id="fpsValue">—</strong> FPS</span>
-      <span id="fpsRange" title="Five-second low–high" aria-label="Five-second FPS range"></span>
-    </div>
-    <div class="fpsHistory" aria-hidden="true">
-      <div class="fpsTicks"><span>120</span><span>60</span><span>0</span></div>
-      <canvas width="216" height="72"></canvas>
-    </div>
-    <div class="fpsCpu" aria-label="CPU milliseconds per frame">
-      <div class="fpsCpuTotal"><span>CPU ms/frame</span><strong id="fpsCpuTotal">—</strong></div>
-      <dl class="fpsCosts">
-        <div><dt title="Ride, wipeout or preview update">Simulation</dt><dd id="fpsCpu-simulation">—</dd></div>
-        <div><dt>Water</dt><dd id="fpsCpu-water">—</dd></div>
-        <div><dt>Spray</dt><dd id="fpsCpu-spray">—</dd></div>
-        <div><dt title="CPU time in renderer calls">Render calls</dt><dd id="fpsCpu-submit">—</dd></div>
-        <div><dt>Other</dt><dd id="fpsCpu-other">—</dd></div>
-      </dl>
-    </div>
-  </section>
   </div>
+  <section id="fpsMeter" aria-label="Frame rate" hidden>
+    <button id="fpsDetailsToggle" type="button" aria-label="Frame-rate details"
+      aria-controls="fpsDetails" aria-describedby="fpsReading fpsRange" aria-expanded="false">
+      <span class="fpsHead">
+        <span id="fpsReading"><strong id="fpsValue">—</strong> FPS</span>
+        <span id="fpsRange" title="Five-second low–high" aria-label="Five-second FPS range"></span>
+      </span>
+      <span class="fpsHistory" aria-hidden="true">
+        <span class="fpsTicks"><span>120</span><span>60</span><span>0</span></span>
+        <canvas width="216" height="72"></canvas>
+      </span>
+      <svg class="fpsCaret" viewBox="0 0 10 10" aria-hidden="true"><path d="m2 4 3 3 3-3"/></svg>
+      <span id="fpsDetails" class="fpsCpu" aria-label="CPU milliseconds per frame" hidden>
+        <span class="fpsCpuTotal"><span title="CPU milliseconds per frame">CPU ms</span><strong id="fpsCpuTotal">—</strong></span>
+        <span class="fpsCosts">
+          <span><span title="Ride, wipeout or preview update">Simulation</span><span id="fpsCpu-simulation">—</span></span>
+          <span><span>Water</span><span id="fpsCpu-water">—</span></span>
+          <span><span>Spray</span><span id="fpsCpu-spray">—</span></span>
+          <span><span title="CPU time in renderer calls">Render calls</span><span id="fpsCpu-submit">—</span></span>
+          <span><span>Other</span><span id="fpsCpu-other">—</span></span>
+        </span>
+      </span>
+    </button>
+  </section>
   <dialog id="sheet" aria-labelledby="heading">
     <button class="round" id="close" aria-label="Close"><svg><use href="#i-close"/></svg></button>
     <div class="eyebrow"><svg><use href="#i-wave"/></svg><span id="spot"><span id="spotName"></span><span id="spotPlace"></span><span id="swellCode" hidden></span></span></div>
@@ -262,10 +292,13 @@
         <option value="surface">Tangent arrows</option>
         <option value="lines">Surface streamlines</option>
       </select>
+      <div class="hudOptions">
       <button id="fpsToggle" type="button" aria-keyshortcuts="F" aria-controls="fpsMeter"
         aria-pressed="false" title="Browser frame rate · F">Frame rate (FPS)<kbd>F</kbd></button>
+      <button id="hudGlass" type="button" title="Cycle HUD background opacity">HUD 40%</button>
       <button id="twoThumbs" type="button" hidden aria-pressed="false" aria-controls="wingPad stick"
         title="Left thumb sheets the wing. Right thumb steers and adjusts pitch.">Two thumbs · Trial</button>
+      </div>
     </div>
     <p id="aftermath" hidden></p>
     <div id="guide">
@@ -476,7 +509,7 @@
   <div id="loading"><svg><use href="#i-wave"/></svg><div>Setting up the wave…</div></div>
 </main>
 <script src="./sound.js?v=2ed56626a2a9"></script>
-<script type="importmap">{"imports":{"./bail.js":"./bail.js?v=48de8860ee33","./balance.js":"./balance.js?v=49fcd68226d0","./bathymetry.js":"./bathymetry.js?v=3efa90d11fbf","./bay-coast.js":"./bay-coast.js?v=e470c45a65de","./break-picker.js":"./break-picker.js?v=0dc05edcac40","./breaks.js":"./breaks.js?v=f8265f0cf78e","./breeze.js":"./breeze.js?v=578de3c9e853","./camera.js":"./camera.js?v=10c49dd8eeb4","./cause.js":"./cause.js?v=87b77fee39b6","./coast.js":"./coast.js?v=83dae60b343f","./conditions.js":"./conditions.js?v=5a3908bafa2f","./contact.js":"./contact.js?v=5e7f999d3e14","./crest.js":"./crest.js?v=22de79fbd7de","./daylight.js":"./daylight.js?v=1dcf2a317f47","./display.js":"./display.js?v=9d50fdaf8090","./draft.js":"./draft.js?v=cc9851ea4d2d","./dynamics.js":"./dynamics.js?v=5adb5e704fbe","./eddies.js":"./eddies.js?v=3852ae548456","./equipment.js":"./equipment.js?v=5651e516b7c4","./fall.js":"./fall.js?v=694f2e51fe55","./flock.js":"./flock.js?v=cad27fa2f040","./foam.js":"./foam.js?v=7700e381cc4f","./foil.js":"./foil.js?v=5bad98fd5b75","./gear-art.js":"./gear-art.js?v=f9d4b09da0f5","./golden-gate.js":"./golden-gate.js?v=ec774f0f5727","./gps.js":"./gps.js?v=11a21489fea3","./heave.js":"./heave.js?v=9ca80d807859","./hull.js":"./hull.js?v=5d208f4b1fec","./ice-art.js":"./ice-art.js?v=5840cc7a6156","./impact.js":"./impact.js?v=427e0ad1ad43","./jets.js":"./jets.js?v=c57ab0c11882","./lineup.js":"./lineup.js?v=ad53ca715b07","./loose-board.js":"./loose-board.js?v=173fd4a20fa3","./native.js":"./native.js?v=597f2afbafca","./offshore.js":"./offshore.js?v=0ee91355b7d0","./pilot.js":"./pilot.js?v=f881687af9a1","./plunge.js":"./plunge.js?v=3b56a3a8652b","./poolside.js":"./poolside.js?v=7973ab119a88","./power.js":"./power.js?v=94f3aabc0e39","./ragdoll.js":"./ragdoll.js?v=e73ad6adfadd","./rear.js":"./rear.js?v=b6012d2fe834","./reef.js":"./reef.js?v=a0cb5f26a8e7","./refreshment.js":"./refreshment.js?v=ed9f6e34b7fa","./ride.js":"./ride.js?v=4583bbd7c918","./rider-art.js":"./rider-art.js?v=e09a11c8ada0","./sea.js":"./sea.js?v=3536558bb24e","./shape.js":"./shape.js?v=533f429d0b22","./sheet-pages.js":"./sheet-pages.js?v=721a81f954ad","./spill.js":"./spill.js?v=2a813be186d2","./splash.js":"./splash.js?v=618b8d5acc92","./spray-state.js":"./spray-state.js?v=967eaa5462dd","./spray.js":"./spray.js?v=d90ab386e9f4","./steering.js":"./steering.js?v=2d1731638447","./strait.js":"./strait.js?v=d030ae7cfc54","./surfer.js":"./surfer.js?v=5051c8b660be","./swell.js":"./swell.js?v=4c3676ef4b83","./swimmer.js":"./swimmer.js?v=51cfc191e9c4","./title-camera.js":"./title-camera.js?v=3579914b27f7","./touch.js":"./touch.js?v=2b64f0043aea","./trace.js":"./trace.js?v=a4e35c588c0f","./traffic.js":"./traffic.js?v=50ffc67b8138","./transmission.js":"./transmission.js?v=e1a884e8ad04","./velocity-field.js":"./velocity-field.js?v=63a28572d9fd","./vendor/three.core.min.js":"./vendor/three.core.min.js?v=6486aa0d719c","./vendor/three.module.min.js":"./vendor/three.module.min.js?v=36a60b012033","./wake.js":"./wake.js?v=45119539c367","./wash.js":"./wash.js?v=02ffa489bd24","./whitewater.js":"./whitewater.js?v=291a03dfa3d9","./wind-art.js":"./wind-art.js?v=0872e10c3c91","./wind-fleet.js":"./wind-fleet.js?v=43dcc0f44fbb","./foil-livery.js":"./foil-livery.js?v=7ca634d43bdc","./bail-brace.js":"./bail-brace.js?v=fcd73586a26e","./air-turn.js":"./air-turn.js?v=92616180370f","./body-water.js":"./body-water.js?v=8833d4aae222","./entry-splash.js":"./entry-splash.js?v=c29dea325868","./force-sample.js":"./force-sample.js?v=bc65c06f9ab5","./polar-panel.js":"./polar-panel.js?v=dc68fb17ba3e","./leg-drive.js":"./leg-drive.js?v=4c20b717b4ef","./surface-light.js":"./surface-light.js?v=51624d4eabd9","./math.js":"./math.js?v=9e626656fc7d","./random.js":"./random.js?v=be3a36f51f6f","./storage.js":"./storage.js?v=0c88f6645c0f","./clock.js":"./clock.js?v=baf1cf135f9f","./dom.js":"./dom.js?v=d6eabf90d08e","./open-depth.js":"./open-depth.js?v=6d86bb980e3e","./shoaling.js":"./shoaling.js?v=a0c28718f83c","./wing-grip.js":"./wing-grip.js?v=ae7febb25c38","./approach.js":"./approach.js?v=3b8cda4cb792","./cap-history.js":"./cap-history.js?v=05089468e969","./lip.js":"./lip.js?v=ea2db2b784f9","./review.js":"./review.js?v=8d9f50d8e112","./replay.js":"./replay.js?v=6738082d5586","./compare.js":"./compare.js?v=e25d3f5f41ea","./local-wind.js":"./local-wind.js?v=cda1c68b7ed0","./workshop.js":"./workshop.js?v=37976fb69e41","./design.js":"./design.js?v=be1bb4b2af0c","./craft-wake.js":"./craft-wake.js?v=6d9465efb5d0","./foil-budget.js":"./foil-budget.js?v=35e25bea5dd9","./fish.js":"./fish.js?v=073a6f229431","./foot-load.js":"./foot-load.js?v=bcd06a9fdb2a","./adjacent-rides.js":"./adjacent-rides.js?v=25eaab670df0","./reef-contact.js":"./reef-contact.js?v=cc3fcd046d0e","./foil-geometry.js":"./foil-geometry.js?v=1290a6f072f8","./adjacent-takes.js":"./adjacent-takes.js?v=86b9a7737e9e","./wave-set.js":"./wave-set.js?v=ce4e2f7e68bc","./jet-feedback.js":"./jet-feedback.js?v=0aa704975c89","./gate-field.js":"./gate-field.js?v=7328307a4fab","./jet-visual.js":"./jet-visual.js?v=6c428f0e2374","./arrival.js":"./arrival.js?v=74cf92ae18de","./second-takes.js":"./second-takes.js?v=4cd1b7d1a654","./foil-tip.js":"./foil-tip.js?v=b9779a439eed","./wake-atlas.js":"./wake-atlas.js?v=2db63aadf0b9","./entry-air.js":"./entry-air.js?v=177f5bf1e687","./water-window.js":"./water-window.js?v=2c8349a912c5","./pump-work.js":"./pump-work.js?v=74c699d85bd1","./fin-array.js":"./fin-array.js?v=f7754808df36","./grip-load.js":"./grip-load.js?v=69e5a3f6fd4c","./jet-flight.js":"./jet-flight.js?v=4cde7fa409d8","./ridge-transects.js":"./ridge-transects.js?v=02a6397975c0","./ridge.js":"./ridge.js?v=f8b585337884","./foam-advection.js":"./foam-advection.js?v=f823c771ec0f","./release-mixture.js":"./release-mixture.js?v=fdafc8b1a0b0","./detached.js":"./detached.js?v=d7776ec191bb","./veil.js":"./veil.js?v=028a3e627615","./sole.js":"./sole.js?v=0134e45e6485","./deck-space.js":"./deck-space.js?v=5a5ce93e8d1f","./contact-slip.js":"./contact-slip.js?v=3230558b4cb6","./airway-probe.js":"./airway-probe.js?v=5077e0e32d89","./wing-blades.js":"./wing-blades.js?v=65df02b59fcc","./roller-depth.js":"./roller-depth.js?v=87df2cd244c1","./strike-history.js":"./strike-history.js?v=ff6f7ec3f4b8","./ripple-table.js":"./ripple-table.js?v=0799423805ba","./ripple-mode.js":"./ripple-mode.js?v=769a65ed4a98","./detached-contact.js":"./detached-contact.js?v=05ff0c44c933","./season.js":"./season.js?v=96d33a3c2cb6","./fps-meter.js":"./fps-meter.js?v=06b84d1cdcbc","./verdict.js":"./verdict.js?v=e972066f93cb","./ridge-basis.js":"./ridge-basis.js?v=93d3d7229afc","./swell-selection.js":"./swell-selection.js?v=acf9da50404b","./cross-swell.js":"./cross-swell.js?v=b7694c08633b","./surge.js":"./surge.js?v=ffd06e4654a5","./surge-option.js":"./surge-option.js?v=4010eb5a2912","./surge-window.js":"./surge-window.js?v=30d7e36efc2b","./surge-noise.js":"./surge-noise.js?v=e38725162929"}}</script>
-<script type="module" src="./game.js?v=40b7c384caee"></script>
+<script type="importmap">{"imports":{"./bail.js":"./bail.js?v=48de8860ee33","./balance.js":"./balance.js?v=49fcd68226d0","./bathymetry.js":"./bathymetry.js?v=3efa90d11fbf","./bay-coast.js":"./bay-coast.js?v=e470c45a65de","./break-picker.js":"./break-picker.js?v=0dc05edcac40","./breaks.js":"./breaks.js?v=f8265f0cf78e","./breeze.js":"./breeze.js?v=578de3c9e853","./camera.js":"./camera.js?v=7c8d3d78db2c","./cause.js":"./cause.js?v=87b77fee39b6","./coast.js":"./coast.js?v=83dae60b343f","./conditions.js":"./conditions.js?v=5a3908bafa2f","./contact.js":"./contact.js?v=5e7f999d3e14","./crest.js":"./crest.js?v=22de79fbd7de","./daylight.js":"./daylight.js?v=1dcf2a317f47","./display.js":"./display.js?v=734e55f12ec6","./draft.js":"./draft.js?v=cc9851ea4d2d","./dynamics.js":"./dynamics.js?v=5adb5e704fbe","./eddies.js":"./eddies.js?v=3852ae548456","./equipment.js":"./equipment.js?v=5651e516b7c4","./fall.js":"./fall.js?v=694f2e51fe55","./flock.js":"./flock.js?v=cad27fa2f040","./foam.js":"./foam.js?v=7700e381cc4f","./foil.js":"./foil.js?v=5bad98fd5b75","./gear-art.js":"./gear-art.js?v=f9d4b09da0f5","./golden-gate.js":"./golden-gate.js?v=ec774f0f5727","./gps.js":"./gps.js?v=11a21489fea3","./heave.js":"./heave.js?v=992dee83f2be","./hull.js":"./hull.js?v=5d208f4b1fec","./ice-art.js":"./ice-art.js?v=5840cc7a6156","./impact.js":"./impact.js?v=427e0ad1ad43","./jets.js":"./jets.js?v=c57ab0c11882","./lineup.js":"./lineup.js?v=ad53ca715b07","./loose-board.js":"./loose-board.js?v=173fd4a20fa3","./native.js":"./native.js?v=597f2afbafca","./offshore.js":"./offshore.js?v=647ec84f0204","./pilot.js":"./pilot.js?v=f881687af9a1","./plunge.js":"./plunge.js?v=3b56a3a8652b","./poolside.js":"./poolside.js?v=7973ab119a88","./power.js":"./power.js?v=94f3aabc0e39","./ragdoll.js":"./ragdoll.js?v=e73ad6adfadd","./rear.js":"./rear.js?v=b6012d2fe834","./reef.js":"./reef.js?v=a0cb5f26a8e7","./refreshment.js":"./refreshment.js?v=ed9f6e34b7fa","./ride.js":"./ride.js?v=334ee0637c06","./rider-art.js":"./rider-art.js?v=e09a11c8ada0","./sea.js":"./sea.js?v=3536558bb24e","./shape.js":"./shape.js?v=533f429d0b22","./sheet-pages.js":"./sheet-pages.js?v=721a81f954ad","./spill.js":"./spill.js?v=2a813be186d2","./splash.js":"./splash.js?v=618b8d5acc92","./spray-state.js":"./spray-state.js?v=967eaa5462dd","./spray.js":"./spray.js?v=d90ab386e9f4","./steering.js":"./steering.js?v=2d1731638447","./strait.js":"./strait.js?v=d030ae7cfc54","./surfer.js":"./surfer.js?v=5051c8b660be","./swell.js":"./swell.js?v=4c3676ef4b83","./swimmer.js":"./swimmer.js?v=51cfc191e9c4","./title-camera.js":"./title-camera.js?v=3579914b27f7","./touch.js":"./touch.js?v=2b64f0043aea","./trace.js":"./trace.js?v=55e9c088df64","./traffic.js":"./traffic.js?v=50ffc67b8138","./transmission.js":"./transmission.js?v=e1a884e8ad04","./velocity-field.js":"./velocity-field.js?v=63a28572d9fd","./vendor/three.core.min.js":"./vendor/three.core.min.js?v=6486aa0d719c","./vendor/three.module.min.js":"./vendor/three.module.min.js?v=36a60b012033","./wake.js":"./wake.js?v=45119539c367","./wash.js":"./wash.js?v=02ffa489bd24","./whitewater.js":"./whitewater.js?v=291a03dfa3d9","./wind-art.js":"./wind-art.js?v=0872e10c3c91","./wind-fleet.js":"./wind-fleet.js?v=43dcc0f44fbb","./foil-livery.js":"./foil-livery.js?v=7ca634d43bdc","./bail-brace.js":"./bail-brace.js?v=fcd73586a26e","./air-turn.js":"./air-turn.js?v=92616180370f","./body-water.js":"./body-water.js?v=8833d4aae222","./entry-splash.js":"./entry-splash.js?v=c29dea325868","./force-sample.js":"./force-sample.js?v=bc65c06f9ab5","./polar-panel.js":"./polar-panel.js?v=dc68fb17ba3e","./leg-drive.js":"./leg-drive.js?v=4c20b717b4ef","./surface-light.js":"./surface-light.js?v=51624d4eabd9","./math.js":"./math.js?v=9e626656fc7d","./random.js":"./random.js?v=be3a36f51f6f","./storage.js":"./storage.js?v=0c88f6645c0f","./clock.js":"./clock.js?v=baf1cf135f9f","./dom.js":"./dom.js?v=9d25c0385892","./open-depth.js":"./open-depth.js?v=6d86bb980e3e","./shoaling.js":"./shoaling.js?v=a0c28718f83c","./wing-grip.js":"./wing-grip.js?v=ae7febb25c38","./approach.js":"./approach.js?v=3b8cda4cb792","./cap-history.js":"./cap-history.js?v=05089468e969","./lip.js":"./lip.js?v=ea2db2b784f9","./review.js":"./review.js?v=8d9f50d8e112","./replay.js":"./replay.js?v=6738082d5586","./compare.js":"./compare.js?v=e25d3f5f41ea","./local-wind.js":"./local-wind.js?v=cda1c68b7ed0","./workshop.js":"./workshop.js?v=37976fb69e41","./design.js":"./design.js?v=be1bb4b2af0c","./craft-wake.js":"./craft-wake.js?v=6d9465efb5d0","./foil-budget.js":"./foil-budget.js?v=35e25bea5dd9","./fish.js":"./fish.js?v=073a6f229431","./foot-load.js":"./foot-load.js?v=bcd06a9fdb2a","./adjacent-rides.js":"./adjacent-rides.js?v=25eaab670df0","./reef-contact.js":"./reef-contact.js?v=cc3fcd046d0e","./foil-geometry.js":"./foil-geometry.js?v=1290a6f072f8","./adjacent-takes.js":"./adjacent-takes.js?v=86b9a7737e9e","./wave-set.js":"./wave-set.js?v=ce4e2f7e68bc","./jet-feedback.js":"./jet-feedback.js?v=0aa704975c89","./gate-field.js":"./gate-field.js?v=7328307a4fab","./jet-visual.js":"./jet-visual.js?v=6c428f0e2374","./arrival.js":"./arrival.js?v=74cf92ae18de","./second-takes.js":"./second-takes.js?v=4cd1b7d1a654","./foil-tip.js":"./foil-tip.js?v=b9779a439eed","./wake-atlas.js":"./wake-atlas.js?v=2db63aadf0b9","./entry-air.js":"./entry-air.js?v=177f5bf1e687","./water-window.js":"./water-window.js?v=2c8349a912c5","./pump-work.js":"./pump-work.js?v=74c699d85bd1","./fin-array.js":"./fin-array.js?v=f7754808df36","./grip-load.js":"./grip-load.js?v=69e5a3f6fd4c","./jet-flight.js":"./jet-flight.js?v=4cde7fa409d8","./ridge-transects.js":"./ridge-transects.js?v=02a6397975c0","./ridge.js":"./ridge.js?v=f8b585337884","./foam-advection.js":"./foam-advection.js?v=f823c771ec0f","./release-mixture.js":"./release-mixture.js?v=fdafc8b1a0b0","./detached.js":"./detached.js?v=d7776ec191bb","./veil.js":"./veil.js?v=028a3e627615","./sole.js":"./sole.js?v=0134e45e6485","./deck-space.js":"./deck-space.js?v=5a5ce93e8d1f","./contact-slip.js":"./contact-slip.js?v=3230558b4cb6","./airway-probe.js":"./airway-probe.js?v=5077e0e32d89","./wing-blades.js":"./wing-blades.js?v=65df02b59fcc","./roller-depth.js":"./roller-depth.js?v=87df2cd244c1","./strike-history.js":"./strike-history.js?v=ff6f7ec3f4b8","./ripple-table.js":"./ripple-table.js?v=0799423805ba","./ripple-mode.js":"./ripple-mode.js?v=769a65ed4a98","./detached-contact.js":"./detached-contact.js?v=05ff0c44c933","./season.js":"./season.js?v=96d33a3c2cb6","./fps-meter.js":"./fps-meter.js?v=0ba059edb194","./verdict.js":"./verdict.js?v=e972066f93cb","./ridge-basis.js":"./ridge-basis.js?v=93d3d7229afc","./swell-selection.js":"./swell-selection.js?v=acf9da50404b","./cross-swell.js":"./cross-swell.js?v=b7694c08633b","./surge.js":"./surge.js?v=ffd06e4654a5","./surge-option.js":"./surge-option.js?v=4010eb5a2912","./surge-window.js":"./surge-window.js?v=30d7e36efc2b","./surge-noise.js":"./surge-noise.js?v=e38725162929","./watch-orbit.js":"./watch-orbit.js?v=2c6cd82cab59","./watch.js":"./watch.js?v=2d95dcc7d97e","./fps-dock.js":"./fps-dock.js?v=b8c02f4b6410","./foil-altitude.js":"./foil-altitude.js?v=fb36ea98618c"}}</script>
+<script type="module" src="./game.js?v=4566d01bd572"></script>
 </body>
 </html>
