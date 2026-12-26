@@ -1,13 +1,14 @@
 // Move a visible meter at layout changes only. Keep it to the right when
 // possible, including when GPS and the optional force plots are open.
 const clearance=5;
-const neighbors='nav,#bearing,#gps,#forcePolars,#stick,#wingPad,#stance,.ridePanel,#readout,#speedTarget,#trimPanel,#powerGauge,#lieDown,#foilAltitude,#status,#warning,#flowKey,.launch';
+const neighbors='nav,#bearing,#gps,#forcePolars,#stick,#wingPad,#stance,.ridePanel,#readout,#speedTarget,#trimPanel,#powerGauge,#wingFeedback,#lieDown,#foilAltitude,#status,#warning,#flowKey,.launch';
 
 export function dockFrameRate(panel){
   const main=panel.closest('main');
   const view=main.ownerDocument.defaultView;
   const touch=view.matchMedia('(pointer:coarse)');
   const observer=new ResizeObserver(place);
+  let gps;
   let boxes=[];
   function place(){
     if(panel.hidden||!panel.offsetWidth)return;
@@ -48,13 +49,18 @@ export function dockFrameRate(panel){
   }
   function start(){
     boxes=Array.from(main.querySelectorAll(neighbors));
+    gps=boxes.find(el=>el.id==='gps');
     for(const el of boxes)observer.observe(el);
     observer.observe(panel);
+    // Move before the next paint even if the new map replaces the GPS
+    // button at the same size or also moves the compass on short screens.
+    gps?.addEventListener('click',place);
     view.addEventListener('resize',place);
     place();
   }
   function stop(){
     observer.disconnect();
+    gps?.removeEventListener('click',place);
     view.removeEventListener('resize',place);
   }
   return {start,stop};

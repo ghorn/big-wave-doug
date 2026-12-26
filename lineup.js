@@ -1,4 +1,5 @@
 import * as T from './vendor/three.module.min.js';
+import {currentPrint} from './doug-closet.js';
 import {createDoug,tropicalSite,baySuit} from './surfer.js';
 import {portraitGear} from './gear-art.js';
 import {activeDesign,designKey} from './design.js';
@@ -59,6 +60,7 @@ export function makeLineup(el,onPick) {
     }
     const set=i=>fixed(i)?locked[climate]:regular;
     const wanted=grid?cards.map((_,i)=>i):[selected];
+    if(regular[3]&&regular[3].dataset.print!==currentPrint())delete regular[3];
     const missing=wanted.filter(i=>!set(i)[i]);
     if(missing.length)paint(missing,tropical,bay,gear,shape,(i,canvas)=>{set(i)[i]=canvas;});
     if(grid)for(const i of wanted){
@@ -102,7 +104,7 @@ export function makeLineup(el,onPick) {
     try{
       for(const i of indices){
         const kit=fixed(i)?null:studio;
-        const avatar=createDoug(T,i,tropical,fixed(i)?undefined:design,bay),group=avatar.group;
+        const avatar=createDoug(T,i,tropical,fixed(i)?undefined:design,bay,false,currentPrint()),group=avatar.group;
         scene.add(group);
         const d=[1.24,1.38,1.28,1.42,1.24,1.15,.73,.976][i];
         const camera=new T.OrthographicCamera(-d,d,d*height/width,-d*height/width,.1,80);
@@ -142,6 +144,7 @@ export function makeLineup(el,onPick) {
         canvas.width=width;canvas.height=height;
         canvas.setAttribute('aria-hidden','true');
         canvas.getContext('2d').drawImage(render.domElement,0,0);
+        if(i===3)canvas.dataset.print=currentPrint();
         store(i,canvas);
         kit?.detach();
         scene.remove(group);

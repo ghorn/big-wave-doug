@@ -945,3 +945,19 @@ body[data-mode=ready] #fpsMeter{bottom:auto;top:calc(var(--ts,4vh) + 52px)}
    left:calc(max(var(--ls),4vw) + clamp(72px,10vw,92px) + 6px);
  }
 }
+
+/* Wide wing instruments share a strip but sit outside the controls and GPS.
+   Keep the existing compact single gauge on phones and short windows. */
+#wingFeedback:not([hidden]){
+  grid-column:1/-1;display:flex;align-items:center;justify-self:start;
+  width:432px;gap:6px;padding:4px 8px;
+  color:#fff;background:var(--hud-bg,#03253ec4);border:1px solid #b0eef146;
+  border-radius:11px;box-shadow:0 2px 8px #021c3447;pointer-events:none;
+}
+body:not([data-mode=play]) #wingFeedback,
+#trimPanel[hidden] + #wingFeedback{display:none}
+#wingFeedback canvas{
+  position:static;inset:auto;display:block;flex:1;min-width:0;width:0;height:auto;
+}
+#wingFeedback canvas + canvas{border-left:1px solid #d1e2e942;padding-left:6px}
+body[data-mode=play]:has(#wingFeedback[data-wind=true]:not([hidden])) #vmg{display:none}

@@ -19,6 +19,7 @@ import {poseRider} from './rider-pose.js';
 export {poseRider} from './rider-pose.js';
 import {paintCoast} from './coast.js';
 import {designKey} from './design.js';
+import {currentPrint} from './doug-closet.js';
 import {createDoug,tropicalSite,baySuit} from './surfer.js';
 import {makeSpraySystem,seabirds} from './spray.js';
 import {makeReef} from './reef.js';
@@ -76,10 +77,11 @@ export function display(canvas) {
   function select(index,design=null){
     if(doug)scene.remove(doug.group);
     const site=activeBreak(),tropical=tropicalSite(site),bay=baySuit(site),cache=riders[bay?2:+tropical];
-    const key=designKey(design);
+    const print=index===3?currentPrint():'hibiscus';
+    const key=designKey(design)+'/'+print;
     if(cache[index]?.key!==key){
       cache[index]?.model.dispose();
-      cache[index]={key,model:createDoug(T,index,tropical,design,bay)};
+      cache[index]={key,model:createDoug(T,index,tropical,design,bay,false,print)};
     }
     doug=cache[index].model;
     scene.add(doug.group);

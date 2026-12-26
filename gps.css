@@ -34,3 +34,15 @@ body:not([data-mode=play]) #gps{display:none}
 @media(orientation:portrait) and (max-width:360px){
   #gps{top:calc(10vh + 245px)}
 }
+
+/* A little more chart at arm’s length. Leave the center free for
+   the wing and use the compact combination beside the force plots. */
+@media(pointer:fine) and (min-width:900px) and (min-height:600px){
+  #gps[aria-expanded=true]{width:clamp(210px,19vw,290px);height:auto;aspect-ratio:1.21}
+}
+@media(pointer:coarse) and (min-width:900px) and (min-height:600px) and (orientation:landscape){
+  #gps[aria-expanded=true]{width:clamp(185px,20vw,255px);height:auto;aspect-ratio:1.24}
+}
+@media(orientation:portrait) and (min-width:730px) and (min-height:900px){
+  #gps[aria-expanded=true]{width:clamp(185px,25vw,260px);height:auto;aspect-ratio:1.15}
+}

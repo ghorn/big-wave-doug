@@ -79,8 +79,13 @@ async function check(browser,width,height,touch){
   assert.equal(await page.locator('#breaks [role=tab]').count(),0);
   await activate('[data-mode-choice=open]');await activate('[data-menu=location]');await activate('[data-site=third]');
   assert.equal(await page.getAttribute('#breaks','data-page'),'setup');
-  await activate('[data-menu=feedback]');
-  await activate('[data-feedback=work]');await activate('#setupBack');
+  const feedback=page.locator('[data-menu=feedback]');
+  if(!touch&&width>=920&&height>=520)assert(!(await feedback.isVisible()));
+  else{
+    assert(await feedback.isVisible());
+    await activate('[data-menu=feedback]');
+    await activate('[data-feedback=work]');await activate('#setupBack');
+  }
   await activate('[data-menu=weather]');
   assert.equal(await page.locator('[data-preset]:visible').count(),6);
   await activate('[data-preset="2"]');

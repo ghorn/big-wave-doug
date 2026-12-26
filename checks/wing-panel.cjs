@@ -20,7 +20,9 @@ runBrowser(async browser=>{
         const el=id=>document.querySelector(id),rect=id=>el(id).getBoundingClientRect();
         const panel=rect('.ridePanel'),bad=[];
         if(panel.bottom>innerHeight*.42&&panel.right>innerWidth*.4)bad.push('center');
-        const items=['#rideSetup','#waterGauge','#phase','#foilDepth','.windDial','.windReading','#lieDown','#powerGauge','nav','#gps'];
+        const feedback=rect('#wingFeedback');
+        if(feedback.bottom>innerHeight*.42&&feedback.right>innerWidth*.4)bad.push('feedback center');
+        const items=['#rideSetup','#waterGauge','#phase','#foilDepth','.windDial','.windReading','#lieDown','#powerGauge','#wingFeedback','nav','#gps'];
         for(const [i,id] of items.entries()){
           const a=rect(id);
           if(!a.width)continue;

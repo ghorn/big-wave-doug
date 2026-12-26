@@ -40,7 +40,7 @@ async function run(browser,[spot,gear,launch],touch){
       const polar=el('#forcePolars');
       const tests=mode==='pause'?['#flowToggle','#polarToggle','#flowMode','#windMode','#windToggle',...wing?['#currentToggle','#currentMode']:[],'#continue','#changeSetup','#home','#instructions','#restart']:
         ['#forcePolars','#flowKey',...mode==='flow'?[]:['#gps']];
-      const against=mode==='pause'?tests:['.stats','#readout','#speedTarget','#trimPanel','nav','#gps','#bearing','#stick','#stance','#warning','#flowKey','#left','#right','#pump','#hard'];
+      const against=mode==='pause'?tests:['.stats','#readout','#speedTarget','#trimPanel','#wingFeedback','nav','#gps','#bearing','#stick','#stance','#warning','#flowKey','#left','#right','#pump','#hard'];
       for(const id of tests){
         const a=rect(id);
         const expected=mode==='pause'||mode==='both'||(id==='#forcePolars'?mode==='polar':mode==='flow');

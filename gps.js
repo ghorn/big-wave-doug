@@ -1,8 +1,8 @@
 import {focusGame} from './dom.js';
 import {activeBreak} from './breaks.js';
-import {shores,southPier,northPier,span as bridge,rock} from './strait.js';
+import {areaChart,areaView,drawArea} from './chart.js';
 // GPS uses horizontal position and ground speed. The water and the camera can
-// move independently. The Bay uses north up. Other plots map +Z up
+// move independently. Open water uses north up. Other plots map +Z up
 // the chart and mirror X according to the break's handedness.
 const {cos,sin,PI,min,max,hypot,round,abs}=Math;
 const mph=3600/1609.344;
@@ -24,7 +24,7 @@ export function makeGPS(){
   button.append(canvas);
   document.querySelector('main').append(button);
   const ctx=canvas.getContext('2d');
-  let w=0,h=0,bay=false,overview=false;
+  let w=0,h=0,bay=null,overview=false;
   // The other HUD elements also change every frame. Avoid forcing layout
   // after each of those updates just to measure this canvas.
   const resize=new ResizeObserver(([entry])=>{
@@ -33,16 +33,30 @@ export function makeGPS(){
   resize.observe(canvas);
   function expand(on){
     button.setAttribute('aria-expanded',String(on));
-    button.setAttribute('aria-label',!on?'Show GPS track':overview?'Zoom in on GPS track':'Minimize GPS track');
-    button.title=on&&overview?'San Francisco Bay · North up · Click to zoom to the local track':on?'GPS · Launch ring, board heading and speed over ground. Wind points downwind. Click to minimize.':'Show GPS track';
+    const action=!on?'Show GPS':!overview?'Minimize GPS':bay.id==='third'?'Show full Bay':bay.id==='regional'?'Show Third Avenue shoreline':'Zoom to ride';
+    button.setAttribute('aria-label',action);
+    button.dataset.chart=!on?'folded':overview?bay.id:'track';
+    const name=bay?.id==='hookipa'?'North Maui':bay?.id==='regional'?'San Francisco Bay':activeBreak().name;
+    button.title=on?(overview?name+' · North up · ': 'Launch, heading and ground speed · ')+action:action;
   }
   // Start folded on phones so the player can see past the right thumb.
   expand(!matchMedia('(pointer:coarse) and (max-height:550px), (pointer:coarse) and (max-width:550px)').matches);
-  button.onclick=()=>{
-    const opening=button.getAttribute('aria-expanded')==='false';
-    const zoom=overview&&!opening;
-    overview=bay&&opening;
-    expand(zoom||opening);
+  button.onclick=event=>{
+    if(button.getAttribute('aria-expanded')==='false'){
+      bay=areaChart(activeBreak().id);
+      overview=!!bay;
+      expand(true);
+    }else if(overview&&event.detail&&event.offsetX>w-min(w*.4,44)&&event.offsetY<min(h*.45,44)){
+      // A direct collapse target also works before cycling through the scales.
+      expand(false);
+    }else if(overview&&(bay.id==='third'||bay.id==='regional')){
+      bay=areaChart(bay.id==='third'?'regional':'shore');
+      expand(true);
+    }else if(overview){
+      bay=areaChart(activeBreak().id);
+      overview=false;
+      expand(true);
+    }else expand(false);
     focusGame();
   };
 
@@ -55,14 +69,17 @@ export function makeGPS(){
   let count,next,launch,x0,x1,y0,y1;
   function reset(){
     count=next=0;launch=null;interval=10;passage.length=0;
-    bay=activeBreak().id==='crissy';overview=bay;
+    bay=areaChart(activeBreak().id);overview=!!bay;
     button.removeAttribute('aria-description');
     expand(button.getAttribute('aria-expanded')==='true');
   }
   reset();
   const chartX=s=>bay?1:-s.handedness;
-  const fix=s=>({x:chartX(s)*s.position.x,y:bay?s.position.z:-s.position.z,
-    speed:hypot(s.velocity.x,s.velocity.z)*mph});
+  const fix=s=>{
+    const {x,z}=s.position;
+    const p=bay?bay.project(x,z):{x:chartX(s)*x,y:-z};
+    return {...p,speed:hypot(s.velocity.x,s.velocity.z)*mph};
+  };
   function indicator(label,color,x,y,direction){
     ctx.fillStyle=color;
     if(direction!=null){
@@ -82,8 +99,11 @@ export function makeGPS(){
       x0=x1=p.x;y0=y1=p.y;
       if(s.open){
         const drift=chartX(s)*s.weather.current;
+        const compass=['east','southeast','south','southwest','west','northwest','north','northeast'];
+        const direction=bay?compass[(round(bay.rotation*4/PI)+(drift>0?8:12))%8]:
+          (drift>0?'right':'left')+' of the chart';
         button.setAttribute('aria-description',drift?
-          'Current '+abs(drift).toFixed(1)+' knots toward the '+(drift>0?'right':'left')+' of the chart':'Slack current');
+          'Current '+abs(drift).toFixed(1)+' knots toward the '+direction:'Slack current');
       }
     }
     if(bay&&count%interval===0){
@@ -117,11 +137,11 @@ export function makeGPS(){
     const width=w-28,height=max(1,plot-26);
     const left=min(x0,here.x),right=max(x1,here.x),topY=min(y0,here.y),base=max(y1,here.y);
     const fit=min(width/max(28,right-left),height/max(28,base-topY));
-    const scale=overview?min((w-17)/max(6210,2*abs(here.x)+600),
-      max(1,plot-9)/max(3890,2*abs(here.y+1300)+400)):max(min(width,height)/260,fit);
+    const area=overview?areaView(bay.bounds,w,plot,here):null;
+    const scale=area?.scale??max(min(width,height)/260,fit);
     const follow=max(.35,fit/scale);
     const center=(a,b,v,span)=>v+max(-span/2,min((a+b)/2-v,span/2))*follow;
-    const cx=overview?0:center(left,right,here.x,width/scale),cy=overview?-1300:center(topY,base,here.y,height/scale);
+    const cx=area?.cx??center(left,right,here.x,width/scale),cy=area?.cy??center(topY,base,here.y,height/scale);
     const X=x=>w/2+(x-cx)*scale,Y=y=>header+plot/2+(y-cy)*scale;
     const x=X(here.x),y=Y(here.y),ox=X(launch.x),oy=Y(launch.y);
     const span=(small?21:34)/scale;
@@ -133,32 +153,11 @@ export function makeGPS(){
     ctx.beginPath();
     for(let i=ox%grid;i<w;i+=grid){ctx.moveTo(i,header);ctx.lineTo(i,h-band)}
     for(let i=oy%grid;i<h;i+=grid){ctx.moveTo(0,i);ctx.lineTo(w,i)}
-    ctx.lineWidth=1;ctx.strokeStyle='#a7f3f527';ctx.stroke();
-    if(bay){
-      const pen=(p,move=false)=>ctx[move?'moveTo':'lineTo'](X(p[0]),Y(p[1]));
-      ctx.strokeStyle='#86b6af';ctx.lineWidth=1.15;ctx.fillStyle='#54807888';
-      shores.forEach(path=>{
-        ctx.beginPath();pen(path[0],true);
-        for(const p of path)pen(p);
-        ctx.closePath();ctx.fill();ctx.stroke();
-      });
-      ctx.beginPath();pen(bridge(-1145),true);pen(bridge(900));
-      ctx.strokeStyle='#ff8d57';ctx.lineWidth=2;ctx.stroke();
-      for(const [px,py] of [southPier,northPier]){
-        ctx.fillStyle='#ffb349';
-        ctx.fillRect(X(px)-2,Y(py)-1,4,3);
-      }
-      if(overview){
-        ctx.font='bold '+(w<140?9:11)+'px system-ui';ctx.fillStyle='#fff';
-        ctx.textAlign='center';ctx.textBaseline='middle';
-        ctx.fillText('Gate',max(13,min(X(southPier[0]),X(0)-30)),Y(southPier[1])+8);
-        ctx.fillText('Alcatraz',min(w-(w<140?20:26),X(rock[0])),Y(rock[1])-10);
-        ctx.fillText('Crissy',X(0),min(h-band-6,Y(0)+13));
-      }
-    }
+    ctx.lineWidth=1;ctx.strokeStyle=overview?'#a7f3f514':'#a7f3f527';ctx.stroke();
+    if(bay)drawArea(ctx,bay,w,header,h-band,X,Y,x,y,overview);
     const sailing=s.wing||s.open;
     const windy=sailing&&s.weather.wind>0,angle=s.weather.angle*PI/180;
-    const wind=bay?angle:Math.atan2(-sin(angle),-s.handedness*cos(angle));
+    const wind=bay?angle+bay.rotation:Math.atan2(-sin(angle),-s.handedness*cos(angle));
     if(windy){
       ctx.save();ctx.translate(x,y);ctx.rotate(wind);
       ctx.setLineDash([4,5]);ctx.strokeStyle='#7bffe185';
@@ -207,7 +206,7 @@ export function makeGPS(){
     ctx.fillStyle=ink;ctx.fill();ctx.strokeStyle='white';ctx.stroke();
     ctx.restore();
     ctx.save();
-    ctx.translate(x,y);ctx.rotate(bay?PI/2-s.turn:-(s.turn+PI/2)*s.handedness);
+    ctx.translate(x,y);ctx.rotate(bay?PI/2-s.turn+bay.rotation:-(s.turn+PI/2)*s.handedness);
     if(small)ctx.scale(.78,.78);
     ctx.beginPath();ctx.moveTo(0,-10);ctx.lineTo(6,7);ctx.lineTo(0,4);ctx.lineTo(-6,7);
     ctx.closePath();ctx.strokeStyle=ink;ctx.stroke();ctx.fillStyle='white';ctx.fill();
@@ -220,7 +219,9 @@ export function makeGPS(){
     ctx.font='bold '+(small?9:11)+'px "Avenir Next",Arial,sans-serif';
     ctx.fillStyle='white';
     const pad=small?6:11,top=s.open?header/4:band/2,bottom=h-band/2;
-    ctx.fillText(overview?'N ↑':'GPS',pad,top+.7);
+    const heading=bay?.id==='regional'?'BAY':bay?.id==='shore'?'RAMPS':bay?.id==='third'?'3RD AVE':bay?.id==='crissy'?'GATE':'MAUI';
+    ctx.textAlign='left';
+    ctx.fillText(overview?w>=185?'N ↑   '+heading:'N ↑':'GPS',pad,top+.7);
     const wx=w-(s.open&&w<98?24:small?27:37);
     const label=!sailing?'SHORE':!windy?'CALM':w>=165?'WIND '+s.weather.wind+' kt':'WIND';
     indicator(label,aqua,wx,top,windy?wind:sailing?null:-PI/2);
@@ -229,10 +230,10 @@ export function makeGPS(){
       // Show the same vector on the overview and the zoomed chart.
       const drift=chartX(s)*s.weather.current;
       const value=drift?abs(drift).toFixed(1)+' kt':'SLACK';
-      indicator((w<112?'CUR ':'CURRENT ')+value,sky,wx,3*top,drift?(drift>0?0:PI):null);
+      indicator((w<112?'CUR ':'CURRENT ')+value,sky,wx,3*top,drift?(drift>0?0:PI)+(bay?.rotation||0):null);
     }
     ctx.lineWidth=1.7;ctx.strokeStyle='white';
-    ctx.beginPath();if(overview){ctx.moveTo(w-pad-4,top-4);ctx.lineTo(w-pad-4,top+4)}ctx.moveTo(w-pad-8,top);ctx.lineTo(w-pad,top);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(w-pad-8,top);ctx.lineTo(w-pad,top);ctx.stroke();
 
     // Exact scale bar and speed ramp. GPS speeds are mph like the main HUD.
     ctx.fillStyle='white';ctx.strokeStyle='#d8ffff';

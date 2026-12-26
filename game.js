@@ -8,6 +8,7 @@ import {fixedStep} from './clock.js';
 import {rideTape} from './replay.js';
 import {replayPanel} from './review.js';
 import {drawFoilHeight,drawDeckFeet} from './foil-altitude.js';
+import {dressForRide} from './doug-closet.js';
 import {readSetting,writeSetting} from './storage.js';
 import {lbf} from './force-sample.js';
 import {polarPanel} from './polar-panel.js';
@@ -375,6 +376,7 @@ function reset(home=false){
   title.reset();
   practice=false;fallKeys.length=0;
   if(!home)screenView.play();
+  dressForRide(surfer,home);
   showSurfer();splitBest=false;
   if(trace){trace.length=0;fallTrace.length=0}
   if(fall)fall.clear();

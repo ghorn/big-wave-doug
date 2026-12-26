@@ -5,6 +5,7 @@ import * as T from './vendor/three.module.min.js';
 import {seaHeight,seaSample,knot} from './conditions.js';
 import {landAt} from './strait.js';
 import {craftWakes,profiles} from './craft-wake.js';
+import {fleetKiteModel,createFleetKite,placeFleetKite,hideFleetKite} from './fleet-kite.js';
 const {PI,cos,sin,abs,hypot,floor,min}=Math;
 const random=x=>{const y=sin(x*787.726+13)*43758.55;return y-floor(y)};
 const V=(...a)=>new T.Vector3(...a);
@@ -26,11 +27,10 @@ export function reachPath(i,j,t,w){
     style:(floor(random(seed+7)*palettes.length)+2*i+j)&3,phase:seed+t*.69,turnRate};
 }
 
-// One combined coloured silhouette per sailor. +X along the hull,
-// +Z toward the wing. Two fine flying lines tie each kite to the bar.
+// The rider and wing silhouettes follow the existing world lanes.
 function makeModel(kite,style){
   const [cloth,tip]=palettes[style],ink=0x17253e,ivory=0xfff7e6;
-  const pos=[],colors=[],lines=[];
+  const pos=[],colors=[];
   const col=new T.Color();
   function tri(a,b,c,color){
     col.setHex(color);
@@ -61,27 +61,22 @@ function makeModel(kite,style){
     bar(knee,V(d*.34,h+.09,0),.071,ink,.052);
     bar(shoulder.clone().addScaledVector(V(1,0,0),d*.16),grip.clone().addScaledVector(V(1,0,0),d*.19),.059,ink,.047);
   }
-  const panel=(u,v)=>{
-    const a=u*1.22;
-    // Kites in different parts of their wind windows. Tilt the arc
-    // with the lines as the pilot moves it toward the water.
-    const tilt=[.24,-.31,.48,-.17][style];
-    const span=4.6+(3.65+.18*style)*sin(a),height=18.9-3.7*(1-cos(a))-.66*v;
-    return kite ? V(span*cos(tilt)+height*sin(tilt),height*cos(tilt)-span*sin(tilt),8.7-2.25*v+.56*sin(v*PI)) :
-      V(.98-1.65*v-.64*u*u,h+1.82+u*1.28+.51*(1-u*u),.54+u*1.16+.18*sin(PI*v));
-  };
-  for(let i=0;i<14;i++){
-    const u=i/7-1,v=(i+1)/7-1,color=i===0||i===13||i===4?tip:i===1||i===12||i===6?ink:cloth;
-    for(const [a,b,c] of [[0,.115,ink],[.115,.74,color],[.74,1,i%3===0?ivory:color]])
-      quad(panel(u,a),panel(v,a),panel(v,b),panel(u,b),c);
+  const barEnds=kite?[-.19,.19].map(x=>grip.clone().addScaledVector(V(1,0,0),x)):null;
+  if(barEnds)bar(barEnds[0],barEnds[1],.028,ink);
+  else{
+    const panel=(u,v)=>V(.98-1.65*v-.64*u*u,h+1.82+u*1.28+.51*(1-u*u),.54+u*1.16+.18*sin(PI*v));
+    for(let i=0;i<14;i++){
+      const u=i/7-1,v=(i+1)/7-1,color=i===0||i===13||i===4?tip:i===1||i===12||i===6?ink:cloth;
+      for(const [a,b,c] of [[0,.115,ink],[.115,.74,color],[.74,1,i%3===0?ivory:color]])
+        quad(panel(u,a),panel(v,a),panel(v,b),panel(u,b),c);
+    }
+    bar(grip,panel(0,.42),.066,ink);
   }
-  if(kite)for(const u of [-1,1])lines.push(grip,panel(u,0));
-  else bar(grip,panel(0,.42),.066,ink);
   const geo=new T.BufferGeometry();
   geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
   geo.computeBoundingSphere();
-  return {geo,lines:kite?new T.BufferGeometry().setFromPoints(lines):null};
+  return {geo,barEnds,canopy:kite?fleetKiteModel(style):null};
 }
 export function windFleet(scene){
   const models=[],pool=[];
@@ -90,9 +85,8 @@ export function windFleet(scene){
     const mesh=new T.Mesh(undefined,new T.MeshBasicMaterial({
       side:T.DoubleSide,vertexColors:true,transparent:true,depthWrite:false,forceSinglePass:true}));
     mesh.renderOrder=1;
-    const strings=new T.LineSegments(undefined,new T.LineBasicMaterial({color:0x253740,transparent:true,depthWrite:false}));
-    mesh.add(strings);scene.add(mesh);
-    return {mesh,strings};
+    scene.add(mesh);
+    return {mesh,kite:null};
   }
   return (s,site,day)=>{
     const t=s.elapsed,w=s.weather,a=w.angle*PI/180,origin=s.position;
@@ -113,7 +107,7 @@ export function windFleet(scene){
         const sea=seaSample(r.x,r.z,t,w);
         const index=2*r.style+Number(r.kite);
         const model=models[index]??=makeModel(r.kite,r.style);
-        const {mesh,strings}=pool[n++]??=create();
+        const host=pool[n++]??=create(),{mesh}=host;
         mesh.name=r.kite?'Distant kiteboarder':'Distant wingfoiler';
         mesh.geometry=model.geo;mesh.visible=true;
         mesh.position.set(dx,sea.y,dz);
@@ -122,11 +116,14 @@ export function windFleet(scene){
           (r.kite?.52:.24)*(sea.dx*r.dx+sea.dz*r.dz),'YZX');
         mesh.material.opacity=alpha;mesh.material.color.setScalar(day===0?1:.83);
         trails.push({i,j,d,alpha,kite:r.kite});
-        strings.visible=r.kite;
-        if(r.kite){strings.geometry=model.lines;strings.material.opacity=.27*alpha}
+        if(r.kite)placeFleetKite(host.kite??=createFleetKite(scene),mesh,model,r,a,alpha,day);
+        else hideFleetKite(host.kite);
       }
     }
-    for(;n<pool.length;n++)pool[n].mesh.visible=false;
+    for(;n<pool.length;n++){
+      pool[n].mesh.visible=false;
+      hideFleetKite(pool[n].kite);
+    }
     trails.sort((a,b)=>a.d-b.d);
     const room=(x,z)=>site==='crissy'&&landAt(x,z)?0:fade((hypot(x-origin.x,z-origin.z)-12)/10);
     const height=(x,z)=>seaHeight(origin.x+x,origin.z+z,t,w);

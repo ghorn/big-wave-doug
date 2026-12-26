@@ -43,10 +43,17 @@ async function run(browser){
    const issues=await page.evaluate(debug=>{
      const rect=s=>document.querySelector(s).getBoundingClientRect();
      const bad=[];
+     const wide=innerWidth>=960&&innerHeight>=600;
+     const touchGauge=wide?[]:['#powerGauge'];
+     const feedback=wide?'#wingFeedback':'#powerGauge';
      const gps=document.getElementById('gps');
+     const setGPS=expanded=>{
+       for(let k=0;k<5&&gps.getAttribute('aria-expanded')!==String(expanded);k++)gps.click();
+       if(gps.getAttribute('aria-expanded')!==String(expanded))bad.push('cannot change map visibility');
+     };
      for(const expanded of [false,true]){
-       if((gps.getAttribute('aria-expanded')==='true')!==expanded)gps.click();
-       const items=['#fpsMeter','#flowKey','#wingPad','#foilAltitude','.stats','#readout','#speedTarget','.windDial','.windReading','#lieDown','#powerGauge','nav','#gps','#bearing','#stance','#stick','#warning'];
+       setGPS(expanded);
+       const items=['#fpsMeter','#flowKey','#wingPad','#foilAltitude','.stats','#readout','#speedTarget','.windDial','.windReading','#lieDown',feedback,'nav','#gps','#bearing','#stance','#stick','#warning'];
        for(const [i,id] of items.entries()){
          const a=rect(id);
          if(!a.width)continue;
@@ -57,12 +64,12 @@ async function run(browser){
            if(overlap>1&&Math.min(a.bottom,r.bottom)-Math.max(a.top,r.top)>1)bad.push(id+' '+b+' '+Math.ceil(overlap));
          }
        }
-       for(const s of ['#lieDown','#powerGauge','#rideSetup','#stance','#wingPad','#stick']){
+       for(const s of ['#lieDown',...touchGauge,'#rideSetup','#stance','#wingPad','#stick']){
          const r=rect(s),e=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
          if(!e?.closest(s))bad.push(s+' unreachable');
        }
      }
-     gps.click();
+     setGPS(false);
      // The old top strip had to stay above the rider. A vertical stack must
      // leave the entire central third clear, including on short displays.
      const hull=rect('.ridePanel');
@@ -71,11 +78,16 @@ async function run(browser){
      const height=rect('#foilAltitude');
      if(!height.width||height.right>innerWidth/3)bad.push('missing or intrusive foil altitude');
 
-     if(!rect('#powerGauge canvas').width&&!rect('.powerSummary').width)bad.push('unreadable graph');
-     for(const id of ['#rideSetup','#lieDown','#powerGauge']){
+     if(wide){
+       for(const mode of ['pull','work','upwind']){
+         const graph=rect(`#wingFeedback [data-feedback-plot=${mode}]`);
+         if(graph.width<125||graph.height<32)bad.push('unreadable '+mode);
+       }
+     }else if(!rect('#powerGauge canvas').width&&!rect('.powerSummary').width)bad.push('unreadable graph');
+     for(const id of ['#rideSetup','#lieDown',...touchGauge]){
        if(rect(id).height<(id==='#rideSetup'?30:debug?38:40))bad.push(id+' tap height');
      }
-     for(const id of ['#rideBreak','#rideSurfer','#speed','#height','#vmg','#waterSpeed','#foilEstimate',
+     for(const id of ['#rideBreak','#rideSurfer','#speed','#height',...(wide?[]:['#vmg']),'#waterSpeed','#foilEstimate',
        '#planeEstimate','#phase','#foilDepth','#sheetBar','#windSpeed','#sheetValue']){
        if(!rect(id).width||!rect(id).height)bad.push('missing '+id);
      }

@@ -1,3 +1,4 @@
+import {islandCloth,prints} from './doug-prints.js';
 import {footTarget} from './deck-space.js';
 import {smoothstep} from './math.js';
 import {icePaint,snowflakes} from './ice-art.js';
@@ -17,13 +18,15 @@ export function baySuit(site){
 
 // Doug and his gun. Lengths in metres, nose along +X, deck normal along +Y.
 // Meshes are built in joint space once. Each moving part needs one draw call.
-export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false,poseOnly=false) {
+export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false,poseOnly=false,print='hibiscus') {
   const T = THREE, V = (x=0,y=0,z=0) => new T.Vector3(x,y,z);
   const X=V(1), Y=V(0,1), Z=V(0,0,1), {sin,cos,sqrt,PI} = Math;
   const group = new T.Group(), board = new T.Group(), body = new T.Group();
   const ryan=variant===0, veteran=variant===1, fabriel=variant===2, uncle=variant===3;
   const elsa=variant===4, swimmer=variant===5, bodyboard=variant===6, float=variant===7;
   group.name=['Florida Ryan','Old Fat Laird','Fabriel','Uncle Doug','Elsa','Brent','Eleanor','Savannah'][variant];
+  const dyes=uncle&&!poseOnly&&prints[print];
+  if(uncle)group.userData.print=print;
   group.userData.tropical=tropical;
   group.userData.baySuit=bay;
   // Keep the same interface for spray and rig inspection, but never put a
@@ -150,9 +153,10 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false,
         return cos(a)<0?0x1462c4:aqua;
       }
       if(uncle){
-        if((x>=-1.365&&x< -1.24)||(x>=1.24&&x<1.36))return teal;
-        if((x>=-1.208&&x< -1.14)||(x>=1.13&&x<1.205))return 0xff5620;
-        if((x>=-1.105&&x< -1.053)||(x>=1.045&&x<1.10))return 0xffb014;
+        if((x>=-1.365&&x< -1.24)||(x>=1.24&&x<1.36))return dyes?dyes[2]:teal;
+        if((x>=-1.208&&x< -1.14)||(x>=1.13&&x<1.205))return dyes?dyes[1]:0xff5620;
+        if((x>=-1.105&&x< -1.053)||(x>=1.045&&x<1.10))return dyes?dyes[3]:0xffb014;
+        if(dyes)return rail<.21?dyes[0]:rail<.31?dyes[3]:0xfff3dc;
         if(rail<.21)return 0x075867;
         if(rail<.31)return 0xfaa127;
         return 0xfff3ca;
@@ -179,6 +183,13 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false,
     // Soft contact shading where the feet meet the waxed deck. Interpolate it
     // away on separation without needing a shadow-map pass over the ocean.
     const deckMesh=builds.get(deck);
+    if(dyes){
+      deckMesh.uv=[];
+      for(let i=0;i<deckMesh.positions.length;i+=3){
+        const x=deckMesh.positions[i]/scaleX,z=deckMesh.positions[i+2]/scaleZ;
+        deckMesh.uv.push(.5+x*.33,1-(893+z*335)/1024);
+      }
+    }
     function footprint(x,z,heading){
       const length=(sin(heading)*x+cos(heading)*z)/.143;
       const width=(cos(heading)*x-sin(heading)*z)/.069;
@@ -212,7 +223,7 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false,
         return p;
       });
       for(let j=first;j<points.length;j+=3){points[j]*=scaleX;points[j+2]*=scaleZ}
-    }else if(!bodyboard)stroke(deck,veteran?teal:ryan?red:0xa26337,stringer,[.004,.004]);
+    }else if(!bodyboard&&!dyes)stroke(deck,veteran?teal:ryan?red:0xa26337,stringer,[.004,.004]);
     const fins=boardFins(hull,design);
     for(const s of (bodyboard||!fins.count?[]:fins.count===1?[0]:[-1,0,1])){
       const x=-half+(s ? fins.side : .20),z=s*fins.offset;
@@ -265,14 +276,37 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false,
   const panels=(i,a)=>Math.abs(sin(a))<.48||i<2?navy:i>7?gold:jersey;
   const stripes=i=>i===4||i===6||i===8?bone:i===3||i===7?0x54dcd2:jersey;
   const suit=(i,a)=>i>8?amethyst:i<3?navy:Math.abs(sin(a))<.41?0x053852:jersey;
-  if(tropical||fabriel)cutJersey(tools,chest,shirt,tropical?shirtPrint:frenchPanels);
+  // Use a second vertex at the side seam so the repeat wraps without
+  // interpolating all the way across the texture on the last strip.
+  function printShirt(node,rows,sleeve=false){
+    const m=builds.get(node),n=sleeve?20:40,start=m.positions.length/3;
+    const stride=n+1;
+    m.uv=[];
+    for(let i=0;i<start;i++)m.uv.push(.5,.255);
+    const top=sleeve?512:0,h=sleeve?224:512;
+    for(let i=0;i<rows.length;i++){
+      const [y,w,d,,z=0]=rows[i];
+      for(let k=0;k<=n;k++){
+        const a=k*2*PI/n,j=start+i*stride+k;
+        vertex(m,V(w*cos(a),y,z+d*sin(a)),0xffffff);
+        const f=(rows.at(-1)[0]-y)/(rows.at(-1)[0]-rows[0][0]);
+        m.uv.push(k/n,1-(top+2+(h-4)*(sleeve?1-f:f))/1024);
+        if(k&&i)m.indices.push(j-stride-1,j-1,j-stride,j-stride,j-1,j);
+      }
+    }
+    const end=start+(rows.length-1)*stride;
+    for(let k=1;k<n-1;k++)m.indices.push(start,start+k,start+k+1,end,end+k+1,end+k);
+    m.seam={start,stride,end};
+  }
+  if(dyes)printShirt(chest,shirt);
+  else if(tropical||fabriel)cutJersey(tools,chest,shirt,tropical?shirtPrint:frenchPanels);
   else loft(chest,elsa?suit:float?stripes:ryan?(_,a)=>Math.abs(sin(a))<.47?bone:jersey:veteran?panels:jersey,shirt,40);
   if(!uncle&&!swimmer&&!veteran)loft(chest,elsa?gold:fabriel?ink:navy,[[.098,.161,.123],[.121,.162,.124]],24);
   // Tuck the neck inside the tall collar on the fitted jerseys.
   const neck=tropical||fabriel?[.53,.074,.063,0,.004]:[.53,.076,.073,0,.01];
   loft(chest,tan,[[.484,.099,.091],neck,[.601,.063,.062,0,.033],
     [.658,.069,.064,0,.04]],20);
-  if(!swimmer||tropical||bay)loft(chest,tropical?sleeveColor:uncle?0xd62d19:elsa?amethyst:fabriel?cobalt:veteran?navy:ink,[[.534,.117,.088,0,.002],[.548,.097,.083,0,.005],[.557,.089,.079,0,.01]],24);
+  if(!swimmer||tropical||bay)loft(chest,dyes?dyes[0]:tropical?sleeveColor:uncle?0xd62d19:elsa?amethyst:fabriel?cobalt:veteran?navy:ink,[[.534,.117,.088,0,.002],[.548,.097,.083,0,.005],[.557,.089,.079,0,.01]],24);
   for(const s of [-1,1]){
     if(tropical||uncle||veteran||swimmer||ryan||fabriel||elsa)continue;
     for(const z of [-.02,.016]){
@@ -424,13 +458,13 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false,
     }
   }
   if(uncle){
-    aloha(chest,shirt);
+    if(!dyes)aloha(chest,shirt);
     if(!tropical)for(let k=0;k<5;k++){
       const y=.124+.071*k;
       oval(chest,bone,V(0,y,[.151,.148,.136,.134,.139][k]),.008,.008,.005);
     }
     if(!tropical)for(const s of [-1,1]){
-      stroke(chest,0xc12411,[V(.046*s,.453,.129),V(.083*s,.497,.095),V(.102*s,.542,.014)],[.012,.023]);
+      stroke(chest,dyes?dyes[0]:0xc12411,[V(.046*s,.453,.129),V(.083*s,.497,.095),V(.102*s,.542,.014)],[.012,.023]);
     }
     ukulele();
   }
@@ -664,12 +698,13 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false,
     if(!bay&&!tropical&&(swimmer||float))loft(upper,skin,[...sleeve.slice(0,5),...arm.slice(1)],20);
     else{
       loft(upper,armColor,arm);
-      loft(upper,tropical?sleeveColor:elsa?amethyst:veteran?gold:fabriel?cobalt:jersey,sleeve,20);
+      if(dyes)printShirt(upper,sleeve,true);
+      else loft(upper,tropical?sleeveColor:elsa?amethyst:veteran?gold:fabriel?cobalt:jersey,sleeve,20);
       if(tropical&&!bodyboard&&!fabriel){
         loft(upper,uncle?gold:hem,[[.132,.069,.073],[.163,.067,.071]],20);
       }else if(veteran)loft(upper,navy,[[.108,.074,.076],[.165,.068,.072]],20);
     }
-    if(uncle)aloha(upper,sleeve,true);
+    if(uncle&&!dyes)aloha(upper,sleeve,true);
     if((elsa&&!tropical)||fabriel) {
       loft(upper,fabriel?bone:frost,[[.112,.073,.076],[.131,.07,.073]],20);
       loft(upper,fabriel?red:jersey,[[.154,.068,.072],[.163,.067,.071]],20);
@@ -731,7 +766,10 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false,
     }
   }
   const fabric = poseOnly?null:new T.MeshStandardMaterial({vertexColors:true,roughness:.65,metalness:0});
-  const gloss = poseOnly?null:new T.MeshStandardMaterial({vertexColors:true,roughness:ryan?.45:.28,metalness:0});
+  const cloth=dyes?islandCloth(T,print):null;
+  const printed=cloth?fabric.clone():null;
+  if(printed)printed.map=cloth;
+  const gloss = poseOnly?null:new T.MeshStandardMaterial({vertexColors:true,roughness:ryan?.45:.28,metalness:0,map:cloth});
   // Slim the neoprene panels and limbs around their existing bone
   // axes, keeping joint lengths and the board geometry intact.
   if(fabriel){
@@ -758,6 +796,19 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false,
       g.setAttribute('position',new T.Float32BufferAttribute(m.positions,3));
       g.setAttribute('color',new T.Float32BufferAttribute(m.rgb,3));
       g.setIndex(m.indices); g.computeVertexNormals();
+      if(m.uv){
+        // Fixed white texel for buttons, skin, instrument and fin geometry.
+        while(m.uv.length<m.positions.length/3*2)m.uv.push(.5,.255);
+        g.setAttribute('uv',new T.Float32BufferAttribute(m.uv,2));
+        if(m.seam){
+          const {start,stride,end}=m.seam,n=g.attributes.normal;
+          for(let j=start;j<=end;j+=stride){
+            const k=j+stride-1;
+            const v=V().fromBufferAttribute(n,j).add(V().fromBufferAttribute(n,k)).normalize();
+            n.setXYZ(j,v.x,v.y,v.z);n.setXYZ(k,v.x,v.y,v.z);
+          }
+        }
+      }
       if(m.thumb){
         // Bend the four fingers around the outside of the rail. The palm
         // faces along local Y and the nails turn toward local Z.
@@ -774,7 +825,7 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false,
         g.morphAttributes.position=[attr];
         g.morphAttributes.normal=[grip.attributes.normal];
       }
-      const mesh=new T.Mesh(g,node===deck?gloss:fabric);
+      const mesh=new T.Mesh(g,node===deck?gloss:m.uv?printed:fabric);
       mesh.castShadow=true; mesh.receiveShadow=true;
       node.add(mesh);
     }
@@ -1251,9 +1302,9 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false,
   // under this board while a different shape is being selected.
   function dispose(){
     for(const node of [body,board])node.traverse(child=>{
-      if(child.material===gloss||child.material===fabric)child.geometry.dispose();
+      if(child.material===gloss||child.material===fabric||child.material===printed)child.geometry.dispose();
     });
-    gloss?.dispose();fabric?.dispose();
+    gloss?.dispose();fabric?.dispose();printed?.dispose();cloth?.dispose();
     if(submerged instanceof T.Mesh)submerged.material.dispose();
   }
   return {group,update,rig,dispose};

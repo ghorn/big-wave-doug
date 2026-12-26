@@ -37,10 +37,17 @@ async function run(browser){
    const issues=await page.evaluate(()=>{
      const rect=s=>document.querySelector(s).getBoundingClientRect();
      const bad=[];
+     const wide=innerWidth>=960&&innerHeight>=600;
+     const touchGauge=wide?[]:['#powerGauge'];
+     const feedback=wide?'#wingFeedback':'#powerGauge';
      const gps=document.getElementById('gps');
+     const setGPS=expanded=>{
+       for(let k=0;k<5&&gps.getAttribute('aria-expanded')!==String(expanded);k++)gps.click();
+       if(gps.getAttribute('aria-expanded')!==String(expanded))bad.push('cannot change map visibility');
+     };
      for(const expanded of [false,true]){
-       if((gps.getAttribute('aria-expanded')==='true')!==expanded)gps.click();
-       const items=['#foilAltitude','.stats','#readout','#speedTarget','.windDial','.windReading','#lieDown','#powerGauge','nav','#gps','#bearing','#stance','#stick','#warning'];
+       setGPS(expanded);
+       const items=['#foilAltitude','.stats','#readout','#speedTarget','.windDial','.windReading','#lieDown',feedback,'nav','#gps','#bearing','#stance','#stick','#warning'];
        for(const [i,id] of items.entries()){
          const a=rect(id);
          if(!a.width)continue;
@@ -51,12 +58,12 @@ async function run(browser){
            if(overlap>1&&Math.min(a.bottom,r.bottom)-Math.max(a.top,r.top)>1)bad.push(id+' '+b+' '+Math.ceil(overlap));
          }
        }
-       for(const s of ['#lieDown','#powerGauge','#rideSetup']){
+       for(const s of ['#lieDown',...touchGauge,'#rideSetup']){
          const r=rect(s),e=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
          if(!e?.closest(s))bad.push(s+' unreachable');
        }
      }
-     gps.click();
+     setGPS(false);
      // A vertical stack can extend down the left edge. The horizontal strip
      // must still lie above the rider, or in the gap between the thumb pads.
      const hull=rect('.ridePanel'),wind=rect('#trimPanel'),height=rect('#foilAltitude');
@@ -68,11 +75,16 @@ async function run(browser){
      const side=wind.right<=innerWidth*.425;
      const upperLeft=wind.bottom<=innerHeight*.44&&wind.right<=innerWidth*.46;
      if(!inGap&&!side&&!upperLeft)bad.push('wind overlaps rider corridor');
-     if(rect('#powerGauge canvas').width<100)bad.push('unreadable graph');
-     for(const id of ['#rideSetup','#lieDown','#powerGauge']){
+     if(wide){
+       for(const mode of ['pull','work','upwind']){
+         const graph=rect(`#wingFeedback [data-feedback-plot=${mode}]`);
+         if(graph.width<125||graph.height<32)bad.push('unreadable '+mode);
+       }
+     }else if(rect('#powerGauge canvas').width<100)bad.push('unreadable graph');
+     for(const id of ['#rideSetup','#lieDown',...touchGauge]){
        if(rect(id).height<(id==='#rideSetup'?30:40))bad.push(id+' tap height');
      }
-     for(const id of ['#rideBreak','#rideSurfer','#speed','#height','#vmg','#waterSpeed','#foilEstimate',
+     for(const id of ['#rideBreak','#rideSurfer','#speed','#height',...(wide?[]:['#vmg']),'#waterSpeed','#foilEstimate',
        '#planeEstimate','#phase','#foilDepth','#sheetBar','#windSpeed','#sheetValue']){
        if(!rect(id).width||!rect(id).height)bad.push('missing '+id);
      }

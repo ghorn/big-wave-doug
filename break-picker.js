@@ -12,6 +12,7 @@ import {rippleMode,rippleRequest} from './ripple-mode.js';
 import {rippleAvailable} from './ripple-table.js';
 import {canVarySwell} from './swell-selection.js';
 import {breaks,activeBreak,setBreak,courseLength} from './breaks.js';
+import {wideWingFeedback} from './power.js';
 const feet=site=>Math.round(3.28084*site.meters)+' ft';
 
 // Small, original surf travel posters in the same palette as the lineup.
@@ -189,7 +190,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false,
       (!fixed&&(base.gear!==draft.gear||base.launch!==draft.launch||base.neighbors!==draft.neighbors||base.sets!==draft.sets||(draft.sets&&base.varied!==draft.varied)||base.startOutside!==draft.startOutside||!!base.startApproach!==!!draft.startApproach||designKey(base.design)!==designKey(draft.design)))||
       (site.open&&(!sameWeather(live.weather,draft.weather)||!!live.weather[extra()]!==!!draft.weather[extra()]||
         !!live.weather.gateField!==!!draft.weather.gateField));
-    const meter=feedback!==initialFeedback&&draft.gear==='wing'&&!fixed;
+    const meter=!wideWingFeedback.matches&&feedback!==initialFeedback&&draft.gear==='wing'&&!fixed;
     return {rider,options,meter,any:rider||options||meter};
   }
   const cards=breaks.map(site=>{
@@ -253,7 +254,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false,
     menus.gear.hidden=!!fixed;
     menus.launch.hidden=lockedLaunch&&!canVarySwell(site);
     menus.weather.hidden=!site.open;
-    menus.feedback.hidden=gear!=='wing';
+    menus.feedback.hidden=gear!=='wing'||wideWingFeedback.matches;
     const values={surfer:rider.name,location:site.name,
       gear:gearNames[gear]+(activeDesign(gear,draft.design)?' ✦':'')+(!fixed&&lockedLaunch?' · '+launchLabel(gear,launch):''),
       launch:launchName,time:time[0].toUpperCase()+time.slice(1),
@@ -502,6 +503,11 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false,
     select(activeBreak().index);
     panel(focus);
   }
+  wideWingFeedback.addEventListener('change',()=>{
+    if(!dialog.open)return;
+    if(wideWingFeedback.matches&&page==='feedback')panel('setup');
+    else if(page==='setup')refresh();
+  });
   function apply(paddle=false){
     const change=changes(fixedRig(locals[lineup.index]));
     dialog.close();

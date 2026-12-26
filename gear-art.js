@@ -282,7 +282,7 @@ export function portraitGear(scene,winged,design){
   if(cord)cord.name='Wing wrist leash';
   function pose({rig},t){
     const {group,board,body,limbs}=rig;
-    print.dress(group.name);
+    print.dress(group.name,group.userData.print);
     rig.deck.visible=rig.leash.visible=false;
     board.add(foil.board);
     body.position.y+=.022;
@@ -467,7 +467,7 @@ export function gearArt(scene,mesh){
       foil??=foilBoard(print);
       foil.resize(kit);
       if(s.wing)canopy??=windWing(scene,print);
-      print.dress(rig.group.name);
+      print.dress(rig.group.name,rig.group.userData.print);
       if(rig!==prior){
         prior=rig;saved=rig.hull;
         rig.board.add(foil.board);

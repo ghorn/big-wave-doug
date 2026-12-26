@@ -1,6 +1,7 @@
 // One reusable 1024² print for the sail and both sides of the board. Layout
 // in projected metres keeps circles round despite the wing's swept panels.
 // The blank lower strip lets tubing, seams and foil tips share the draw.
+import {block,prints} from './doug-prints.js';
 import {CanvasTexture,SRGBColorSpace,Float32BufferAttribute,Color} from './vendor/three.module.min.js';
 
 const palettes={
@@ -31,10 +32,11 @@ export function foilPrint(){
     layers.push({color:geometry.attributes.color,yarns});
     active=null;
   }
-  function dress(name){
-    if(name===active)return;
-    active=name;
-    const [ink,mid,accent,light]=palettes[name]||palettes['Uncle Doug'];
+  function dress(name,print='hibiscus'){
+    const key=name+'/'+print;
+    if(key===active)return;
+    active=key;
+    const [ink,mid,accent,light]=prints[print]||palettes[name]||palettes['Uncle Doug'];
     const dyes={ink,mid,accent,light,carbon:'#0d1825',slate:'#264662'};
     const rgb=Object.fromEntries(Object.entries(dyes).map(([k,value])=>[k,new Color(value)]));
     for(const key in threads)threads[key].value.copy(rgb[key]);
@@ -42,13 +44,13 @@ export function foilPrint(){
       yarns.forEach((key,i)=>rgb[key]?.toArray(color.array,3*i));
       color.needsUpdate=true;
     }
-    paint(atlas.getContext('2d'),name,dyes);
+    paint(atlas.getContext('2d'),name,dyes,print);
     texture.needsUpdate=true;
   }
   return {texture,mapUV,attach,dress,threads};
 }
 
-function paint(c,name,{ink,mid,accent,light}){
+function paint(c,name,{ink,mid,accent,light},print){
   const frost=name==='Elsa',duck=name==='Fabriel',aloha=name==='Uncle Doug',sun=name==='Old Fat Laird';
   const white='#ffffff',cream='#fff3d5',gold='#ffb218',tangerine='#fc610c';
   const path=(color,d)=>{c.fillStyle=color;c.fill(new Path2D(d))};
@@ -116,7 +118,7 @@ function paint(c,name,{ink,mid,accent,light}){
     path(mid,'M-72 20 C-22 51 -8 22 11 1 Q0 27 54 33 Q11 40 -3 28 Q-22 60 -72 20');
   }
   const bolt=()=>path(light,'M-36 -94 L33 -94 L-4 -21 L56 -21 L-46 100 L-13 13 L-67 13 Z');
-  const emblem=aloha?flower:sun?sunset:frost?star:duck?mallard:bolt;
+  const emblem=prints[print]?()=>block(c,print):aloha?flower:sun?sunset:frost?star:duck?mallard:bolt;
   rect(white,0,0,1024,1024);
   c.save();c.translate(512,0);
   for(const side of [-1,1]){
@@ -151,8 +153,14 @@ function paint(c,name,{ink,mid,accent,light}){
       path(ink,'M0 452 Q253 526 512 364 L512 575 H0 Z');
       line(mid,37,'M0 484 Q243 571 512 410');
       line(light,11,'M0 461 Q257 552 512 398');
-      at(303,319,1.04,.34,flower);at(409,386,.41,.15,flower);
-      at(109,69,.52,.38,flower);at(219,444,.4,.8,flower);
+      if(prints[print]){
+        dot(ink,297,315,122);dot(light,297,315,114);dot(mid,297,315,105);
+        at(297,315,1.03,-.21,emblem);
+        at(123,93,.56,.27,emblem);at(163,427,.38,-.12,emblem);
+      }else{
+        at(303,319,1.04,.34,flower);at(409,386,.41,.15,flower);
+        at(109,69,.52,.38,flower);at(219,444,.4,.8,flower);
+      }
     }else if(sun){
       rect(accent,0,0,512,575);
       path(mid,'M0 371 L512 0 V350 L0 563 Z');
@@ -196,8 +204,13 @@ function paint(c,name,{ink,mid,accent,light}){
       at(-351,0,.48,.1,star);at(198,63,.56,.2,sparkle);at(226,-57,.9,.1,sparkle);
     }
     if(!aloha&&!sun&&!frost)dot(accent,0,0,98);
-    at(0,0,.9,.04,emblem);at(332,0,.99,-.24,emblem);
-    for(const x of [-410,240])for(const [i,tint] of [accent,light,mid].entries()){
+    if(prints[print]){
+      dot(light,0,0,101);dot(accent,0,0,93);
+      at(0,0,.83,.04,emblem);at(356,0,.82,-.17,emblem);
+    }else{
+      at(0,0,.9,.04,emblem);at(332,0,.99,-.24,emblem);
+    }
+    for(const x of [-410,prints[print]?201:240])for(const [i,tint] of [accent,light,mid].entries()){
       line(tint,13,`M${x-41+i*13} -149 l52 149 -52 149`);
     }
   }

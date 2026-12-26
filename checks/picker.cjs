@@ -95,7 +95,13 @@ async function check(browser,width,height,touch){
   };
   const visibleValues=attr=>page.locator('[data-'+attr+']:visible').evaluateAll(
     (buttons,key)=>buttons.map(b=>b.getAttribute('data-'+key)).sort(),attr);
+  const simultaneous=touch?width>=960&&height>=600&&width>height:width>=920&&height>=520;
   async function overview(kind,expected){
+    if(simultaneous&&expected.feedback){
+      expected={...expected};
+      delete expected.feedback;
+      assert(!await page.isVisible(menu('feedback')));
+    }
     assert(await page.isVisible('#breaks[open][data-page=setup] #setupHome'),'should return to the overview');
     assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height],'effective viewport');
     assert(!await page.isVisible('#setupBack'));
@@ -165,7 +171,7 @@ async function check(browser,width,height,touch){
     await overview('open',{location:'3rd Ave',surfer:'Old Fat Laird',gear:'Surfboard · Tow in',time:'Sunset',weather:'22 kt'});
     await setOption('gear','wing');
     await setOption('weather',2);
-    await setOption('feedback','upwind');
+    if(!simultaneous)await setOption('feedback','upwind');
     await setOption('launch','tow',['sail','tow']);
     const openDraft={...ocean,surfer:'Old Fat Laird',launch:'Tow in',weather:'30 kt',feedback:'Upwind'};
     await overview('open',openDraft);
@@ -187,7 +193,7 @@ async function check(browser,width,height,touch){
     await pickSpot('open','third');
     await overview('open',ocean);
     await pickSurfer(2);
-    await setOption('feedback','work');
+    if(!simultaneous)await setOption('feedback','work');
     await setOption('weather',2);
     await setOption('time','day');
     await setOption('launch','tow',['sail','tow']);
