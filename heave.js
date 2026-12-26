@@ -257,6 +257,7 @@ function sample(s,q,pos,velocity,dt,finish,press){
   }
   const line={line:row,buoyancy:physics[39],planing:physics[40],righting:physics[41]};
   return {b,f,q,e,jet,air,h,keel,vn,d,line,waterplane:local?.waterplane,
+    ...s.inspectFinReceipt&&!s.forecast&&{finReceipt:{fins:levels.fins,hullClearance:keel-levels.highest}},
     ...s.open&&s.foil&&s.inspectClearance&&!s.forecast&&{hullClearance:keel-levels.highest},arm:levels.arm,wetArea:levels.wetArea,finWet:levels.finWet,normal:physics[42],touch:physics[43],
     force:new V().fromArray(physics,44),alpha:physics[47],gap:physics[66]};
 }
@@ -306,6 +307,17 @@ function integrate(s,start,dt,sampleFeet,pump,press,monitor=true){
   // balance and contact referenced to the combined external acceleration.
   if(s.legY)w.force.y-=s.legY;
   if(s.inspectForces&&!s.forecast)s.forceSample=waterForces(s,w,physics);
+  if(w.finReceipt&&typeof s.inspectFinReceipt==='function'){
+    const vector=i=>Array.from(physics.subarray(i,i+3));
+    s.inspectFinReceipt({...w.finReceipt,dt,t:q.t,normal,touch,finWet:w.finWet,
+      fin:vector(77),finLat:b.fin,slip:b.slip,forward:b.forward,contact:b.contact,panels:vector(81),finAlpha:physics[80],net:vector(44),
+      netAlpha:physics[47],v0:s.velocity.toArray(),v1:vector(51),omega0:s.angular,
+      omega1:physics[58],avg:vector(54),relative:b.relative.toArray(),
+      midYaw:q.angular,heading:q.turn,trim:s.trim*s.stand,normalAxis:f.n.toArray(),
+      angularWork:physics[64],lateralWork:physics[61],
+      sources:[physics[59],physics[60],physics[62],physics[63]],
+      external:!!(w.jet||w.air||e||s.legY)});
+  }
   if(s.inspectFluidBudget&&(w.e?.waterBudget||w.e?.airBudget||w.air?.budget))
     (s.fluidBudget??=[]).push({dt,water:w.e?.waterBudget,air:w.e?.airBudget??w.air?.budget});
   const next={weather:a.weather,x:q.x+h*q.vx,a:q.a+h*q.va,t:a.t+dt,

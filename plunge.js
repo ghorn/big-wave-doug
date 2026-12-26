@@ -8,6 +8,7 @@ import {mix as blend} from './math.js';
 // The incoming swell is prescribed. The response to its jet is evolved.
 import {wasm,begin,end} from './native.js';
 import {rollerTop} from './whitewater.js';
+import {selectedCrest} from './approach.js';
 import {activeBreak,waveSpeed} from './breaks.js';
 import {beds} from './bathymetry.js';
 import {swell} from './swell.js';
@@ -768,12 +769,13 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
   }
   return {at};
 }
-let site,model,previewModel,recent;
+let site,model,previewModel,recent,incident;
 export function plunge(s,physics=false){
   const selected=activeBreak();
   if(selected.open||selected.shoreward)return null;
-  if(site!==selected){
-    site=selected;
+  const draw=selectedCrest(selected);
+  if(site!==selected||incident!==draw){
+    site=selected;incident=draw;
     model=previewModel=recent=null;
   }
   const preview=s.stage==='preview',time=s.t-1;

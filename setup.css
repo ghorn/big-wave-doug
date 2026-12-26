@@ -384,16 +384,17 @@
 }
 
 /* A wind modifier stays on when changing the underlying sea state. */
-:is(.windOption,.gateOption,#neighborRow,#setRow,#timingRow,#startStations label){
+:is(.windOption,.gateOption,#neighborRow,#setRow,#timingRow,#swellRow,#startStations label){
   display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;
   min-height:0;border-radius:11px;border:1px dashed #95d6dd90;
   color:#d1eef8;background:#123e52;font-weight:700;
   font-size:clamp(12px,2.15cqw,17px);line-height:1.07}
-:is(.windOption,.gateOption,#neighborRow,#setRow,#timingRow,#startStations label):has(:checked){border-style:solid;border-color:#ffd071;color:#ffda8d}
+:is(.windOption,.gateOption,#neighborRow,#setRow,#timingRow,#swellRow,#startStations label):has(:checked){border-style:solid;border-color:#ffd071;color:#ffda8d}
+#swellRow:has(:disabled){cursor:default}
 #weatherPresets .windOption:nth-child(odd){grid-column:1/-1}
 #weatherPresets .rippleStatus{grid-column:1/-1;padding:4px 2px 0;color:#bce6ec;font-size:.88rem}
-:is(.windOption,.gateOption,#neighborRow,#setRow,#timingRow,#startStations label) input{accent-color:#ffbf47;width:1.1em;height:1.1em;margin:0}
-:is(.windOption,.gateOption,#neighborRow,#setRow,#timingRow,#startStations label):focus-within{outline:2px solid #fff}
+:is(.windOption,.gateOption,#neighborRow,#setRow,#timingRow,#swellRow,#startStations label) input{accent-color:#ffbf47;width:1.1em;height:1.1em;margin:0}
+:is(.windOption,.gateOption,#neighborRow,#setRow,#timingRow,#swellRow,#startStations label):focus-within{outline:2px solid #fff}
 @container ride-settings (max-width:450px) and (min-height:245px){
   #weatherPresets .windOption:nth-child(even){grid-column:span 2}
 }

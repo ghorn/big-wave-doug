@@ -68,7 +68,7 @@ function run(sec,hc,heel,incidence,enabled,{speed=7,air=0,mixture=1,pitchRate=0,
   wasm.foil_budget_enable(true);
   const solve=enabled?wasm.foil_hydro_clear_span:wasm.foil_hydro_custom;
   solve(.5*density,speed,0,0,yawRate,side,bank/.78,0,1,deck,mixture,g,0,0,g,1,1,1,pitch,pitchRate,air,0,0,0,
-    0,0,0,mixture,0,0,0,mixture,false,sec.area,sec.span,sec.chord,sec.mast,.026);
+    0,0,0,mixture,0,0,0,mixture,false,0,sec.area,sec.span,sec.chord,sec.mast,.026);
   wasm.foil_budget_enable(false);
   near(foil[6],bank);
   near(foil[8],depth);

@@ -215,6 +215,7 @@ body[data-mode=fall] #bearing{display:none}
 }
 #sheet .eyebrow{font-size:16px;margin-right:24px;gap:8px}
 #sheet .eyebrow svg{flex-shrink:0}
+#swellCode{white-space:nowrap;font-size:.86em;font-variant-numeric:tabular-nums}
 @media(max-width:780px),(max-height:550px){
   #sheet .eyebrow{font-size:14px}
 }

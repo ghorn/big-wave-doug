@@ -127,7 +127,12 @@ pub extern "C" fn approach_ptr(site: i32) -> usize {
 static mut INCIDENT_MAV: bool = false;
 #[no_mangle]
 pub extern "C" fn mavericks_incident(enabled: bool) {
-    unsafe { INCIDENT_MAV = enabled }
+    unsafe {
+        INCIDENT_MAV = enabled;
+        // A new phase pair replaces the table even if the flag stays true.
+        // Rim and curtain launch caches already follow the birth miss.
+        crate::spray::reset_births(MAV);
+    }
 }
 fn transect(site: i32, u: f64) -> (f64, f64, f64) {
     if !(0..8).contains(&site) || !(-357.0..357.0).contains(&u) {

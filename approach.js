@@ -1,8 +1,9 @@
 // Incoming transects. These are *relative* corrections about the fitted
 // central section, since the incident height, approach and peel already
 // include the mean shoal. Never integrate the pre-existing focusing twice.
-import {applyRidge,ridgeMode} from './ridge.js';
-import {waveSpeed} from './breaks.js';
+import {incidentCrest,swellCount} from './cross-swell.js';
+import {applyCrest,applyRidge,ridgeMode} from './ridge.js';
+import {breaks,waveSpeed} from './breaks.js';
 import {beds} from './bathymetry.js';
 import {wavenumber} from './shoaling.js';
 import {wasm} from './native.js';
@@ -11,6 +12,7 @@ const {PI,sqrt,sinh,max}=Math;
 import {incidentPeriod as period} from './arrival.js';
 const dx=3,first=-360,count=241;
 const ref=new Set();
+const mavericks=breaks.find(site=>site.id==='mavericks');
 const canyon=new URLSearchParams(globalThis.location?.search).has('canyon');
 
 // A weighted footprint removes grit, slots and relief too small for the
@@ -82,15 +84,29 @@ function approachStation(site,x,vertical){
   return wasm.approach_station(site.index,x,waveSpeed(site),site.width,vertical,
     site.pocket,site.focus??0,site.fade??0);
 }
+// One active ocean per tab. Only a fresh launch can change it.
+// Always start from the unmodified rays, including on return to stock.
+let crestId=null;
+export function selectedCrest(site){
+  return site===mavericks?crestId:null;
+}
+export function selectCrest(site,id){
+  if(site!==mavericks)return;
+  if(id!==null&&(!Number.isInteger(id)||id<0||id>=swellCount))throw new RangeError('wave code');
+  if(id===crestId)return;
+  crestId=id;
+  ref.delete(site);
+}
 export function prepareApproach(site){
   if(site.open||ref.has(site))return;
   // Set the offshore boundary before selecting the local shoaling stations.
   if(site.id==='nazare')wasm.canyon_incident(canyon?waveSpeed(site):0);
   const table=approach(site);
-  if(site.id==='mavericks'){
-    wasm.mavericks_incident(!!ridgeMode);
-    if(ridgeMode)applyRidge(table,first,dx,ridgeMode);
+  if(site===mavericks){
+    if(crestId!==null)applyCrest(table,first,dx,incidentCrest(crestId));
+    else if(ridgeMode)applyRidge(table,first,dx,ridgeMode);
   }
   new Float64Array(wasm.memory.buffer,wasm.approach_ptr(site.index),table.length).set(table);
+  if(site===mavericks)wasm.mavericks_incident(crestId!==null||!!ridgeMode);
   ref.add(site);
 }

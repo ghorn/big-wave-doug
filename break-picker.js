@@ -8,6 +8,7 @@ import {makeLineup,locals} from './lineup.js';
 import {getSetup,setSetup,presets,defaultSetup,fixedRig,fixedLaunch,allowedLaunches,weatherBounds} from './conditions.js';
 import {rippleMode,rippleRequest} from './ripple-mode.js';
 import {rippleAvailable} from './ripple-table.js';
+import {canVarySwell} from './swell-selection.js';
 import {breaks,activeBreak,setBreak,courseLength} from './breaks.js';
 const feet=site=>Math.round(3.28084*site.meters)+' ft';
 
@@ -121,7 +122,7 @@ function update(site){
   $('scene').setAttribute('aria-label','3D view of '+gearNames[gear].toLowerCase()+' riding at '+site.name);
 }
 
-export function makeBreakPicker({current,audition,onChange,temporaryRider=false}){
+export function makeBreakPicker({current,audition,onChange,temporaryRider=false,swellOverride=null}){
   const dialog=$('breaks'),confirm=$('confirmBreak'),close=$('cancelBreak');
   const conditions=$('weatherPresets');
   const rippleStatus=document.createElement('span');
@@ -137,6 +138,8 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
   gateOption.append(field,'2D swell');
   field.onchange=()=>{draft.weather.gateField=field.checked;refresh()};
   const member=$('waveSets'),varied=$('variedSets');
+  const swell=$('varySwell'),swellRow=$('swellRow');
+  swell.onchange=()=>{draft.varySwell=swell.checked;refresh()};
   const stations=$('startStations'),quick=$('startQuick'),approach=$('startApproach'),outside=$('startOutside');
   for(const station of [quick,approach,outside])station.onchange=()=>{
     draft.startOutside=outside.checked;
@@ -168,6 +171,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     const site=activeBreak(),live=getSetup(site),rider=current()!==lineup.index;
     const base=getSetup(site,true);
     const options=selected!==site.index||live.time!==draft.time||
+      (canVarySwell(site)&&!!live.varySwell!==!!draft.varySwell)||
       (!fixed&&(base.gear!==draft.gear||base.launch!==draft.launch||base.neighbors!==draft.neighbors||base.sets!==draft.sets||(draft.sets&&base.varied!==draft.varied)||base.startOutside!==draft.startOutside||!!base.startApproach!==!!draft.startApproach||designKey(base.design)!==designKey(draft.design)))||
       (site.open&&(!sameWeather(live.weather,draft.weather)||!!live.weather[extra()]!==!!draft.weather[extra()]||
         !!live.weather.gateField!==!!draft.weather.gateField));
@@ -233,7 +237,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     menus.location.title=site.place+' · '+note;
     $('locationDetail').textContent=site.open?site.place+' · '+weather.waves+' m swell':site.place+' · '+feet(site)+' · '+site.tag;
     menus.gear.hidden=!!fixed;
-    menus.launch.hidden=lockedLaunch;
+    menus.launch.hidden=lockedLaunch&&!canVarySwell(site);
     menus.weather.hidden=!site.open;
     menus.feedback.hidden=gear!=='wing';
     const values={surfer:rider.name,location:site.name,
@@ -358,6 +362,10 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     member.checked=!!draft.sets;
     $('timingRow').hidden=$('setRow').hidden||!member.checked;
     varied.checked=!!draft.varied;
+    swellRow.hidden=!canVarySwell(site);
+    swell.disabled=!swellRow.hidden&&swellOverride!==null;
+    swell.checked=!swellRow.hidden&&(swell.disabled||!!draft.varySwell);
+    swellRow.title=swell.disabled?'A swell code in the link fixes the crest for this visit.':'Choose a different swell on each launch.';
     stations.hidden=!hasStations;
     approach.disabled=stations.hidden||draft.sets;
     $('approachChoice').hidden=approach.disabled;
@@ -495,7 +503,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false}
     const target=e.target;
     if(!(target instanceof HTMLElement))return;
     if(target===$('shapeBoard')||target===$('resetShape')||target.closest('#finLayout'))return;
-    if(target===gusts||target===field||target===neighbor||target===member||target===varied||target.closest('#startStations')){
+    if(target===gusts||target===field||target===neighbor||target===member||target===varied||target===swell||target.closest('#startStations')){
       if(enter){e.preventDefault();if(!e.repeat)target.click()}
       return;
     }

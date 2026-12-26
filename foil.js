@@ -1,6 +1,6 @@
 // The renderer owns Three.js vectors. The native solver works in the
 // instantaneous board frame. Copy results before the next solver call.
-import {foilFlow,seaHeight} from './conditions.js';
+import {spectrum,foilFlow,seaHeight} from './conditions.js';
 import {geometry,sheetVelocity,sampleWater} from './dynamics.js';
 import {rearPoint} from './rear.js';
 import {density,g,mass,balanceHeight,tailShare} from './draft.js';
@@ -63,6 +63,26 @@ function customProfile(design){
   profiles.set(design,profile);
   return profile;
 }
+// The pitch servo lags by 18/115 s at low frequencies. The assisted
+// heave controller has 16/s² stiffness, giving a 1/4 s response scale.
+// Estimate how much sea height can depart from the current tangent
+// over their combined lag at the board's *encounter* frequencies.
+// For a cos(k·x - wt + phase), the remainder has coefficients cos(u)-1
+// and sin(u)-u. Assume independent incident phases. Bound harmonics
+// have no independent offshore amplitude. Two RMS is a provisional
+// rider margin, not a confidence guarantee or a local depth sample.
+export function coverMargin(terms,velocity){
+  const horizon=18/115+1/4;
+  let variance=0;
+  for(const term of terms){
+    if(!term.a)continue;
+    const u=(term.w-term.kx*velocity.x-term.kz*velocity.z)*horizon;
+    const even=Math.cos(u)-1,odd=Math.sin(u)-u;
+    variance+=.5*term.a*term.a*(even*even+odd*odd);
+  }
+  return 2*Math.sqrt(variance);
+}
+
 export function hydro(s,q,b,f,velocity,keel,nose,across,rig,resolveWing=undefined){
   const start=begin(),n=f.n,bank=s.foilBank||0;
   const design=s.board?.design;
@@ -112,11 +132,12 @@ export function hydro(s,q,b,f,velocity,keel,nose,across,rig,resolveWing=undefine
   const pitchProbe=s.inspectPumpWork&&!s.forecast;
   const inspectNative=inspect||pitchProbe;
   const air=q.foilAir??(s.ventilation||0);
+  const reserve=s.highFoil&&s.open&&q.weather?coverMargin(spectrum(q.weather),velocity):Infinity;
   const evaluate=(centerOnly=false)=>solve(k,forward,v.dot(across),v.dot(n),q.angular,
     rig.wing.dot(across),s.edge,s.trim,s.stand,keel,wet,g*n.y,
     rig.wing.dot(n),rig.towForce.dot(n),g,tailShare(s.trim*s.stand)/tailShare(0),a1,a2,attitude,s.foilPitchRate||0,air,s.trimSolution?.pitchError||0,Math.atan2(across.y,n.y),s.pumpTrim||0,
     tail.dot(nose),tail.dot(across),tail.dot(n),aftWet,
-    mast.dot(nose),mast.dot(across),mast.dot(n),mastWet,centerOnly);
+    mast.dot(nose),mast.dot(across),mast.dot(n),mastWet,centerOnly,reserve);
   // Resolve the old control-model pressure arms from its center-flow
   // load before applying yaw transport. Both passes share the same water.
   if(resolveWing){

@@ -218,12 +218,13 @@ pub extern "C" fn foil_hydro(
     mast_z: f64,
     mast_wet: f64,
     center_only: bool,
+    heave_margin: f64,
 ) {
     hydro_loads(
         k, speed, across, w, omega, side, edge, trim, stand,
         keel, wet, normal_weight, wing, tow, g, authority, a1, a2,
         pitch, pitch_rate, air, unbalanced, cross_slope, leg_drive, tail_x, tail_y, tail_z,
-        tail_wet, mast_x, mast_y, mast_z, mast_wet, center_only,
+        tail_wet, mast_x, mast_y, mast_z, mast_wet, center_only, heave_margin,
         FRONT, 0.85, 0.026, false,
     );
 }
@@ -262,6 +263,7 @@ pub extern "C" fn foil_hydro_custom(
     mast_z: f64,
     mast_wet: f64,
     center_only: bool,
+    heave_margin: f64,
     front_area: f64,
     front_span: f64,
     front_chord: f64,
@@ -278,7 +280,7 @@ pub extern "C" fn foil_hydro_custom(
         k, speed, across, w, omega, side, edge, trim, stand,
         keel, wet, normal_weight, wing, tow, g, authority, a1, a2,
         pitch, pitch_rate, air, unbalanced, cross_slope, leg_drive, tail_x, tail_y, tail_z,
-        tail_wet, mast_x, mast_y, mast_z, mast_wet, center_only,
+        tail_wet, mast_x, mast_y, mast_z, mast_wet, center_only, heave_margin,
         front, mast_height, setting, false,
     );
 }
@@ -317,6 +319,7 @@ pub extern "C" fn foil_hydro_clear_span(
     mast_z: f64,
     mast_wet: f64,
     center_only: bool,
+    heave_margin: f64,
     front_area: f64,
     front_span: f64,
     front_chord: f64,
@@ -333,7 +336,7 @@ pub extern "C" fn foil_hydro_clear_span(
         k, speed, across, w, omega, side, edge, trim, stand,
         keel, wet, normal_weight, wing, tow, g, authority, a1, a2,
         pitch, pitch_rate, air, unbalanced, cross_slope, leg_drive, tail_x, tail_y, tail_z,
-        tail_wet, mast_x, mast_y, mast_z, mast_wet, center_only,
+        tail_wet, mast_x, mast_y, mast_z, mast_wet, center_only, heave_margin,
         front, mast_height, setting, true,
     );
 }
@@ -419,6 +422,7 @@ fn hydro_loads(
     mast_z: f64,
     mast_wet: f64,
     center_only: bool,
+    heave_margin: f64,
     front: Section,
     mast_height: f64,
     setting: f64,
@@ -518,13 +522,25 @@ fn hydro_loads(
     }
     // Invert attached lift for the rider's incidence request. Actual
     // loads still come from the periodic polar, including stalls.
-    // Transfer the original upright shallow-tip depth goal (0.45 m)
-    // to the shallow tip as the rider banks. Stop lowering the target
-    // when the hull is already touching. Anticipate heave over the
-    // low-frequency group delay of the trim servo, approximating the
-    // gap rate by vertical flow at the front blade. Rider model only.
+    // Aim for 2/3 exposed at the pitched mast mount. Leave extra
+    // cover for the shallower tip through the roll, plus untracked
+    // sea motion. End the rider correction at the original deep-water
+    // stance (450 mm tip cover) so rough water can't command a dive.
+    // This changes the request only. Depth, ventilation and stall are
+    // still evaluated from the actual state, including on touchdown.
+    let mount = (shift - 0.299) * sin(pitch);
+    let goal = mast_height * cs * (2. / 3.) - mount;
     let tip_arm = mast_height * cs - 0.5 * front.span * sn.abs();
-    let height = (tip_arm - 0.45).max(0.) - keel - w * (18. / 115.);
+    let conservative = (tip_arm - 0.45).max(0.);
+    let target = if heave_margin.is_finite() {
+        // 160 mm is the model's full-immersion shoulder (see coverage).
+        let clearance = tip_arm - xf * sin(pitch) - 0.16 - heave_margin;
+        goal.min(clearance).max(conservative)
+    } else {
+        conservative
+    };
+    // Anticipate heave over the trim servo's low-frequency group delay.
+    let height = target - keel - w * (18. / 115.);
     let request = (normal_weight - wing - tow - f.fz + 16. * (height - 0.13 * trim) - 5. * w)
         * (0.17 + 0.83 * stand);
     let flow = |x: f64| sn * (across + omega * x) + cs * vertical(x);

@@ -11,6 +11,7 @@ import {wavenumber,ray,count,stride,sumBand} from './shoaling.js';
 import {activeBreak} from './breaks.js';
 import {rippleMode} from './ripple-mode.js';
 import {rippleAvailable} from './ripple-table.js';
+import {canVarySwell} from './swell-selection.js';
 export const knot=1852/3600;
 const {PI,sin,cos,min,max}=Math;
 // True wind points downwind in the unmirrored simulation frame.
@@ -38,7 +39,8 @@ export function presets(site){
   ];
 }
 export function defaultSetup(site=activeBreak()){
-  return {sets:false,startOutside:false,varied:false,neighbors:false,time:'sunset',gear:site.open?'wing':'surf',launch:site.open?'sail':(site.id==='jaws'||site.shoreward)?'tow':'paddle',
+  return {sets:false,startOutside:false,varied:false,neighbors:false,...(canVarySwell(site)?{varySwell:false}:{}),
+    time:'sunset',gear:site.open?'wing':'surf',launch:site.open?'sail':(site.id==='jaws'||site.shoreward)?'tow':'paddle',
     weather:site.open?presets(site)[0].weather:day('',site.id==='jaws'?24:20,site.meters,0,10,-15).weather};
 }
 // Special riders bring their own kit, including at open-water spots.
@@ -82,6 +84,7 @@ function clean(site,entry){
   config.startOutside=entry.startOutside===true&&!!outerStart(site);
   config.varied=config.sets&&entry.varied===true;
   config.neighbors=!site.open&&entry.neighbors===true;
+  if(canVarySwell(site))config.varySwell=entry.varySwell===true;
   const design=cleanDesign(entry.design);
   const startApproach=entry.startApproach===true&&gear==='surf'&&launch==='paddle'&&
     !config.sets&&!config.startOutside&&!!outerStart(site);
@@ -109,7 +112,8 @@ export function getSetup(site=activeBreak(),preferBoard=false){
   if(preferBoard&&fixedLaunch(saved.gear)){
     const prior=readJSON('doug.rig.'+site.id);
     const board=clean(site,prior);
-    return {...board,time:saved.time,weather:structuredClone(saved.weather)};
+    return {...board,time:saved.time,weather:structuredClone(saved.weather),
+      ...(canVarySwell(site)?{varySwell:saved.varySwell}:{})};
   }
   return structuredClone(saved);
 }
@@ -132,12 +136,13 @@ const trials=new URLSearchParams(globalThis.location?.search);
 const windage=trials.get('windage');
 export const sectional=trials.has('sectional');
 export const riderWind=gear=>(gear==='surf'||gear==='foil')&&(windage==='body'||windage==='still'||windage==='pose'||windage==='poseStill')?windage:null;
-export function recordSuffix(){
+export function recordSuffix(variedSwell=false){
   const setup=getSetup(),{gear,launch,weather:w}=setup;
   const key=designKey(activeDesign(gear,setup.design));
   const responsive=jetTrial&&!activeBreak().open;
   const paddle=gear==='surf'&&launch==='paddle';
   const setTags=[];
+  if(variedSwell&&canVarySwell(activeBreak()))setTags.push('swell-varied');
   if(trials.has('bulk')&&!activeBreak().open&&!activeBreak().shoreward)setTags.push('bulk');
   if(!activeBreak().open&&!activeBreak().shoreward&&trials.has('carryJet')){
     setTags.push('carry');

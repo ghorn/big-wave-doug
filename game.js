@@ -31,7 +31,10 @@ import {explain} from './cause.js';
 import {section} from './shape.js';
 import {activeBreak,courseLength} from './breaks.js';
 import {makeBreakPicker} from './break-picker.js';
+import {selectCrest} from './approach.js';
+import {fixedSwellId,swellDraw} from './swell-selection.js';
 const traceOptions=new URLSearchParams(location.search);
+const swellOverride=fixedSwellId(traceOptions),drawSwell=swellDraw(swellOverride);
 const trace=traceOptions.has('trace')?(window.dougTrace=[]):null;
 const inspectWork=trace&&traceOptions.has('work');
 const inspectClearance=trace&&traceOptions.has('clearance');
@@ -111,12 +114,12 @@ if(linkedRider>=0){
 }
 const destinations=makeBreakPicker({
   temporaryRider:linkedRider>=0,
+  swellOverride,
   current:()=>surfer,
   audition:i=>{if(i===3)sound.cue('doug')},
   onChange(i,restart,paddle){
     surfer=i;
     writeSetting('doug.surfer',locals[i].name);
-    loadRecords();
     reset(!restart);
     if(paddle)press('ArrowUp',keymap.ArrowUp);
   }
@@ -257,7 +260,7 @@ function scoreKey(stat){
   const site=activeBreak(),key='doug.heave.'+stat;
   const suffix='.'+courseLength();
   // A long run-up changes the clock, so retain old records separately.
-  return key+'.'+site.id+suffix+recordSuffix()+(stat==='time'&&!s.legacy?'.full':'');
+  return key+'.'+site.id+suffix+recordSuffix(s.swellId!=null)+(stat==='time'&&!s.legacy?'.full':'');
 }
 function readScore(stat){
   const value=Number(readSetting(scoreKey(stat)));
@@ -300,7 +303,11 @@ function reset(home=false){
   if(trace){trace.length=0;fallTrace.length=0}
   if(fall)fall.clear();
   gps.reset();
-  fall=null;s=home?makePilotRide(locals[surfer]):makeRide(false,locals[surfer]);fitBoard();clock=0;
+  const site=activeBreak(),swellId=drawSwell(site,getSetup(site).varySwell,home);
+  selectCrest(site,swellId);
+  fall=null;s=home?makePilotRide(locals[surfer]):makeRide(false,locals[surfer]);
+  if(swellId!==null)s.swellId=swellId;
+  loadRecords();fitBoard();clock=0;
   refreshFields();
   const preferred=cameras[cameraRig(s)];
   options.front=preferred<ridingViews(s).length?preferred:+!!s.foil;
@@ -385,6 +392,9 @@ function show(type){
   $('changeSetup').hidden=info;
   $('spotName').textContent=locals[surfer].name+' · '+activeBreak().name;
   $('spotPlace').textContent=' · '+activeBreak().place;
+  const swellCode=$('swellCode');
+  swellCode.hidden=info||s.swellId==null;
+  swellCode.textContent=s.swellId==null?'':' · Swell '+s.swellId;
   if(!sheet.open)sheet.showModal();
   pages.open(type,touchControls.matches);
   $('heading').focus({preventScroll:true});

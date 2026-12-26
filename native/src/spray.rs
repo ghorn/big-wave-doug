@@ -425,6 +425,11 @@ pub unsafe extern "C" fn spray_whitewater() -> f64 {
     // causes a spurious t * dc/dt drift of the entire skin.
     // One analytic phase also supports seeks, independent of frame rate.
     let phase = t * 0.89 * sqrt(9.81 * (0.25 + 2. * s.head * 0.29));
+    let rows: [[f64; 4]; RZ] = core::array::from_fn(|j| {
+        let angle = PI * (j as f64 / (RZ - 1) as f64 - 0.5);
+        let span = sin(angle);
+        [angle, span, sqrt((1. - sq(span)).max(0.)), smooth((1. - span.abs()) * 8.)]
+    });
     for i in 0..RX {
         let x = -s.pocket - 51. + 51. * i as f64 / (RX - 1) as f64;
         let r = s.section(x, true).0;
@@ -438,21 +443,20 @@ pub unsafe extern "C" fn spray_whitewater() -> f64 {
         let bore = 1.03 * r.rz;
         let bulge =
             0.24 * h.min(r.rz) * lip + 0.107 * r.rz * smooth(h / 1.1) * sin(0.34 * r.u + 0.94 * t);
-        for j in 0..RZ {
+        let water = crate::sea::water_column(x);
+        for (j, [a, span, profile, taper]) in rows.iter().copied().enumerate() {
             let k = j * RX + i;
-            let a = PI * (j as f64 / (RZ - 1) as f64 - 0.5);
-            let span = sin(a);
             let z0 = r.rz * (plume.center + plume.radius(span) * span) + bulge * (0.6 + 0.4 * span);
             let z = r.rz + r.shift + z0;
 
-            let skin = water_at(x, z);
+            let skin = water.at(z);
             let flow = a * bore - phase;
             let eddy =
                 sin(0.91 * r.u + 0.46 * flow + 1.58 * t) + 0.62 * cos(1.38 * flow - 0.52 * r.u);
             let folds = sin(1.57 * r.u + 1.08 * flow + eddy)
                 + 0.72 * cos(2.25 * r.u - 1.64 * flow + 1.2 * eddy)
                 + 0.41 * sin(4.13 * r.u - 2.22 * flow);
-            let lift = plume.top(span);
+            let lift = h * profile * taper;
             let rag = scale * (0.34 * eddy + 0.20 * folds) * smooth(lift / scale);
             let y0 = lift + rag;
             // Empty or spent parts of the grid must be below the
@@ -759,6 +763,14 @@ enum Slot {
     Full { site: i32, head: f64, advance: f64, dev: f64, column: Column },
 }
 static mut BIRTHS: [Slot; 4400 + 1800] = [Slot::Empty; 4400 + 1800];
+
+pub(crate) unsafe fn reset_births(site: i32) {
+    for slot in (&mut *core::ptr::addr_of_mut!(BIRTHS)).iter_mut() {
+        if matches!(slot, Slot::Full { site: cached, .. } if *cached == site) {
+            *slot = Slot::Empty;
+        }
+    }
+}
 
 #[inline]
 unsafe fn birth(i: usize, mut wave: Wave, x: f64, age: f64) -> (f64, f64, Column, bool) {

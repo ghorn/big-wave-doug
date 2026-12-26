@@ -8,7 +8,7 @@ export function sample(s,steer,power,toggle=false,back=false){
   // Keep the original local frame for replay. The shore frame uses
   // +X toward viewer right when looking seaward from the beach.
   const hand=s.handedness,r=section(0,s,true);
-  return {t:s.elapsed,...(s.series?{member:s.series,lastWave:s.lastWave}:{}),stage:s.stage,...(s.inspectFluidBudget?{powerWkg:workChannels(s.fluidBudget??[])}:{}),end:s.end,hand,twist:s.airTwist||0,twistRate:s.twistRate||0,
+  return {t:s.elapsed,...(s.swellId!=null?{swellId:s.swellId}:{}),...(s.series?{member:s.series,lastWave:s.lastWave}:{}),stage:s.stage,...(s.inspectFluidBudget?{powerWkg:workChannels(s.fluidBudget??[])}:{}),end:s.end,hand,twist:s.airTwist||0,twistRate:s.twistRate||0,
     deckG:s.deckG,negativeTime:s.negativeTime,footGap:s.footGap,footSpeed:s.footSpeed,replant:s.replant,
     ...s.inspectFootLoads&&s.footLoad&&{footLoad:{...s.footLoad}},
     ...s.tractionLimit!==undefined&&{traction:s.tractionLimit,soleFore:s.soleFore,soleLeft:s.soleLeft,sliding:s.sliding},

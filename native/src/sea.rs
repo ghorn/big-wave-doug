@@ -67,6 +67,48 @@ const JOIN_END: f64 = 7.5;
 fn join_z(n: usize) -> f64 {
     mix(JOIN_START, JOIN_END, n as f64/JOIN_STEPS as f64)
 }
+// [amplitude, alongshore phase, chart-angle phase, time phase]
+const CHOP: [[f64; 4]; 4] = [
+    [0.049, 0.84, 1.31, -3.91],
+    [0.027, -1.95, 0.85, -4.57],
+    [0.014, 2.94, -1.65, -5.75],
+    [0.035, -0.57, -0.56, -2.8],
+];
+const REAR_CHOP: [[f64; 4]; 3] = [
+    [0.073, 0.7, -1.2, 2.13],
+    [0.055, 2.4, 1.94, 3.73],
+    [0.032, 3.2, -0.72, -2.6],
+];
+type RearChopPhase = [[f64; 2]; 3];
+type ChopPhase = [[f64; 2]; 4];
+
+#[inline]
+fn sine_cosine(a: f64) -> [f64; 2] { [sin(a), cos(a)] }
+
+#[inline]
+fn chop(a: f64, t: f64, u: f64) -> f64 {
+    let b = 7. * a - 1.6 * t;
+    let terms = CHOP.map(|[amplitude, along, chart, time]|
+        amplitude * sin(along * u + chart * b + time * t));
+    terms[0] + terms[1] + terms[2] + terms[3]
+}
+
+#[inline]
+fn shared_chop(along: ChopPhase, row: ChopPhase) -> f64 {
+    let term = |i: usize| CHOP[i][0]
+        * (along[i][0] * row[i][1] + along[i][1] * row[i][0]);
+    term(0) + term(1) + term(2) + term(3)
+}
+
+// Do not use the regrouped phase near a published f32 rounding boundary.
+// The scale includes the coordinate, clock and phase arithmetic. This is
+// a conservative roundoff guard for the supported coordinate ranges;
+// JavaScript transcendental accuracy is implementation-dependent.
+#[inline]
+fn same_rounding(value: f64, radius: f64) -> bool {
+    ((value - radius) as f32).to_bits() == ((value + radius) as f32).to_bits()
+}
+
 const EXTRA: usize = ROUND + SHELL + BACK;
 #[no_mangle]
 pub extern "C" fn sea_width() -> usize {
@@ -585,6 +627,11 @@ impl Column {
     }
     #[inline]
     fn shoulder_detail(&self, z: f64, age: f64) -> (f64, f64, f64) {
+        self.shoulder_cached(z, age, None)
+    }
+
+    #[inline]
+    fn shoulder_cached(&self, z: f64, age: f64, cached: Option<f64>) -> (f64, f64, f64) {
         let u = self.u;
         let crest = -self.run(PI, sin(PI), -1.);
         let scale = sqrt((self.h + 2.) / 8.);
@@ -594,9 +641,11 @@ impl Column {
         let width = 19. * scale;
         let q = positive(crest - z) / width;
         let rise = (2. * self.h + cap - self.datum) * exp(-(q * q));
-        let chop = 0.073 * sin(0.7 * u - 1.2 * z + age * 2.13)
-            + 0.055 * sin(2.4 * u + 1.94 * z + age * 3.73)
-            + 0.032 * sin(3.2 * u - 0.72 * z - age * 2.6);
+        let chop = cached.unwrap_or_else(|| {
+            let terms = REAR_CHOP.map(|[amp, along, run, time]|
+                amp * sin(along * u + run * z + time * age));
+            terms[0] + terms[1] + terms[2]
+        });
         if z > crest {
             // The exposed jet beyond the crown descends into the face.
             // As in rearHeight, its aerated shell thins with flight time.
@@ -716,7 +765,7 @@ impl Column {
     // shape.profile at full detail, including the chop in the mean-flow
     // frame. Keep the unshifted run for the pressure-field coordinates.
     fn point(&self, a: f64, t: f64, developed: f64, rim: f64, water: &Water) -> Point {
-        self.point_on_chart(a, t, developed, rim, water, None)
+        self.point_on_chart(a, t, developed, rim, water, None, None)
     }
 
     fn point_on_chart(
@@ -727,6 +776,7 @@ impl Column {
         rim: f64,
         water: &Water,
         angles: Option<[f64; 2]>,
+        cached_chop: Option<f64>,
     ) -> Point {
         let u = self.u;
         let (mut y, mut z, run, f, c);
@@ -782,11 +832,7 @@ impl Column {
         if a > -0.96 {
             let k = smooth((a + 0.96) / 1.75);
             let r = smooth((a - 2.12) / 1.86) * developed * rim;
-            let b = 7. * a - 1.6 * t;
-            let chop = 0.049 * sin(0.84 * u + 1.31 * b - 3.91 * t)
-                + 0.027 * sin(-1.95 * u + 0.85 * b - 4.57 * t)
-                + 0.014 * sin(2.94 * u - 1.65 * b - 5.75 * t)
-                + 0.035 * sin(-0.57 * u - 0.56 * b - 2.8 * t);
+            let chop = cached_chop.unwrap_or_else(|| chop(a, t, u));
             z += chop * k * f;
             z += r;
             y += chop * k * c;
@@ -930,7 +976,7 @@ impl Mesh {
         let q = sat((a[2] as f64 - z) / if dz < 0.001 { 0.001 } else { dz });
         mix(a[1] as f64, b[1] as f64, q)
     }
-    fn water(&self, x: f64, z: f64) -> f64 {
+    fn water_column(&self, x: f64) -> WaterColumn {
         let (mut lo, mut hi) = (0, WIDTH - 1);
         while hi - lo > 1 {
             let i = (lo + hi) >> 1;
@@ -942,7 +988,7 @@ impl Mesh {
         }
         let l = self.pos[lo][0] as f64;
         let f = sat((x - l) / (self.pos[hi][0] as f64 - l));
-        mix(self.bed(lo, z), self.bed(hi, z), f)
+        WaterColumn { lo, hi, f }
     }
 
     #[inline]
@@ -991,6 +1037,8 @@ impl Mesh {
         flats: &[f64; TROUGH],
         samples: &[[f64; 3]; LAST - TROUGH + 1],
         returns: &[f64; EXTRA],
+        chop_rows: &[ChopPhase; LAST - TROUGH],
+        rear_rows: &[RearChopPhase; BACK],
         count: &mut usize,
         x: f64,
         pair: Option<&Train>,
@@ -1044,6 +1092,9 @@ impl Mesh {
         };
         let rim = r.rim(time);
         let depth = if spill { front } else { r.crown(time) };
+        let lateral_chop = (r.edge == PI || water.nx != 0)
+            .then(|| CHOP.map(|[_, along, _, _]| sine_cosine(along * r.u)));
+        let phase_roundoff = 128. * f64::EPSILON * (1. + time.abs() + r.u.abs());
         let mut flight = positive(r.edge - PI);
         let mut reach = r.jet_run(flight);
         let mut clear = 1.;
@@ -1123,7 +1174,21 @@ impl Mesh {
                 let v = (j - BASE) as f64 / (LAST - BASE) as f64;
                 1.5 + (PI - 1.5) * v * (1.7 - 0.7 * v) + (r.edge - PI) * v * v * v
             };
-            tip = r.point_on_chart(a, time, developed, rim, water, angles);
+            // Fixed attached angles share the capillary phases. The
+            // variable projectile rows and final lip use the direct path.
+            let cached_chop = if j < LAST && angles.is_some() {
+                lateral_chop.map(|along| shared_chop(along, chop_rows[j - TROUGH]))
+            } else { None };
+            tip = r.point_on_chart(a, time, developed, rim, water, angles, cached_chop);
+            if cached_chop.is_some() {
+                let error = phase_roundoff + 32. * f64::EPSILON * (tip.y.abs() + tip.z.abs());
+                let height = 2. * r.h;
+                if !same_rounding(tip.y, error) || !same_rounding(tip.z, error)
+                    || !same_rounding(tip.y / height, error * (1. + 1. / height))
+                {
+                    tip = r.point_on_chart(a, time, developed, rim, water, angles, None);
+                }
+            }
             if j<TROUGH {
                 if let Some((ref old,t,spacing))=past {
                     let z=tip.z-r.rz-r.shift;
@@ -1170,7 +1235,7 @@ impl Mesh {
                 (r.broken * smooth((a + 1.62) / 1.48)) as f32,
             ];
         }
-        self.crest(i, &r, tip, time, developed, rim, clear, remaining, water, returns, pair, cuts);
+        self.crest(i, &r, tip, time, developed, rim, clear, remaining, water, returns, rear_rows, pair, cuts);
     }
 
     // Close the finite-thickness jet around a rounded nose and return down
@@ -1187,6 +1252,7 @@ impl Mesh {
         remaining: f64,
         water: &Water,
         returns: &[f64; EXTRA],
+        rear_rows: &[RearChopPhase; BACK],
         pair: Option<&Train>,
         cuts: Option<&mut RearPair>,
     ) {
@@ -1341,6 +1407,9 @@ impl Mesh {
         let age = t - 1.;
         let next=pair.map(|w| (w.after.section(r.x,true).0,w.after.t-1.,w.spacing));
         let align = cuts.is_some();
+        let rear_phase = (next.is_none() && !align).then(||
+            REAR_CHOP.map(|[_, along, run, time]| sine_cosine(along * rear.u + run * ridge + time * age)));
+        let roundoff = 128. * f64::EPSILON * (1. + age.abs() + rear.u.abs());
         let pair = cuts.and_then(|c| c.sample(r));
         for j in 1..=BACK {
             let l = if let Some((_,_,spacing)) = next {
@@ -1358,7 +1427,13 @@ impl Mesh {
                 }
             } else {returns[j-1]};
             let z = if next.is_some(){last_z-l-r.rz-r.shift}else{ridge-l};
-            let (mut surface, _, mut carrier) = rear.shoulder_detail(z, age);
+            let cached = rear_phase.map(|phase| {
+                let row = rear_rows[j - 1];
+                let term = |i: usize| REAR_CHOP[i][0]
+                   * (phase[i][0] * row[i][1] + phase[i][1] * row[i][0]);
+                term(0) + term(1) + term(2)
+            });
+            let (mut surface, _, mut carrier) = rear.shoulder_cached(z, age, cached);
             if let Some((ref ahead,t,spacing))=next {
                 let remote=last_z-l-r.rz-r.shift+spacing;
                 let rise=ahead.far_rise(remote,t);
@@ -1369,6 +1444,13 @@ impl Mesh {
             // Differentiate the carrier at the Z where it was sampled.
             // Otherwise an irregular jet rim extrudes across the whole back.
             let mut y = mix(last_y, surface, blend);
+            if cached.is_some() {
+                let error = roundoff + 32. * f64::EPSILON * (y.abs() + z.abs() + l.abs());
+                let h = 2. * r.h;
+                if !same_rounding(y, error) || !same_rounding(y / h, error * (1. + 1. / h)) {
+                    y = mix(last_y, rear.shoulder_detail(z, age).0, blend);
+                }
+            }
             let mut y_base = mix(last_y, carrier, blend);
             let mut z_base = mix(last_z - l, r.rz + r.shift + z, blend);
             if let Some((left, right, f, fade)) = pair {
@@ -1471,7 +1553,27 @@ pub fn contact(i: usize) -> ([f64; 5], [[f64; 2]; 3]) {
 
 #[no_mangle]
 pub extern "C" fn water_at(x: f64, z: f64) -> f64 {
-    unsafe { (&*addr_of!(OUT)).water(x, z) }
+    water_column(x).at(z)
+}
+
+// A render-only column sampler. Look up the X bracket once and use
+// it within the current sea_build; do not hold a borrow of the mesh.
+pub(crate) struct WaterColumn {
+    lo: usize,
+    hi: usize,
+    f: f64,
+}
+
+impl WaterColumn {
+    #[inline]
+    pub(crate) fn at(&self, z: f64) -> f64 {
+        let mesh = unsafe { &*addr_of!(OUT) };
+        mix(mesh.bed(self.lo, z), mesh.bed(self.hi, z), self.f)
+    }
+}
+
+pub(crate) fn water_column(x: f64) -> WaterColumn {
+    unsafe { (&*addr_of!(OUT)).water_column(x) }
 }
 
 struct Train {
@@ -1645,6 +1747,17 @@ pub unsafe extern "C" fn sea_build(
         };
         [theta, sin(theta), cos(theta)]
     });
+    let chop_rows = core::array::from_fn(|i| {
+        let a = samples[i][0];
+        let b = 7. * a - 1.6 * t;
+        CHOP.map(|[_, _, chart, time]| sine_cosine(chart * b + time * t))
+    });
+    let rear_rows = if !spill && pair.is_none() && !release_rear {
+        core::array::from_fn(|i|
+            REAR_CHOP.map(|[_, _, run, _]| sine_cosine(-run * returns[i])))
+    } else {
+        [[[0.; 2]; 3]; BACK]
+    };
     let sampling = Sampling::new(spill);
     let mut cuts = release_rear.then(|| RearPair::new(cut_spacing));
     for i in 0..WIDTH {
@@ -1657,6 +1770,8 @@ pub unsafe extern "C" fn sea_build(
             &flats,
             &samples,
             &returns,
+            &chop_rows,
+            &rear_rows,
             &mut count,
             sampling.at(i),
             pair.as_ref(),
