@@ -93,7 +93,10 @@ pub extern "C" fn gas_rows() -> usize { ROWS }
 // radius range and sensitivity are documented in checks/bubble-light.md.
 const R32: f64 = 0.002601347964142366;
 const VENT_AREA: f64 = 0.75 * GAS_VENT_RATE / R32;
-fn impact_drift(out: &mut Streaks, offset: f64, nx: usize, left_a: i32, left_b: i32, t: f64) {
+type Span = (usize, usize);
+const EMPTY_SPAN: Span = (W, 0);
+fn impact_drift(out: &mut Streaks, offset: f64, nx: usize, left_a: i32, left_b: i32, t: f64) -> Span {
+    let mut footprint = EMPTY_SPAN;
     let wave = crate::shape::render_frame();
     let grid = unsafe { &*core::ptr::addr_of!(WATER) };
     let vent = unsafe { USE_VENT };
@@ -143,6 +146,8 @@ fn impact_drift(out: &mut Streaks, offset: f64, nx: usize, left_a: i32, left_b: 
         if !active {
             continue;
         }
+        footprint.0 = footprint.0.min(i);
+        footprint.1 = i + 1;
         let r = wave.section(x, false).0;
         let mut last = 0.;
         for j in 0..ROWS {
@@ -179,6 +184,7 @@ fn impact_drift(out: &mut Streaks, offset: f64, nx: usize, left_a: i32, left_b: 
             ];
         }
     }
+    footprint
 }
 
 fn deposit(
@@ -190,10 +196,12 @@ fn deposit(
     left_a: i32,
     left_b: i32,
     t: f64,
+    mut footprint: Option<&mut [Span; H]>,
 ) {
     let streaks = unsafe { &mut *core::ptr::addr_of_mut!(STREAKS) };
     if nx != 0 {
-        impact_drift(streaks, offset, nx, left_a, left_b, t);
+        let span = impact_drift(streaks, offset, nx, left_a, left_b, t);
+        if let Some(rows) = footprint.as_deref_mut() { rows[..ROWS].fill(span); }
     }
     let a = unsafe { &mut *core::ptr::addr_of_mut!(FOAM) };
     let v = &mut a.velocity;
@@ -209,9 +217,12 @@ fn deposit(
         && eddies
             .chunks_exact(8)
             .all(|e| e[2] > 0. && e[6] > 0. && e.iter().all(|x| x.is_finite()));
+    if calm {
+        return;
+    }
     let mut x_profile = [(0., 0.); W];
     let (velocity_cells, _) = v.as_chunks_mut::<4>();
-    for e in (if calm { &[][..] } else { eddies }).chunks_exact(8) {
+    for e in eddies.chunks_exact(8) {
         let lerp = |j: usize| h * e[j] as f64 + f * e[j + 4] as f64;
         let r2 = lerp(2);
         let g = lerp(3) * developed;
@@ -231,6 +242,10 @@ fn deposit(
             *pair = (x, x * x);
         }
         for j in top..=bottom {
+            if let Some(rows) = footprint.as_deref_mut() {
+                rows[j].0 = rows[j].0.min(lo);
+                rows[j].1 = rows[j].1.max(hi + 1);
+            }
             let y = (j as f64 - iy) / S;
             let y2 = y * y;
             let row = &mut velocity_cells[j * W + lo..=j * W + hi];
@@ -253,6 +268,9 @@ fn deposit(
 // Rendering needs pressure and independent particle flow on the CPU.
 // Stream the net velocity and bubble source together with that exact
 // pressure for the WebGL advection pass. No mesh reads channels 0-2.
+// Expansion records every support with the same bounds as deposition.
+// Outside their union there is neither head nor drift, so the forcing
+// and any active vent upload entries are exactly zero.
 #[no_mangle]
 pub extern "C" fn foam_forcing(
     dest: usize,
@@ -265,13 +283,26 @@ pub extern "C" fn foam_forcing(
     left_b: i32,
     t: f64,
 ) {
-    deposit(n, f, developed, offset, nx, left_a, left_b, t);
+    let mut footprint = [EMPTY_SPAN; H];
+    deposit(n, f, developed, offset, nx, left_a, left_b, t, Some(&mut footprint));
     let a = unsafe { &mut *core::ptr::addr_of_mut!(FOAM) };
     let streaks = unsafe { &*core::ptr::addr_of!(STREAKS) };
     let far = [[0.; 3]; W];
     let vent = unsafe { USE_VENT };
     let fields = &mut a.field[dest];
-    for j in 0..H {
+    for (j, (start, stop)) in footprint.into_iter().enumerate() {
+        let row = fields[4 * j * W..4 * (j + 1) * W].as_chunks_mut::<4>().0;
+        let empty = start >= stop;
+        let start = if empty { W } else { start };
+        let stop = if empty { W } else { stop };
+        row[..start].fill([0.; 4]);
+        row[stop..].fill([0.; 4]);
+        if vent && j < ROWS {
+            let area = &mut a.plume[dest][j * W..(j + 1) * W];
+            area[..start].fill(0.);
+            area[stop..].fill(0.);
+        }
+        if empty { continue; }
         let drift = if nx != 0 && j < ROWS {
             &streaks[j * W..(j + 1) * W]
         } else {
@@ -279,8 +310,7 @@ pub extern "C" fn foam_forcing(
         };
         let fade_y = a.fade[W + j];
         let velocity = a.velocity[4 * j * W..4 * (j + 1) * W].as_chunks::<4>().0;
-        let row = fields[4 * j * W..4 * (j + 1) * W].as_chunks_mut::<4>().0;
-        for (i, &[ix, iy, energy]) in drift.iter().enumerate() {
+        for (i, &[ix, iy, energy]) in drift.iter().enumerate().take(stop).skip(start) {
             let [pu, pw, turbulent, head] = velocity[i];
             // On GPU the reservoir history lives in ping-pong textures.
             // Its unused host buffer stages direct surface area per second.
@@ -316,7 +346,7 @@ pub extern "C" fn foam_step(
     left_b: i32,
     t: f64,
 ) {
-    deposit(n, f, developed, offset, nx, left_a, left_b, t);
+    deposit(n, f, developed, offset, nx, left_a, left_b, t, None);
     let a = unsafe { &mut *core::ptr::addr_of_mut!(FOAM) };
     let streaks = unsafe { &*core::ptr::addr_of!(STREAKS) };
     let (velocity_cells, _) = a.velocity.as_chunks::<4>();

@@ -143,6 +143,7 @@ export function recordSuffix(variedSwell=false){
   const paddle=gear==='surf'&&launch==='paddle';
   const setTags=[];
   if(variedSwell&&canVarySwell(activeBreak()))setTags.push('swell-varied');
+  if(trials.get('surge')==='1'&&activeBreak().id==='mavericks')setTags.push('surge');
   if(trials.has('bulk')&&!activeBreak().open&&!activeBreak().shoreward)setTags.push('bulk');
   if(!activeBreak().open&&!activeBreak().shoreward&&trials.has('carryJet')){
     setTags.push('carry');

@@ -403,6 +403,12 @@ impl Wave {
         let (r, age, _, _) = self.evaluate(x, filtered, false);
         (r, age)
     }
+    // Passive traced spray already supplies its own chart angle. It needs
+    // the full profile at that angle, but never queries the advancing lip.
+    pub(crate) fn spray_chart(self, x: f64, filtered: bool) -> (Column, f64) {
+        let (r, age, _, _) = self.sample_chart::<false, false>(x, filtered, false);
+        (r, age)
+    }
     // All three consumers (moving constraint, hull pressure, rendering)
     // use these same shoaling, pitching and closing envelopes. Filtered
     // removes fine detail. Carrier omits only the short ripples used by
@@ -411,6 +417,11 @@ impl Wave {
         self.section_at::<true>(x, filtered, carrier)
     }
     fn section_at<const TRACK: bool>(
+        self, x: f64, filtered: bool, carrier: bool,
+    ) -> (Column, f64, f64, f64) {
+        self.sample_chart::<TRACK, true>(x, filtered, carrier)
+    }
+    fn sample_chart<const TRACK: bool, const LIP: bool>(
         self, x: f64, filtered: bool, carrier: bool,
     ) -> (Column, f64, f64, f64) {
         let Self {
@@ -691,34 +702,36 @@ impl Wave {
                 JAWS => (5.32, 13.0),
                 _ => (4.47, 11.8),
             };
-            // At the vertical tangent: roll * rz = (1-roll) * base.
-            let base = w * (1. + bank);
-            let vertical = base / (base + rz);
-            let shoulder = if preview {
-                (focus - peak) / peel
-            } else if shape <= vertical {
-                0.
-            } else {
-                overhang_age(
-                    site,
-                    t - lag_bed,
-                    peak - focus + swell_front(site, t - lag_bed),
-                    decay,
-                    roll,
-                    vertical,
-                )
-            };
-            let group = if preview {
-                8.
-            } else {
-                t - lag_bed - onset - delay - 0.035 * (sqrt(u * u + 16.) - 10.)
-            };
-            let blend = (0.38 - (group - shoulder).abs()).max(0.);
-            flight_age = group.min(shoulder) - blend * blend / 1.52;
-            // The Wedge has a second, opposing breaking front.
-            if site == WEDGE {
-                primary = flight_age;
-                flight_age = flight_age.max(return_age.min(2.2) * smooth(cross / 0.66));
+            if LIP {
+                // At the vertical tangent: roll * rz = (1-roll) * base.
+                let base = w * (1. + bank);
+                let vertical = base / (base + rz);
+                let shoulder = if preview {
+                    (focus - peak) / peel
+                } else if shape <= vertical {
+                    0.
+                } else {
+                    overhang_age(
+                        site,
+                        t - lag_bed,
+                        peak - focus + swell_front(site, t - lag_bed),
+                        decay,
+                        roll,
+                        vertical,
+                    )
+                };
+                let group = if preview {
+                    8.
+                } else {
+                    t - lag_bed - onset - delay - 0.035 * (sqrt(u * u + 16.) - 10.)
+                };
+                let blend = (0.38 - (group - shoulder).abs()).max(0.);
+                flight_age = group.min(shoulder) - blend * blend / 1.52;
+                // The Wedge has a second, opposing breaking front.
+                if site == WEDGE {
+                    primary = flight_age;
+                    flight_age = flight_age.max(return_age.min(2.2) * smooth(cross / 0.66));
+                }
             }
             // The outer reef finger feathers before the main ledge.
             if site == MAV {
@@ -797,7 +810,7 @@ impl Wave {
             breaking *= 1. - rest;
             width += spent * (w - width + 1.5);
         }
-        let ragged = if filtered {
+        let ragged = if !LIP || filtered {
             0.
         } else {
             // Local arrival variations are measured in seconds. The old
@@ -825,21 +838,24 @@ impl Wave {
         // The air-side jet samples release-time fluctuations in sea.rs.
         let jet = throw * if site == TAH { 1.10 } else { 0.79 };
         let slab = slab_at(u, clock, site == TAH, ledge);
-        // Free fall in the local crest frame. Flight time controls
-        // BOTH projection and descent. Cap the supply a little beyond
-        // landing and let the geometry solver stop it at the moving bed.
-        let time_scale = crate::sea::jet_time(h.max(0.1));
-        let scallop = 0.058 * sin(0.81 * u - 0.92 * t) + 0.025 * sin(1.64 * u + 0.62 * t);
-        let flight =
-            (flight_age + smooth(flight_age / 0.38) * (scallop + ragged)).max(0.) / time_scale;
-        let end = 2.04 + 0.18 * cross;
-        let active = smooth(breaking * 7.) * strength * (1. - smooth((broken - 0.46) / 0.42));
-        let mut edge = PI + pitch * active * flight.min(end);
-        if TRACK && site == WEDGE && !preview && edge > PI && flight_age > primary {
-            let main =
-                (primary + smooth(primary / 0.38) * (scallop + ragged)).max(0.) / time_scale;
-            let tail = shed::age(self, u, t) / time_scale;
-            edge = edge.min(PI + (pitch * active * main.min(end)).max(tail));
+        let mut edge = PI;
+        if LIP {
+            // Free fall in the local crest frame. Flight time controls
+            // BOTH projection and descent. Cap the supply a little beyond
+            // landing and let the geometry solver stop it at the moving bed.
+            let time_scale = crate::sea::jet_time(h.max(0.1));
+            let scallop = 0.058 * sin(0.81 * u - 0.92 * t) + 0.025 * sin(1.64 * u + 0.62 * t);
+            let flight =
+                (flight_age + smooth(flight_age / 0.38) * (scallop + ragged)).max(0.) / time_scale;
+            let end = 2.04 + 0.18 * cross;
+            let active = smooth(breaking * 7.) * strength * (1. - smooth((broken - 0.46) / 0.42));
+            edge = PI + pitch * active * flight.min(end);
+            if TRACK && site == WEDGE && !preview && edge > PI && flight_age > primary {
+                let main =
+                    (primary + smooth(primary / 0.38) * (scallop + ragged)).max(0.) / time_scale;
+                let tail = shed::age(self, u, t) / time_scale;
+                edge = edge.min(PI + (pitch * active * main.min(end)).max(tail));
+            }
         }
         // Vertical tangent used by the ride chart near a fold. Cache it
         // once per station, including historical spray launch stations.

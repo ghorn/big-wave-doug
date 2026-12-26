@@ -16,6 +16,7 @@ mod foil;
 mod physics;
 mod sea;
 mod spray;
+mod surge;
 mod water;
 
 #[panic_handler]

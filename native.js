@@ -1,4 +1,4 @@
-const url = new URL('./ocean.wasm?v=c1450b916348', import.meta.url);
+const url = new URL('./ocean.wasm?v=0f660fdfb38e', import.meta.url);
 async function load() {
     const {sin, cos, floor, sqrt, ceil, exp, pow, hypot, atan2} = Math;
     const imports = { math: {sin, cos, floor, sqrt, ceil, exp, pow, hypot, atan2} };

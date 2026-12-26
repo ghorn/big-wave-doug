@@ -12,6 +12,7 @@ import {selectedCrest} from './approach.js';
 import {activeBreak,waveSpeed} from './breaks.js';
 import {beds} from './bathymetry.js';
 import {swell} from './swell.js';
+import {surgeTrial} from './surge-option.js';
 import {section,runAt,runout,smooth,flatWater,stepSlope,jetRun,jetPacket} from './shape.js';
 
 const {PI,sqrt,cos,sin,exp,min,max,floor,abs}=Math;
@@ -245,8 +246,17 @@ function visibleFrames(a,b,nx,f){
   const address=waterBuffer.byteOffset;
   return {a:address,b:address+16*cells,leftA:a.left,leftB:b.left,nx,f,detached:!!a.retired};
 }
+// The high fan comes out of the local landing flux. Divert only
+// a fraction of the remaining mixing power. Relative weights and
+// restitution are provisional. React half the shoreward velocity
+// against the receiving water, accounting for the recoil energy.
+const eject=[.68,.85,1.00];
+const meanSquare=eject.reduce((sum,v)=>sum+v*v,0)/eject.length;
 export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trackGas=bulkWater,gasSupply=1){
-  const site=activeBreak(),nx=site.id==='wedge'?112:64;
+  const site=activeBreak(),highFan=site.id==='mavericks'&&surgeTrial;
+  // The fastest return takes about 3.5 s. Extend the trailing bank
+  // by 32 columns so these parcels can land before it retires.
+  const extra=highFan?32:0,nx=site.id==='wedge'?112:64+extra;
   const profile=beds[site.id].profile,speed=waveSpeed(site);
   const layer=waterBuffer.subarray(20*cells);
   // At fixed bed coordinates restrict the active layer to the water
@@ -364,14 +374,15 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
   }
   function step(prev,k){
     const time=k*dt,s=swellAt(time,preview);
-    const left=floor((s.travel-s.pocket-45)/dx);
+    const left=floor((s.travel-s.pocket-45)/dx)-extra;
     const sources=new Array(nx).fill(null),grid=new Float32Array(n*4);
     const fans=new Array(nx),spent=new Float32Array(nx);
     // Latest deposited release label, at fixed beach x. When the bed
     // subsides the same parcel cannot hit it again.
     const landed=new Float64Array(nx).fill(-Infinity);
     const mixed=G?{gas:new Float32Array(n),liquid:new Float32Array(n),audit:null}:null;
-    const frame={left,sources,grid,time,mixed,fans,spent,landed,pressure:null,incoming:0,returned:0,
+    const risers=highFan?[]:null;
+    const frame={left,risers:null,sources,grid,time,mixed,fans,spent,landed,pressure:null,incoming:0,returned:0,
       landing:0,aloft:0,out:0,inputZ:0,outZ:0,gridZ:0,airZ:0};
     if(!prev||s.developed<.48){
       // Retire the finite patch into the prescribed ocean. Report
@@ -461,8 +472,23 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
       // The outgoing fan is already carrying horizontal momentum.
       // Deposit the remainder once. Vertical momentum is reacted by
       // the bed and by a pressure proxy, not conserved in a 2D grid.
-      const rest=q*(1-loft),remaining=q*hit.vz-sprayZ;
-      const loss=max(0,hit.energy-sprayPower-.5*remaining*remaining/rest);
+      let rest=q*(1-loft),remaining=q*hit.vz-sprayZ;
+      let loss=max(0,hit.energy-sprayPower-.5*remaining*remaining/rest);
+      if(highFan&&loss>0&&hit.vn>0){
+        const w=hit.vz*.5,vertical=.5*hit.vn*hit.vn*meanSquare;
+        const slip=.5*(w-remaining/rest)**2,budget=.08*loss/rest;
+        // Divert fraction p such that p*(vertical + slip/(1-p))=budget.
+        // The second term includes the horizontal recoil of the deposit.
+        const root=sqrt((budget-vertical+slip)**2+4*vertical*slip);
+        const p=min(.2,2*budget/(vertical+slip+budget+root));
+        const diverted=p*rest;
+        for(const factor of eject){
+          airborne.push({x,z:hit.z,y:hit.y,v:hit.vn*factor,w,rate:diverted/eject.length,born:time-.5*dt});
+        }
+        rest-=diverted;
+        remaining-=w*diverted;
+        loss-=(vertical+slip/(1-p))*diverted;
+      }
       if(deposit(i,hit.z,rest,hit.vn,remaining/rest,loss)){
         frame.landing+=rest;frame.gridZ+=remaining;
       }else{frame.out+=rest;frame.outZ+=remaining}
@@ -504,12 +530,15 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
       }else{
         frame.aloft+=parcel.rate;frame.airZ+=parcel.rate*parcel.w;
         airborne[count++]=parcel;
+        if(parcel.born!==undefined)risers.push(parcel.x,parcel.y,parcel.z,
+          parcel.rate*dt*dx,time-parcel.born,parcel.v,parcel.w);
         // Cross section of the airborne stream at this instant, for
         // sampling a finite-sized obstacle in the barrel.
         (fans[i]??=[]).push(parcel.z,parcel.y,parcel.rate*dt,parcel.v,parcel.w);
       }
     }
     airborne.length=count;
+    if(risers)frame.risers=new Float32Array(risers);
     frame.pressure=P.slice();
     // Rust advances the HLL carrier or the HLLC mixture
     // in the translating trough. Fast bores subcycle within the tick.
@@ -765,6 +794,7 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
           reach:blend(v.reach,w.reach,s),up:blend(v.up,w.up,s),
           rate:blend((p||blank).rate,(o||blank).rate,s),energy:blend((p||blank).energy,(o||blank).energy,s)};
       },
+      risersA:a.risers,risersB:b.risers,
       veilA:a.veil,veilB:b.veil,phase:f,frame:a};
   }
   return {at};

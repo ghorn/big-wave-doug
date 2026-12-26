@@ -63,11 +63,14 @@ export function wakeAtlas(renderer){
     try{
       renderer.setRenderTarget(target);
       renderer.autoClear=false;
-      renderer.clearDepth();
       // Raw RGBA data, independent of sky color and premultiplication.
       gl.clearBufferfv(gl.COLOR,0,blank);
       if(count){
+        renderer.clearDepth();
         geom.instanceCount=count;
+        // The native producer rewrites this prefix. No draw reads the tail.
+        packets.clearUpdateRanges();
+        packets.addUpdateRange(0,count*packets.stride);
         packets.needsUpdate=true;
         renderer.render(scene,camera);
       }

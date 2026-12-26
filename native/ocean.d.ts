@@ -124,6 +124,11 @@ export type Ocean = {
   spray_tails(n: number, hz: number, length: number, beam: number, air_x: number, air_z: number): void;
   spray_whitewater(): number;
   spray_xyz(): number;
+  surge_add(count: number, weight: number, west: number, clear: boolean): void;
+  surge_grid(): number;
+  surge_light(sx: number, sy: number, sz: number): number;
+  surge_ptr(): number;
+  surge_span(): number;
   swell_front(site: number, t: number): number;
   swell_height(site: number, t: number, meters: number, advance: number): number;
   swell_roll(site: number, t: number): number;

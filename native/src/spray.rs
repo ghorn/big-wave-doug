@@ -636,7 +636,7 @@ pub unsafe extern "C" fn spray_tails(
         let dx = (station * co - fan * si) / line;
         let x = mix(x, next[13], k) + dx;
         let angle = mix(angle, next[14], k) + (station * si + fan * co - dx * skew) / radius;
-        let r = s.section(x, rear).0;
+        let r = s.spray_chart(x, rear).0;
         let ((ny, nz), (y, z)) = if rear {
             let z = (PI - angle) * 10.;
             let (y, slope) = r.shoulder(z, s.t - 1.);
@@ -1137,7 +1137,7 @@ pub unsafe extern "C" fn spray_front(wind: f64) -> usize {
         let age = phase * duration;
         let mut launch = s;
         launch.t -= age;
-        let (r, time) = launch.section(x, false);
+        let (r, time) = launch.spray_chart(x, false);
         if r.breaking <= 0.001 || r.h < 0.48 {
             continue;
         }
