@@ -370,11 +370,11 @@ pub extern "C" fn open_height(x: f64, z: f64, t: f64) -> f64 {
 }
 #[no_mangle]
 pub extern "C" fn open_sample(x: f64, z: f64, t: f64, vx: f64, vz: f64, current: f64) {
-    let q = sample(x, z, t, vx, vz, current, 0., false);
+    let q = sample::<false>(x, z, t, vx, vz, current, 0., false);
     unsafe { RESULT[..8].copy_from_slice(&q) }
 }
 #[inline(always)]
-fn sample(
+fn sample<const SURFACE_ONLY: bool>(
     x: f64,
     z: f64,
     t: f64,
@@ -461,6 +461,7 @@ fn sample(
                 y+=g.a*level;
                 dx+=g.x*level+g.a*(ex-slope*kx);
                 dz+=g.z*level+g.a*(ez-slope*kz);
+                if SURFACE_ONLY { continue; }
                 dt+=g.a*slope*w;
                 acc+=g.a*curvature*(sigma*sigma/9.81);
                 bias+=g.d2*level+2.*(g.x*vx+g.z*vz)*along+g.a*d2;
@@ -504,6 +505,7 @@ fn sample(
         acc += g.a * curvature * (sigma * sigma / 9.81);
         dx += g.x * level + g.a * ((if gate { normal } else { 0. }) - slope * kx);
         dz += g.z * level + g.a * ((if gate { 0. } else { normal }) - slope * kz);
+        if SURFACE_ONLY { continue; }
         dt += g.a * slope * w;
         let relative = kx * vx + kz * vz - w;
         let along = normal * speed - slope * relative;
@@ -595,6 +597,7 @@ fn sample(
             v += field.v;
         }
     }
+    if SURFACE_ONLY { return [y, dx, dz, 0., 0., 0., 0., 0.]; }
     let cap = whitewater(acc, y, f);
     let white = cap
         * if submerged {
@@ -624,9 +627,30 @@ fn sample(
         white,
     ]
 }
+// Batched tube queries need only the exact geometric surface used in
+// open_sample. Preserve its sums and gradients through the optional
+// coherent Gate field and ripple splice, without computing orbital flow.
+const CONTACT_ROWS: usize = 32;
+static mut CONTACT: [[f64; 5]; CONTACT_ROWS] = [[0.; 5]; CONTACT_ROWS];
+
+#[no_mangle]
+pub extern "C" fn open_contact_rows() -> usize {
+    addr_of!(CONTACT) as usize
+}
+
+#[no_mangle]
+pub extern "C" fn open_contact(count: usize, t: f64) {
+    let current = unsafe { CURRENT };
+    let rows = unsafe { &mut *core::ptr::addr_of_mut!(CONTACT) };
+    for row in &mut rows[..count.min(CONTACT_ROWS)] {
+        let surface = sample::<true>(row[0], row[1], t, 0., 0., current, 0., false);
+        row[2..].copy_from_slice(&surface[..3]);
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn open_flow(x: f64, z: f64, t: f64, depth: f64, current: f64) {
-    let q = sample(x, z, t, 0., 0., current, depth.max(0.), true);
+    let q = sample::<false>(x, z, t, 0., 0., current, depth.max(0.), true);
     unsafe { RESULT[8..].copy_from_slice(&[q[4], q[3], q[5], q[7]]) }
 }
 // The horizontal chart and the far-field taper do not depend on weather.
@@ -827,7 +851,7 @@ pub extern "C" fn open_spindrift(x: f64, z: f64, t: f64, current: f64, wind: f64
             if white < 0.04 {
                 continue;
             }
-            let q = sample(a, b, t - age, 0., 0., current, 0., false);
+            let q = sample::<false>(a, b, t - age, 0., 0., current, 0., false);
             let fade = ((756. - dist2) / 230.).min(1.) * (age * 15.).min(1.) * (1. - age / 0.75);
             for _ in 0..4 {
                 let size = rnd();

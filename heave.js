@@ -254,6 +254,10 @@ function sample(s,q,pos,velocity,dt,finish,press){
   if(press)freeStep(s,press,q,f,e,jet,finish?dt:.5*dt,finish,air);
   if(!finish){
     if(e?.foilAir)q.foilAirStart=e.foilAir;
+    if(s.foil&&e){
+      q.foilPitchAccel=e.accel;
+      q.foilStartAttitude=s.foilAttitude??e.slope;
+    }
     return;
   }
   const line={line:row,buoyancy:physics[39],planing:physics[40],righting:physics[41]};
@@ -292,13 +296,18 @@ function integrate(s,start,dt,sampleFeet,pump,press,monitor=true){
   // Each call returns the integrated world coordinates in slots 48..58.
   // The JS chart is just the next nearest-surface projection's seed.
   const h=.5*dt;
-  const a={...start,foilAirStart:undefined};
+  const a={...start,foilAirStart:undefined,foilPitchAccel:undefined};
   sample(s,a,s.position,s.velocity,dt,false,press);
   if(press?.split)return divide(s,start,dt,sampleFeet,pump,press);
   const air=s.ventilation||0,airStart=a.foilAirStart;
+  // Predict pitch at the force midpoint. The pose and rate only commit
+  // after the trial step passes the sole/contact checks.
+  const rate=s.foilPitchRate||0,pitchAccel=a.foilPitchAccel;
   const mid={weather:a.weather,x:a.x+h*a.vx,a:a.a+h*a.va,t:a.t+h,
     vx:a.vx,va:a.va,turn:physics[57],angular:physics[58],
-    ...airStart&&{foilAir:wasm.foil_air_step(airStart.tip,airStart.forward,air,h)}};
+    ...airStart&&{foilAir:wasm.foil_air_step(airStart.tip,airStart.forward,air,h)},
+    ...pitchAccel!==undefined&&{foilStartAttitude:a.foilStartAttitude,
+      foilPitchRate:rate+h*pitchAccel,foilAttitude:a.foilStartAttitude+h*(rate+.5*h*pitchAccel)}};
 
   const w=sample(s,mid,new V().fromArray(physics,48),new V().fromArray(physics,51),dt,true,press);
   if(press?.split)return divide(s,start,dt,sampleFeet,pump,press);
@@ -377,7 +386,7 @@ function integrate(s,start,dt,sampleFeet,pump,press,monitor=true){
       s.airNose=e.nose;s.airAcross=e.across;
       const rate=s.foilPitchRate||0;
       s.foilPitchRate=rate+e.accel*dt;
-      s.foilAttitude=(s.foilAttitude??e.slope)+.5*dt*(rate+s.foilPitchRate);
+      s.foilAttitude=(s.foilAttitude??q.foilStartAttitude??e.slope)+.5*dt*(rate+s.foilPitchRate);
       s.foilPitch=s.foilAttitude-e.slope;
       // Commit from the previously accepted value. The midpoint estimate
       // was used only for force and trim sampling.
@@ -430,6 +439,7 @@ function integrate(s,start,dt,sampleFeet,pump,press,monitor=true){
     if(s.legY)work.legs=(work.legs||0)+(press?press.deckLeg:s.legY*avg.y*dt);
     work.foil=(work.foil||0)+avg.dot(e.foil)*dt;
     work.wing=(work.wing||0)+avg.dot(e.wing)*dt;
+    if(e.wingWaterAccel)work.wingWater=(work.wingWater||0)+avg.dot(e.wingWaterAccel)*dt;
     if(e.gripProbe)recordGrip(s,e,f.n,avg,.5*(start.angular+s.angular),dt);
     work.tow=(work.tow||0)+avg.dot(e.towForce)*dt;
   }

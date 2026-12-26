@@ -1,0 +1,128 @@
+import {bankAngle} from './contact.js';
+import {drinkPose} from './refreshment.js';
+import {seaSample} from './conditions.js';
+import {rearPoint} from './rear.js';
+import {waveSpeed} from './breaks.js';
+import * as T from './vendor/three.module.min.js';
+import {surface} from './sea.js';
+import {profile,slopeAt,section,smooth} from './shape.js';
+import {clamp,mix} from './math.js';
+import {deckAxis} from './balance.js';
+import {frame} from './dynamics.js';
+
+export function poseRider(s,doug,stance,openField=null){
+  if(openField){
+    const {dx,dz}=openField;
+    const normal=new T.Vector3(-dx,1,-dz).normalize();
+    const up=new T.Vector3(0,-dz,-1).normalize(),line=up.clone().cross(normal);
+    const fore=line.clone().multiplyScalar(Math.cos(s.turn)).addScaledVector(up,Math.sin(s.turn));
+    const p=new T.Vector3(0,s.position.y,0);
+    return applyRiderPose(s,doug,stance,p,fore,normal,null);
+  }
+  const face=s.kick||s;
+  const r=section(0,face,false,s.keel!=null),slope=slopeAt(face.a,r);
+  const base=(x,a)=>s.keel==null ? surface(x,a,face) : profile(a,section(x,face,false,true),face,new T.Vector3(),true);
+  const p=base(0,face.a);
+  // Sample fore and aft contacts along the current board heading, so
+  // a turn on a steep face pitches and banks the deck along the slope.
+  const contact=(s.board.length||2.52)*.345;
+  const radius=Math.max(3,slope.radius);
+  const dx=contact*Math.cos(face.turn),da=contact*Math.sin(face.turn)/radius;
+  const ahead=base(dx,face.a+da),tail=base(-dx,face.a-da);
+  const f=ahead.clone().sub(tail).normalize();
+  // Build the deck frame directly. A yaw / pitch decomposition becomes
+  // singular if the nose points straight up or down on a vertical face.
+  const normal=new T.Vector3(0,slope.cosine,slope.sine);
+  // At the crest the front and back of the art mesh meet in a sharp fold.
+  // Use the solver's rounded tangent there so crossing it cannot flip us.
+  const rim=smooth((face.a-2.25)/.6);
+  if(rim){
+    const m=frame({x:face.travel,a:face.a,t:face.elapsed-(face.lead||0),vx:s.vx,va:s.va});
+    f.lerp(m.line.multiplyScalar(Math.cos(face.turn)).addScaledVector(m.up,Math.sin(face.turn)),rim).normalize();
+    normal.lerp(m.n,rim).normalize();
+  }
+  if(s.kick&&!s.backside){
+    // Draw the free trajectory in the wave's moving frame, independent
+    // of subsequent curl. The rider leveling the deck is animated.
+    const dt=s.elapsed-face.elapsed,level=smooth(dt/(.75*face.rise));
+    const now=section(0,s,false,true);
+    p.set(0,s.position.y,s.position.z-waveSpeed()*(s.elapsed-(s.lead||0))+now.rz+now.shift);
+    normal.lerp(new T.Vector3(0,1,0),level).normalize();
+    f.lerp(new T.Vector3(Math.cos(s.turn),0,-Math.sin(s.turn)),level).normalize();
+  }
+  if(s.backside){
+    const m=frame({x:s.travel,a:s.a,t:s.elapsed-(s.lead||0),vx:s.vx,va:s.va},rearPoint);
+    const sheet=section(0,s,false,true);
+    const z=s.position.z-waveSpeed()*(s.elapsed-(s.lead||0))+sheet.rz+sheet.shift;
+    // Blend the art mesh's small shoreline offset while still airborne.
+    // Change of contact coordinates at the apex must not move the rider.
+    p.set(0,s.position.y,z);
+    const level=s.launch?smooth((s.elapsed-s.backAt)/.42):1;
+    normal.set(0,1,0).lerp(m.n,level).normalize();
+    f.set(Math.cos(s.turn),0,-Math.sin(s.turn)).lerp(
+      m.line.multiplyScalar(Math.cos(s.turn)).addScaledVector(m.up,Math.sin(s.turn)),level).normalize();
+  }
+  if(s.open){
+    const {dx,dz}=seaSample(s.position.x,s.position.z,s.elapsed,s.weather);
+    normal.set(-dx,1,-dz).normalize();
+    const up=new T.Vector3(0,-dz,-1).normalize(),line=up.clone().cross(normal);
+    f.copy(line).multiplyScalar(Math.cos(s.turn)).addScaledVector(up,Math.sin(s.turn));
+    p.set(0,s.position.y,0);
+  }
+  return applyRiderPose(s,doug,stance,p,f,normal,r);
+}
+
+function applyRiderPose(s,doug,stance,p,f,normal,r){
+  const group=doug.group;
+  // A right puts the wave at Doug's back. Counter-reflect his stance
+  // in wave coordinates so his right foot still leads on screen.
+  group.scale.z=-s.handedness;
+  // Locate the keel on the wave normal. Roll about this contact, then
+  // place the deck and rider together above it in board coordinates.
+  group.position.copy(p);
+  if(!s.open&&!s.kick&&!s.backside)group.position.addScaledVector(normal,s.keel??(s.gap-(s.sink||0)));
+  // The top of the render mesh sharpens the carrier. As a rising
+  // line leaves it, blend to the actual heave trajectory to avoid
+  // towing the rider through the lip with the moving art mesh.
+  if(!s.open&&!s.backside&&!s.kick&&s.position){
+    // In free flight the chart can be metres away sideways as well as
+    // vertically. Stay with the physical keel through descent and rejoin
+    // the local ripple surface only as the gap closes.
+    const air=smooth((s.gap-.04)/.5);
+    const ascent=s.stage==='ride'&&(s.caughtAt||s.wing||s.tow)?smooth((s.a-1.48)/.55)*smooth(s.velocity.y/2):0;
+    const release=s.pastEdge>0?1:Math.max(air,ascent);
+    group.position.x=(s.position.x-s.travel)*air;
+    group.position.y=mix(group.position.y,s.position.y,release);
+    group.position.z=mix(group.position.z,s.position.z-waveSpeed()*(s.elapsed-(s.lead||0))+r.rz+r.shift,release);
+  }
+  const side=new T.Vector3().crossVectors(f,normal).normalize();
+  normal.crossVectors(side,f);
+  const pitch=Math.asin(clamp(f.y,-1,1));
+  const bank=-Math.asin(clamp(side.y,-1,1));
+  // Keep some rail clear of the slope. The weighted edge tips the deck
+  // even during a skid, while the rider's mass follows the actual load.
+  const roll=bank-bankAngle(s,bank);
+  group.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(f,normal,side));
+  group.rotateX(roll-bank);
+  if(s.foil&&s.foilWet)group.rotateZ(s.foilPitch||0);
+  if(!s.body)group.translateY(s.foil?.07:(doug.rig?.hull.keel??.043));
+  const balance=s.stand&&s.balance&&!s.kick?deckAxis(group,s.balance):null;
+  const trim=s.trim||0;
+  const brace=s.stand*Math.max(1-(s.stability??1),s.kneeBend||0);
+  // Compress into a held push, then extend just before the deck
+  // separates. This is pose only, with no change in trim or trajectory.
+  const held=s.bailHold||0;
+  const preload=smooth((held-.22)/.48)*(.32-.58*smooth((held-.72)/.28));
+  const separation=s.footGap||0;
+  const reach=smooth(separation/.16)*s.stand;
+  const flex=Math.min(.42,(s.replant||0)/.305)*s.stand;
+  // Foil trim shifts pressure fore/aft. Vertical travel comes from the
+  // same leg stroke that loads the board, including with the wing flagged.
+  const legExtension=s.stand?(s.foil?s.legExtension:(s.surfHip||0)*s.stand):0;
+  doug.update({t:s.t+(s.waveOffset||0),lean:s.lean,balance,airTuck:s.airTuck,brace:Math.max(brace,reach),trim,stance,legExtension,
+    ...(s.tractionLimit!==undefined&&{footX:s.soleFore,footZ:s.soleLeft*s.handedness}),
+    armSweep:(s.armSweep||0)*s.handedness*s.stand,
+    twist:(s.airTwist||0)*s.handedness*s.stand,separation,crouch:.54+preload+flex-.19*reach-.09*(s.foil?0:trim)+.18*Math.abs(Math.asin(Math.sin(s.turn))),
+    roll,pitch,stand:s.stand,grab:s.grab,sip:s.sip,glass:s.float?drinkPose(s,group):null,brake:s.brake,effort:s.effort,stroke:s.stroke,riding:s.stage==='preview'||(s.body?s.gliding:!!s.caughtAt),turnInput:s.edge||s.hand||0});
+  return p;
+}

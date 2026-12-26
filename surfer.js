@@ -17,7 +17,7 @@ export function baySuit(site){
 
 // Doug and his gun. Lengths in metres, nose along +X, deck normal along +Y.
 // Meshes are built in joint space once. Each moving part needs one draw call.
-export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false) {
+export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false,poseOnly=false) {
   const T = THREE, V = (x=0,y=0,z=0) => new T.Vector3(x,y,z);
   const X=V(1), Y=V(0,1), Z=V(0,0,1), {sin,cos,sqrt,PI} = Math;
   const group = new T.Group(), board = new T.Group(), body = new T.Group();
@@ -74,6 +74,7 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false)
   }
   // A ring [distance along axis, width radius, depth radius, dx, dz].
   function loft(part,c,rings,n=16,origin=V(),up=Y,right=X,shape=1) {
+    if(poseOnly)return;
     const m=builds.get(part), start=m.positions.length/3, rotation=basis(up,right);
     const signed=x=>Math.sign(x)*Math.abs(x)**shape;
     for(let i=0;i<rings.length;i++) {
@@ -90,6 +91,7 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false)
     for(let k=1;k<n-1;k++) m.indices.push(start,start+k,start+k+1, end,end+k+1,end+k);
   }
   function oval(part,c,p,rx,ry,rz,up=Y,right=X,n=12) {
+    if(poseOnly)return;
     const rows=[];
     for(let i=0;i<=8;i++){
       const a=PI*(i/8-.5);
@@ -98,6 +100,7 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false)
     loft(part,c,rows,n,p,up,right);
   }
   function stroke(part,c,points,radii,n=8) {
+    if(poseOnly)return;
     const path = new T.CatmullRomCurve3(points), m=builds.get(part), start=m.positions.length/3;
     const count=(points.length-1)*4, f=path.computeFrenetFrames(count,false);
     for(let i=0;i<=count;i++){
@@ -727,8 +730,8 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false)
       widen(l.upper,1.32);widen(l.lower,1.23);widen(l.hand,1.08);
     }
   }
-  const fabric = new T.MeshStandardMaterial({vertexColors:true,roughness:.65,metalness:0});
-  const gloss = new T.MeshStandardMaterial({vertexColors:true,roughness:ryan?.45:.28,metalness:0});
+  const fabric = poseOnly?null:new T.MeshStandardMaterial({vertexColors:true,roughness:.65,metalness:0});
+  const gloss = poseOnly?null:new T.MeshStandardMaterial({vertexColors:true,roughness:ryan?.45:.28,metalness:0});
   // Slim the neoprene panels and limbs around their existing bone
   // axes, keeping joint lengths and the board geometry intact.
   if(fabriel){
@@ -743,37 +746,45 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false)
       tailor(thigh,.81,.78);tailor(shin,.84,.82);
     }
   }
-  for(const [node,m] of builds){
-    const g=new T.BufferGeometry();
-    g.setAttribute('position',new T.Float32BufferAttribute(m.positions,3));
-    g.setAttribute('color',new T.Float32BufferAttribute(m.rgb,3));
-    g.setIndex(m.indices); g.computeVertexNormals();
-    if(m.thumb){
-      // Bend the four fingers around the outside of the rail. The palm
-      // faces along local Y and the nails turn toward local Z.
-      const grip=g.clone(),attr=grip.attributes.position;
-      for(let i=0;i<m.thumb;i++){
-        const arc=attr.getY(i)-.074;
-        if(arc<=0)continue;
-        const angle=Math.min(2.35,arc/.036),rest=arc-.036*angle;
-        const radius=.036-attr.getZ(i);
-        attr.setY(i,.074+radius*sin(angle)+rest*cos(angle));
-        attr.setZ(i,.036-radius*cos(angle)+rest*sin(angle));
-      }
-      grip.computeVertexNormals();
-      g.morphAttributes.position=[attr];
-      g.morphAttributes.normal=[grip.attributes.normal];
+  if(poseOnly){
+    // Kinematic grip code still writes a finger morph slot. Keep the
+    // joint and that CPU-only slot, without constructing any skin mesh.
+    for(const {hand} of limbs){
+      hand.add(Object.assign(new T.Group(),{morphTargetInfluences:[0]}));
     }
-    const mesh=new T.Mesh(g,node===deck?gloss:fabric);
-    mesh.castShadow=true; mesh.receiveShadow=true;
-    node.add(mesh);
+  }else{
+    for(const [node,m] of builds){
+      const g=new T.BufferGeometry();
+      g.setAttribute('position',new T.Float32BufferAttribute(m.positions,3));
+      g.setAttribute('color',new T.Float32BufferAttribute(m.rgb,3));
+      g.setIndex(m.indices); g.computeVertexNormals();
+      if(m.thumb){
+        // Bend the four fingers around the outside of the rail. The palm
+        // faces along local Y and the nails turn toward local Z.
+        const grip=g.clone(),attr=grip.attributes.position;
+        for(let i=0;i<m.thumb;i++){
+          const arc=attr.getY(i)-.074;
+          if(arc<=0)continue;
+          const angle=Math.min(2.35,arc/.036),rest=arc-.036*angle;
+          const radius=.036-attr.getZ(i);
+          attr.setY(i,.074+radius*sin(angle)+rest*cos(angle));
+          attr.setZ(i,.036-radius*cos(angle)+rest*sin(angle));
+        }
+        grip.computeVertexNormals();
+        g.morphAttributes.position=[attr];
+        g.morphAttributes.normal=[grip.attributes.normal];
+      }
+      const mesh=new T.Mesh(g,node===deck?gloss:fabric);
+      mesh.castShadow=true; mesh.receiveShadow=true;
+      node.add(mesh);
+    }
   }
   builds.clear();
   // Draw a tinted copy between the sea and the opaque hull. Bias only its
   // depth test so we see the shallow deck through water, without seeing
   // through a distant breaking lip. The real hull covers everything dry.
   const [,beam,radius,rocker]=float?[0,loungeHull.beam,loungeHull.radius,0]:profile(0),keel=radius-rocker;
-  const submerged=new T.Mesh(deck.children[0].geometry,new T.ShaderMaterial({
+  const submerged=poseOnly?new T.Group():new T.Mesh(deck.children[0].geometry,new T.ShaderMaterial({
     vertexColors:true,blending:T.CustomBlending,depthWrite:false,
     uniforms:{draft:{value:0},keel:{value:keel}},
     vertexShader:`
@@ -806,6 +817,7 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false)
   let contactFade=0;
   let footLift=0,slideX=0,slideZ=0;
   function updateCord(ankle,knee,t,w){
+    if(poseOnly)return;
     const cuff=ankle.clone().lerp(knee,.13).multiplyScalar(body.scale.x).sub(cuffRest);
     cuff.x+=slideX;cuff.y+=footLift;cuff.z+=slideZ;
     const bounce=.021*sin(5*t), drift=.075*sin(3.1*t);
@@ -817,6 +829,7 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false)
     deckContact(Math.min(1,w*9+footLift*18));
   }
   function deckContact(fade){
+    if(poseOnly)return;
     if(fade!==contactFade) {
       const attr=deck.children[0].geometry.attributes.color;
       for(const [i,v,d] of contact) attr.array[i]=v+fade*d;
@@ -1240,7 +1253,8 @@ export function createDoug(THREE,variant=0,tropical=false,design=null,bay=false)
     for(const node of [body,board])node.traverse(child=>{
       if(child.material===gloss||child.material===fabric)child.geometry.dispose();
     });
-    gloss.dispose();fabric.dispose();submerged.material.dispose();
+    gloss?.dispose();fabric?.dispose();
+    if(submerged instanceof T.Mesh)submerged.material.dispose();
   }
   return {group,update,rig,dispose};
 }

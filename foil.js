@@ -92,7 +92,8 @@ export function hydro(s,q,b,f,velocity,keel,nose,across,rig,resolveWing=undefine
   const slope=Math.asin(Math.min(1,Math.max(-1,nose.y)));
   // Retain pitch relative to the horizon when the water underneath
   // changes angle. The section calculation uses the local water frame.
-  const attitude=(s.foilAttitude??slope)-slope;
+  const attitude=(q.foilAttitude??s.foilAttitude??slope)-slope;
+  const pitchRate=q.foilPitchRate??s.foilPitchRate??0;
   const shift=-.1*s.trim*s.stand,cos=Math.cos(bank),sin=Math.sin(bank);
   const mastX=shift-.299,depth=mastHeight*cos-keel-mastX*Math.sin(attitude);
   // For the location probe only, use the last solved bank and the
@@ -135,7 +136,7 @@ export function hydro(s,q,b,f,velocity,keel,nose,across,rig,resolveWing=undefine
   const reserve=s.highFoil&&s.open&&q.weather?coverMargin(spectrum(q.weather),velocity):Infinity;
   const evaluate=(centerOnly=false)=>solve(k,forward,v.dot(across),v.dot(n),q.angular,
     rig.wing.dot(across),s.edge,s.trim,s.stand,keel,wet,g*n.y,
-    rig.wing.dot(n),rig.towForce.dot(n),g,tailShare(s.trim*s.stand)/tailShare(0),a1,a2,attitude,s.foilPitchRate||0,air,s.trimSolution?.pitchError||0,Math.atan2(across.y,n.y),s.pumpTrim||0,
+    rig.wing.dot(n),rig.towForce.dot(n),g,tailShare(s.trim*s.stand)/tailShare(0),a1,a2,attitude,pitchRate,air,s.trimSolution?.pitchError||0,Math.atan2(across.y,n.y),s.pumpTrim||0,
     tail.dot(nose),tail.dot(across),tail.dot(n),aftWet,
     mast.dot(nose),mast.dot(across),mast.dot(n),mastWet,centerOnly,reserve);
   // Resolve the old control-model pressure arms from its center-flow
@@ -162,8 +163,8 @@ export function hydro(s,q,b,f,velocity,keel,nose,across,rig,resolveWing=undefine
   const foilAir={
     tip:frontCover??(out[8]-.5*span*Math.abs(Math.sin(out[6]))),forward:out[27]
   };
-  return {foilAir,...s.inspectClearance&&!s.forecast&&{frontCover},...pitchProbe&&{pitchBudget:readPitchBudget()},...inspect&&{waterBudget:readWaterBudget(velocity,nose,across,n,out[6],
-    q.angular,s.foilPitchRate||0)},foil,foilRelative:v,forward,stall,slope,accel:out[25],airRate,center:out[3],foilWet:out[4],fin:out[5],lift:out[2],bank:out[6],pitch:out[7],
+  return {foilAir,...s.inspectClearance&&!s.forecast&&{frontCover},...pitchProbe&&{pitchBudget:{...readPitchBudget(),sampledRate:pitchRate}},...inspect&&{waterBudget:readWaterBudget(velocity,nose,across,n,out[6],
+    q.angular,pitchRate)},foil,foilRelative:v,forward,stall,slope,accel:out[25],airRate,center:out[3],foilWet:out[4],fin:out[5],lift:out[2],bank:out[6],pitch:out[7],
     aoa:sections.main.alpha,foilDepth:out[8],foilMoment:out[9],roll:out[10],pitchMoment:out[11],sections,leeway:out[24]};
 }
 export function equilibrium(e,n,force,gravity,s,dt){

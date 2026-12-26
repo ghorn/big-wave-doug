@@ -121,6 +121,7 @@ export function freeStep(s,p,q,f,e,jet,dt,finish,air=null){
   const {b,hAccel}=p,mu=1-b;
   const accel=new V().fromArray(physics,44);accel.y-=s.legY||0;
   const rider=e.wing.clone().add(e.towForce);
+  if(e.wingWaterAccel)rider.add(e.wingWaterAccel);
   if(air)rider.add(air.load);
   if(jet)rider.add(jet.bodyForce);
   rider.divideScalar(mu);rider.y-=g;

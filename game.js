@@ -7,7 +7,7 @@ import {localAir,hasLocalWind} from './local-wind.js';
 import {fixedStep} from './clock.js';
 import {rideTape} from './replay.js';
 import {replayPanel} from './review.js';
-import {drawFoilHeight} from './foil-altitude.js';
+import {drawFoilHeight,drawDeckFeet} from './foil-altitude.js';
 import {readSetting,writeSetting} from './storage.js';
 import {lbf} from './force-sample.js';
 import {polarPanel} from './polar-panel.js';
@@ -784,6 +784,7 @@ function hud(){
   const bearing=((Math.round(degrees)%360+540)%360)-180;
   write('angle',Math.abs(bearing)<3?'On line':bearing===-180?'180° back':Math.abs(bearing)+'° '+(s.shoreward||s.open?(bearing<0?'right':'left'):bearing<0?'down':'up'));
   // This marker follows the weight transfer, including settling after release.
+  drawDeckFeet($('boardIcon'),s);
   $('trimDot').setAttribute('cy',String(54-20*(s.trim||0)));
   $('trimDot').style.display=s.stand?'':'none';
   write('speed',mph(s.speed));

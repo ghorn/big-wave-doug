@@ -42,6 +42,7 @@ export function presets(site){
 // tapes. A new player's first session uses the offshore lineup below.
 export function defaultSetup(site=activeBreak()){
   return {sets:false,startOutside:false,varied:false,neighbors:false,...(canVarySwell(site)?{varySwell:false}:{}),
+    ...site.open&&{deepFlight:false,tipDrag:false,freeDeck:false},
     time:'sunset',gear:site.open?'wing':'surf',launch:site.open?'sail':(site.id==='jaws'||site.shoreward)?'tow':'paddle',
     weather:site.open?presets(site)[0].weather:day('',site.id==='jaws'?24:20,site.meters,0,10,-15).weather};
 }
@@ -73,6 +74,7 @@ function clean(site,entry){
     const crossing=entry?.weather?.gateField??gateTrial;
     if(crossing||gateTrial)config.weather.gateField=!!crossing;
   }
+  if(site.open)Object.assign(config,{deepFlight:entry?.deepFlight===true,tipDrag:entry?.tipDrag===true,freeDeck:entry?.freeDeck===true});
   if(!entry)return config;
   const {gear,launch,weather}=entry;
   if(['day','dawn','sunset'].includes(entry.time))config.time=entry.time;
@@ -146,6 +148,13 @@ const trials=new URLSearchParams(globalThis.location?.search);
 const windage=trials.get('windage');
 export const sectional=trials.has('sectional');
 export const riderWind=gear=>(gear==='surf'||gear==='foil')&&(windage==='body'||windage==='still'||windage==='pose'||windage==='poseStill')?windage:null;
+// URL overrides are temporary and leave the rider's saved rig untouched.
+export const flightOverride=trials.has('highFoil')?trials.get('highFoil')!=='0':null;
+export const tipOverride=trials.has('wingCatch')?trials.get('wingCatch')!=='0':null;
+export const feetOverride=trials.has('freeFeet');
+export const freeDeck=setup=>feetOverride||!!setup.freeDeck;
+export const highFlight=setup=>flightOverride??!setup.deepFlight;
+export const catchesTips=setup=>tipOverride??!!setup.tipDrag;
 export function recordSuffix(variedSwell=false){
   const setup=getSetup(),{gear,launch,weather:w}=setup;
   const key=designKey(activeDesign(gear,setup.design));
@@ -161,6 +170,11 @@ export function recordSuffix(variedSwell=false){
   }
   const ripple=rippleAvailable&&rippleMode(activeBreak().id,w);
   if(ripple)setTags.push(ripple===1?'ripple-mean':'ripple-scatter');
+  if(activeBreak().open&&(gear==='foil'||gear==='wing')){
+    if(highFlight(setup))setTags.push('high');
+    if(freeDeck(setup))setTags.push('feet');
+    if(gear==='wing'&&catchesTips(setup))setTags.push('tips');
+  }
   if(gear==='surf'&&sectional)setTags.push('sectional');
   if(riderWind(gear))setTags.push('windage-'+riderWind(gear));
   if(paddle&&setup.sets)setTags.push(setup.varied?'sets-varied':'sets');
@@ -287,6 +301,18 @@ export function seaSample(x,z,t,weather,vx=0,vz=0){
   wasm.open_sample(x,z,t,vx,vz,weather.current*knot);
   return {y:sampleView[0],dx:sampleView[1],dz:sampleView[2],dt:sampleView[3],
     u:sampleView[4],v:sampleView[5],bias:sampleView[6],spill:sampleView[7]};
+}
+let contactRows;
+export function seaContactSamples(centers,t,weather){
+  if(centers.length>32)throw new RangeError('Tube sample capacity is 32');
+  stageSpectrum(weather);
+  contactRows??=new Float64Array(wasm.memory.buffer,wasm.open_contact_rows(),32*5);
+  for(let i=0;i<centers.length;i++){
+    contactRows[5*i]=centers[i].x;
+    contactRows[5*i+1]=centers[i].z;
+  }
+  wasm.open_contact(centers.length,t);
+  return contactRows;
 }
 export function foilFlow(x,z,t,weather,depth,relative){
   stageSpectrum(weather);

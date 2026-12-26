@@ -60,6 +60,8 @@ export type Ocean = {
   open_bed(): number;
   open_capacity(): number;
   open_caps(): number;
+  open_contact(count: number, t: number): void;
+  open_contact_rows(): number;
   open_flow(x: number, z: number, t: number, depth: number, current: number): void;
   open_height(x: number, z: number, t: number): number;
   open_init(): number;

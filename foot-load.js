@@ -89,7 +89,7 @@ export function measureFootLoad(s,{q,f,e,force,jet,air},across,gravity,yawAccel,
   const inDeck=v=>new V(v.dot(nose),v.dot(up),v.dot(right));
 
   const pitchAccel=s.foilWet?e.accel:0;
-  const pitchRate=s.foilWet?(s.foilPitchRate||0)-.5*dt*pitchAccel:0;
+  const pitchRate=s.foilWet?(q.foilPitchRate??((s.foilPitchRate||0)-.5*dt*pitchAccel)):0;
   const omega=inDeck(f.n.clone().multiplyScalar(q.angular).addScaledVector(right,pitchRate));
   const alpha=inDeck(f.n.clone().multiplyScalar(yawAccel).addScaledVector(right,pitchAccel));
   const specific=force.clone().sub(gravity);
@@ -117,6 +117,10 @@ export function measureFootLoad(s,{q,f,e,force,jet,air},across,gravity,yawAccel,
   if(jet){
     wrench.force.addScaledVector(inDeck(jet.bodyForce),-total);
     wrench.moment.addScaledVector(inDeck(jet.bodyMoment),-total);
+  }
+  if(e?.wingWater){
+    wrench.force.sub(inDeck(e.wingWater.force));
+    wrench.moment.sub(inDeck(e.wingWater.moment));
   }
   splitFootLoad(wrench.force,wrench.moment,s.wing?wingFeet:surfFeet,out);
   out.weight=out.normal/(kg*g);

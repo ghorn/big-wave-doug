@@ -59,10 +59,13 @@ export function gripSample(s,e,normal,speed,yawRate,dt){
   const sail=toLocal(e.wingNewtons);
   const total=toLocal(e.wing).multiplyScalar(kg);
   const body=total.clone().sub(sail);
-  const sailMoment=V(ce,arm,1.25).cross(sail);
+  const sailMoment=V(ce+(s.rigShift||0),arm,1.25).cross(sail);
   sailMoment.z+=kg*spanYaw;
   const bodyMoment=V(ce,0,1.25).cross(body);
+  const water=e.wingWater?toLocal(e.wingWater.force):null;
+  const waterMoment=e.wingWater?toLocal(e.wingWater.moment):null;
   const physicalMoment=sailMoment.clone().add(bodyMoment);
+  if(waterMoment)physicalMoment.add(waterMoment);
   // Pitch is the existing model's convention, opposite a positive
   // physical right-hand torque about the across-board axis.
   const appliedMoment=V(reportedRoll,-reportedPitch,e.moment-e.foilMoment).multiplyScalar(kg);
@@ -108,6 +111,8 @@ export function gripSample(s,e,normal,speed,yawRate,dt){
     bodyMomentNm:bodyMoment.toArray(),sailMomentAtMidpointNm:atMid.toArray(),
     appliedMomentNm:appliedMoment.toArray(),appliedYawW:appliedMoment.z*yawRate,
     sailAppliedYawW:sailMoment.z*yawRate,bodyAppliedYawW:bodyMoment.z*yawRate,
+    ...water&&{waterN:water.toArray(),waterMomentNm:waterMoment.toArray(),
+      waterTranslationW:water.dot(fwd),waterAppliedYawW:waterMoment.z*yawRate},
     momentClosureNm:physicalMoment.distanceTo(appliedMoment),forceResidualN,momentResidualNm,
     midpointM:pose.midpoint.toArray(),frontM:pose.front.toArray(),rearM:pose.rear.toArray(),
     flagM:pose.flagPoint.toArray(),frontN,rearN,flagN,unresolvedNm,tangentialSplit,chordRateMS,
@@ -128,5 +133,9 @@ export function recordGrip(s,e,normal,velocity,yawRate,dt){
   work.pointProbe+=(last.pointPowerW??0)*dt;
   work.sailYaw+=last.sailAppliedYawW*dt;
   work.bodyYaw+=last.bodyAppliedYawW*dt;
+  if(last.waterN){
+    work.waterTranslation=(work.waterTranslation||0)+last.waterTranslationW*dt;
+    work.waterYaw=(work.waterYaw||0)+last.waterAppliedYawW*dt;
+  }
   s.gripLoad={last,workJ:work,samples:(prior?.samples??0)+1};
 }

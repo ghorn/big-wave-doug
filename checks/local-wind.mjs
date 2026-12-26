@@ -85,11 +85,11 @@ function maneuver({enabled,direction,calm=false}){
     wingSide:s.wingSide,flagged:s.flagged,airMin,airMax,clear,minGap,minGrip,wing,transfers,coastVMG};
 }
 
-function crissyLoop(enabled,input){
+function crissyLoop(enabled,input,deepFlight=false,course=null){
   const site=setBreak(breaks.find(b=>b.id==='crissy').index);
   const setup=defaultSetup(site);
   const preset=presets(site).find(p=>p.id==='downwind');
-  setSetup({...setup,weather:{...preset.weather,localWind:enabled}},true);
+  setSetup({...setup,deepFlight,weather:{...preset.weather,localWind:enabled}},true);
   const s=makeRide(false,rider),a=s.weather.angle*rad;
   assert.equal(!!s.trueAir,enabled);
   const downwind=(dx,dz)=>dx*Math.cos(a)+dz*Math.sin(a);
@@ -97,9 +97,10 @@ function crissyLoop(enabled,input){
   const stages=[
     [reach,0,false,true],[entry,-1,false,true],[ease,0,true,false],
     [glide,0,false,false],[turnLead,returnDirection,false,false],
-    [carve-turnLead,returnDirection,false,true],[up,0,false,true]
+    [(course===null?carve:8)-turnLead,returnDirection,false,true],[up,0,false,true]
   ];
   let flagAt,upAt,best=null,streak=null,maxLedgerResidual=0,downHeld=false;
+  let turnTime=0,exit=null;
   let carveLowGap=0,upwindLowGap=0;
   for(const [stage,[seconds,dir,upHeld,down]] of stages.entries()){
     if(s.end)break;
@@ -120,6 +121,12 @@ function crissyLoop(enabled,input){
       observeWind(s);
       if(stage===5&&s.gap<=.06)carveLowGap+=dt;
       if(stage===6&&s.gap<=.06)upwindLowGap+=dt;
+      if(stage===5){
+        turnTime+=dt;
+        const angle=Math.atan2(s.velocity.z,s.velocity.x)-a;
+        const heading=returnDirection*Math.atan2(-Math.sin(angle),Math.cos(angle))/rad;
+        if(course!==null&&heading>=course){exit=heading;break}
+      }
       if(stage!==3)continue;
       const {x,z}=s.position,w=primarySwell(s.weather,x,z);
       const phase=x*w.kx+z*w.kz-s.elapsed*w.w+w.phase;
@@ -141,7 +148,7 @@ function crissyLoop(enabled,input){
   }
   const {x,z}=s.position,dist=p=>p?-downwind(x-p.x,z-p.z):null;
   assert(maxLedgerResidual<1e-7);
-  return {bestFace:(best?.ticks??0)/simulationHz,lateral:best?.lateral??0,
+  return {turnTime,exit,bestFace:(best?.ticks??0)/simulationHz,lateral:best?.lateral??0,
     foilWork:best?.foilWork??0,airWork:best?.airWork??0,
     returned:dist(upAt),recovery:dist(flagAt),end:s.end||null,
     lastVMG:-downwind(s.velocity.x,s.velocity.z),carveLowGap,upwindLowGap,maxLedgerResidual};
@@ -161,8 +168,24 @@ for(const direction of [-1,1])for(const enabled of [false,true])
   third.push({direction,enabled,...maneuver({direction,enabled})});
 const crissy=[];
 for(const enabled of [false,true])for(const [name,input] of cases)
-  crissy.push({enabled,name,...crissyLoop(enabled,input)});
+  crissy.push({enabled,name,...crissyLoop(enabled,input,true)});
+// Keep the original timed Deep run and assertion. Also report the
+// unmodified timed commands on High. Change only the turn release for
+// the cross-height comparisons, at the same course through each turn.
+const timed=crissyLoop(false,main);
+const courses=[];
+for(const enabled of [false,true])for(const [name,input] of cases.slice(0,2)){
+  for(const target of [120,130,140]){
+    const deep=crissyLoop(enabled,input,true,target),high=crissyLoop(enabled,input,false,target);
+    courses.push({enabled,name,target,deep,high});
+  }
+}
+for(const {deep,high,target} of courses)for(const pass of [deep,high]){
+  assert(!pass.end&&pass.exit>=target&&pass.returned>0,'complete the turn and climb back upwind');
+  assert(pass.bestFace>0,'must catch a face flagged before the return');
+}
+assert(timed.bestFace>7,'sustained flagged face under the new default');
 assert(crissy[0].bestFace>7&&crissy[0].returned>90);
 assert(third.some(row=>row.enabled&&row.airMax-row.airMin>0.1));
 assert(crissy.some((row,i)=>row.enabled&&Math.abs(row.foilWork-crissy[i-3].foilWork)>.1));
-console.log(JSON.stringify({calmUnchanged:true,third,crissy},null,2));
+console.log(JSON.stringify({calmUnchanged:true,third,crissy,highTimed:timed,courses},null,2));

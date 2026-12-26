@@ -1,3 +1,5 @@
+import {recordWingSplash} from './wing-splash.js';
+import {stepWingContact} from './wing-contact.js';
 import {surfStanceActive,updateSurfHip} from './surf-stance.js';
 import {cadence,hasSets,outerStart} from './arrival.js';
 import {nextInSet} from './wave-set.js';
@@ -10,7 +12,7 @@ import {airTurn,startWindup,endWindup} from './air-turn.js';
 import {stepContact} from './contact.js';
 import {landAt,crissyLaunch} from './strait.js';
 const modelOptions=new URLSearchParams(globalThis.location?.search);
-const highFoil=modelOptions.get('highFoil')==='1';
+import {highFlight,catchesTips,feetOverride} from './conditions.js';
 const spanYaw=modelOptions.get('wingSpan')==='yaw';
 const resolvedFins=modelOptions.get('finArray')==='1';
 // Player controls, catch and ride state. World motion is integrated in heave.js.
@@ -98,7 +100,15 @@ export function makeRide(preview=false,board={turn:1,drag:1,paddle:1},launchStat
     sink:0,sinkRate:0,displacement:0,buoyancy:0,planing:0,thickness,freeboard:thickness,
     rollError:0,rollRate:0,stability:1,gap:0,plane:1,minimum:0,foam:0,wipe:0,end:'',cause:null,stand:+preview,effort:0,stroke:0,run:0,closing:0,catchNeed:4,wash:+preview,
     stage:preview?'preview':'paddle',caughtAt:0,entry:0,turnAt:0,catchX:0,edge:0,edgeRate:0,hand:0,forward:0,grip:0,fin:0,slip:0,edgeMoment:0,plow:0};
-  Object.assign(s,{open,gear,...highFoil&&open&&foil&&{highFoil:true},...spanYaw&&wing&&{wingBlades:'yaw'},...clearSpan&&open&&foil&&{clearSpan:true},launchMode:launch,foil,wing,tow,weather,sheeting:wing?.29:0,pump:0,wingSide:1,flagged:false,
+  // The original URL experiments still select their own friction,
+  // including the perfectly rough limit. Menu grip uses the 0.9 trial
+  // from the finite-deck sweep, an illustrative value only.
+  if(open&&foil){
+    if(highFlight(setup))s.highFoil=true;
+    if(!preview&&wing&&catchesTips(setup))s.wingCatch=true;
+    if(!preview&&!feetOverride&&setup.freeDeck){s.freeFeet=true;s.soleGrip=.9}
+  }
+  Object.assign(s,{open,gear,...spanYaw&&wing&&{wingBlades:'yaw'},...clearSpan&&open&&foil&&{clearSpan:true},launchMode:launch,foil,wing,tow,weather,sheeting:wing?.29:0,pump:0,wingSide:1,flagged:false,
     apparentVector:new Vector3(),
     foilWet:0,foilLift:0,foilBank:0,rope:null,driver:null});
   if(open){
@@ -160,13 +170,12 @@ export function makeRide(preview=false,board={turn:1,drag:1,paddle:1},launchStat
 // Rewinding creates a fresh ride object. Keep the chosen hand and
 // the vane response on the same fixed clock as the tack and foot swap.
 function featherWing(s,dt){
-  // Visual orientation only. A pressure-loaded middle panel would
+  // The visible wing and optional tube contact share this pose. A pressure-loaded middle panel would
   // carry the force along its normal and point its chord upwind in
   // the perpendicular plane. The two projected targets weaken with
   // the lift fraction. They vanish at pure drag. Use the hand's
-  // response scale, advancing only on accepted steps (forecasts share
-  // nested state with the live ride).
-  if(s.open&&!s.forecast){
+  // response scale. A wet-wing forecast advances private target vectors.
+  if(s.open&&(!s.forecast||s.wingCatch)){
     const axis=s.aimTarget??=new Vector3(),normal=s.loadTarget??=new Vector3();
     const k=1-Math.exp(-10*dt);
     if(s.wingNewtons?.lengthSq()&&!s.flagged&&s.stand>.45){
@@ -496,6 +505,10 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
   if(s.inspectGripLoad&&!s.forecast)s.gripLoad=null;
   if(s.end)return;
   steer*=s.handedness;
+  if(s.wingCatch){
+    stepWingContact(s,dt);
+    if(s.wingWater)recordWingSplash(s,dt);
+  }
   const oldBank=maxBank*s.edge*s.stand;
   posture(s,dt,steer,power,toggle,back,surfStanceActive(s)?s.surfStance:null);
   if(s.railRate)s.bankRate=(maxBank*s.edge*s.stand-oldBank)/dt;
@@ -503,6 +516,7 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
   const pumpRate=s.foil&&s.inspectPumpWork&&!s.forecast?s.legRate||0:null;
   if(pumpRate!==null)s.pumpWork=null;
   if(s.foil)legDrive(s,dt,power,back);
+
   if(s.driver&&(!s.wantStand||s.kick))releaseTow(s);
   if(!s.open)water(s,dt);
   // Live contact, skips and re-entry always integrate all three axes.

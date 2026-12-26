@@ -73,15 +73,15 @@ export function observePumpStep(probe,s,e,pitchBefore,dt,sole=null){
     const p=e.pitchBudget,d=out.pitchServo;
     const gain=.68*dt;
     for(const key of ['trim','damping','pumpBias','stance'])add(d[key],gain*p[key]*meanPitch,dt);
-    d.dampingAtSample+=gain*p.damping*pitchBefore;
-    d.water+=p.waterMoment*dt*meanPitch;
+    d.dampingAtSample+=gain*p.damping*p.sampledRate;
+    d.water+=(p.waterMoment+(p.waterWingMoment||0))*dt*meanPitch;
     d.air+=p.airMoment*dt*meanPitch;
     d.tow+=p.towMoment*dt*meanPitch;
     // Cached stance feedback is only part of the reaction needed for
     // the prescribed pitch equation. Record the difference explicitly.
     d.constraint+=(gain*p.stance-pitchFluid)*meanPitch;
     const accel=p.trim+p.damping+p.pumpBias+p.stance;
-    d.momentClosure=Math.max(d.momentClosure,Math.abs(p.waterMoment+p.airMoment+p.towMoment-e.pitchMoment));
+    d.momentClosure=Math.max(d.momentClosure,Math.abs(p.waterMoment+p.airMoment+p.towMoment+(p.waterWingMoment||0)-e.pitchMoment));
     d.powerClosure=Math.max(d.powerClosure,Math.abs(gain*accel-pitchImpulse)*Math.abs(meanPitch)/dt);
     d.maxTargetShift=Math.max(d.maxTargetShift,Math.abs(p.target-p.baseTarget));
   }

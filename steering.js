@@ -13,23 +13,46 @@ const interval=1/12,margin=.20,steps=Math.round(.6*simulationHz);
 // full-pressure path while the live state still matches that path. A
 // change of rig, posture, input or trajectory invalidates that prediction.
 const predictions=new WeakMap();
+function wingSnapshot(s){
+  const {aimTarget,loadTarget,balance}=s;
+  // Match the independent rig and canopy state before sharing a forecast.
+  // The forecast owns its target vectors.
+  return [
+    s.leanRate,s.leanError,s.leanTarget,s.leanMoment,
+    s.soleFore,s.soleLeft,s.sliding,s.footDrift?.x,s.footDrift?.y,s.footDrift?.z,
+    s.t,s.stand,s.edge,s.lean,s.trim,s.kneeBend,s.stability,s.replant,s.footGap,
+    s.foilWet,s.foilBank,s.foilPitch,s.foilPitchRate,s.foilAttitude,s.gap,
+    s.legExtension,s.legRate,s.wingTravel,s.footSide,s.flagFraction,s.flagHand,
+    s.flagHeading,s.flagElevation,s.gripPower,s.sheeting,s.rearReach,s.handPull,
+    s.wingCatchCd,s.bailHold,s.waistYaw,s.armSweep,s.airTwist,s.releasedAt,
+    s.velocity.x,s.velocity.y,s.velocity.z,balance.x,balance.y,balance.z,
+    aimTarget?.x,aimTarget?.y,aimTarget?.z,loadTarget?.x,loadTarget?.y,loadTarget?.z,
+  ];
+}
+function sameWing(p,s){
+  if(!s.wingCatch)return !p.wing;
+  const w=wingSnapshot(s);
+  return p.wing?.length===w.length&&p.wing.every((x,i)=>x===w[i]);
+}
 const snapshot=s=>({time:s.elapsed,x:s.position.x,y:s.position.y,z:s.position.z,
   cantStick:s.cantStick,cant:s.cant,bodyStick:s.bodyStick,sweepStick:s.sweepStick,rigShift:s.rigShift,rigRate:s.rigRate,
   surfStance:s.surfStance,surfHip:s.surfHip,twist:s.airTwist,twistRate:s.twistRate,
   pitchStick:s.pitchStick,trimBias:s.trimBias,yaw:s.turn,load:s.load,rope:!!s.rope,stand:s.wantStand,flag:s.flagged,pull:s.pullTime,
-  peak:s.peakDemand*s.stand/g,jetFeedback:s.jetFeedback,detachedState:s.detachedState,series:s.series});
+  peak:s.peakDemand*s.stand/g,jetFeedback:s.jetFeedback,detachedState:s.detachedState,series:s.series,
+  ...s.wingCatch&&{wing:wingSnapshot(s)}});
 function matches(p,s){
   return p.time===s.elapsed&&p.x===s.position.x&&p.y===s.position.y&&p.z===s.position.z&&
     p.cantStick===s.cantStick&&p.cant===s.cant&&p.bodyStick===s.bodyStick&&p.sweepStick===s.sweepStick&&p.rigShift===s.rigShift&&p.rigRate===s.rigRate&&
     p.surfStance===s.surfStance&&p.surfHip===s.surfHip&&p.twist===s.airTwist&&p.twistRate===s.twistRate&&
     p.pitchStick===s.pitchStick&&p.trimBias===s.trimBias&&p.yaw===s.turn&&p.load===s.load&&p.rope===!!s.rope&&p.stand===s.wantStand&&
-    p.flag===s.flagged&&p.pull===s.pullTime&&p.jetFeedback===s.jetFeedback&&p.detachedState===s.detachedState&&p.series===s.series;
+    p.flag===s.flagged&&p.pull===s.pullTime&&p.jetFeedback===s.jetFeedback&&p.detachedState===s.detachedState&&p.series===s.series&&sameWing(p,s);
 }
 function copyRide(s){
   return {...s,forecast:true,position:s.position.clone(),velocity:s.velocity.clone(),
     apparentVector:s.apparentVector.clone(),impact:s.impact?{...s.impact}:null,
     ...s.trueAir&&{trueAir:s.trueAir.clone()},
-    balance:s.balance.clone(),resultant:s.resultant.clone(),loadDirection:s.loadDirection?.clone()};
+    balance:s.balance.clone(),resultant:s.resultant.clone(),loadDirection:s.loadDirection?.clone(),
+    ...s.wingCatch&&{aimTarget:s.aimTarget?.clone(),loadTarget:s.loadTarget?.clone()}};
 }
 export function forecast(s,pressure,forward,back,steps,reuse=false,stanceFallback=null){
   let prior=reuse&&predictions.get(s);

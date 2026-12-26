@@ -485,3 +485,24 @@
 #cancelBreak[hidden]{display:none}
 #breaks[data-page=setup]:has(#cancelBreak[hidden]) .setupFooter{margin-right:var(--pad)}
 #breaks[data-page=setup]:has(#cancelBreak[hidden]) #confirmBreak{min-width:104px}
+
+#flightOptions{display:flex;gap:12px;align-items:center;justify-content:center;margin-top:clamp(6px,2.5cqh,18px);font-size:15px}
+#flightOptions label{display:flex;min-height:40px;gap:8px;align-items:center;justify-content:center;white-space:nowrap}
+#flightOptions select{appearance:auto;border-radius:10px;background:#07304b;color:#bcfff9;font:inherit;font-weight:800;padding:7px 5px;min-height:36px;border:1px solid #81ede596}
+#flightOptions .flightTrials{display:flex;align-items:center;gap:10px;border-left:1px solid #acd5e564;padding-left:12px}
+.flightTrials small{color:#ffdc83;font-weight:800;text-transform:uppercase;font-size:.8em;letter-spacing:.08em}
+.flightTrials label{cursor:pointer}
+.flightTrials input{margin:0;accent-color:#89faf0;width:19px;height:19px}
+@media(max-width:720px),(max-height:359px){
+  #flightOptions{font-size:13px;gap:6px}
+  #flightOptions label{gap:5px}
+}
+@media(max-width:610px){
+  .flightLevel span{display:none}
+  #flightOptions .flightTrials{padding-left:7px;gap:8px}
+}
+@media(max-width:450px){
+  #flightOptions{flex-direction:column;gap:2px}
+  .flightLevel span{display:inline}
+  #flightOptions .flightTrials{padding-left:0;border:0}
+}

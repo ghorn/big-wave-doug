@@ -89,7 +89,10 @@ for(const [id,tack,custom] of [['third',true,false],['crissy',false,false],['thi
     const {last:q,workJ:work}=b.gripLoad;
     const air=b.fluidBudget.map(t=>t.air).filter(Boolean);
     const kg=b.board.kg||88;
-    const airStroke=air.reduce((s,p)=>s+p.wingStrokeWkg*kg*dt/air.length,0);
+    // Contact can bisect just one of the three substeps. Compare the
+    // two independent work channels using actual accepted durations.
+    near(b.fluidBudget.reduce((time,r)=>time+r.dt,0),dt);
+    const airStroke=b.fluidBudget.reduce((sum,r)=>sum+(r.air?.wingStrokeWkg??0)*kg*r.dt,0);
     const bodyTranslationError=Math.abs(work.bodyTranslation+work.sailTranslation-(b.work.wing||0)*kg);
     counts[q.mode]++;
     peak.translationErrorJ=Math.max(peak.translationErrorJ,bodyTranslationError);

@@ -1,6 +1,7 @@
 // Opt-in diagnostics. The browser trace holds copies only, one per fixed
 // step of the current ride. No controls or state setters, no persistence.
 import {section} from './shape.js';
+import {activePress} from './sole.js';
 import {energy} from './dynamics.js';
 /** @param {boolean|number} back Keyboard hold or fractional stick pressure. */
 export function sample(s,steer,power,toggle=false,back=false){
@@ -24,10 +25,14 @@ export function sample(s,steer,power,toggle=false,back=false){
     legExtension:s.legExtension,legRate:s.legRate,legY:s.legY,pumpTrim:s.pumpTrim,
     ...s.inspectRail&&s.railSummary&&{rails:s.railSummary},
     forcesLbf:s.inspectForces&&s.forceSample?Object.fromEntries(Object.entries(s.forceSample).map(([k,p])=>[k,p&&{...p}])):undefined,
+    ...(s.open&&s.foil)&&{highFoil:!!s.highFoil,wingCatch:!!s.wingCatch,freeDeck:activePress(s)},
     wingSide:s.wingSide,wingTravel:s.wingTravel,footSide:s.footSide,changeTime:s.changeTime,gripPower:s.gripPower,
     flagHand:s.flagHand,flagHeading:s.flagHeading,flagElevation:s.flagElevation,
     flagFraction:s.flagFraction,rearReach:s.rearReach,handPull:s.handPull,pullRate:s.pullRate,pumpPower:s.pumpPower,
     handForce:s.wingNewtons?.length()||0,
+    ...s.wingWater&&{wingWater:{force:s.wingWater.force.toArray(),
+      moment:s.wingWater.moment.toArray(),lossW:s.wingWater.loss,
+      tipDrops:s.wake?.tip?.length??0,wetAreaM2:s.wingWater.area,depthM:s.wingWater.depth}},
     surfStance:s.surfStance,surfHip:s.surfHip,waistYaw:s.waistYaw,
     leanError:s.leanError,leanRate:s.leanRate,leanTarget:s.leanTarget,leanDemand:s.leanDemand,leanPressure:s.leanPressure,
     cantStick:s.cantStick,cant:s.cant,sweepStick:s.sweepStick,rigShift:s.rigShift,rigRate:s.rigRate,bodyStick:s.bodyStick,

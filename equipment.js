@@ -300,6 +300,7 @@ export function equipment(s,q,b,f,pos,velocity,keel,drift=null){
   const air=wind?airForce(s,carrier,nose,across,f.n,wind,0,0,0,inspect&&!turning):{wing:V()};
   const base={nose,across,force:V(),moment:0,side:0,foil:V(),foilMoment:0,foilWet:0,roll:0,pitchMoment:0,
     ...air,
+    ...(s.wingWater&&{wingWater:s.wingWater,wingWaterAccel:s.wingWater.force.clone().divideScalar(s.board?.kg||mass)}),
     ...s.driver?towLoad(s,q,pos,carrier):{rope:null,towForce:V()}};
   /** @type {typeof base & Partial<ReturnType<typeof hydro>> & {wingSpanMoment?:Vector3,gripProbe?:{kg:number,ce:number,arm:number,wingArea:number,reportedRoll:number,reportedPitch:number,spanYaw?:number}}} */
   const e=base;
@@ -361,7 +362,17 @@ export function equipment(s,q,b,f,pos,velocity,keel,drift=null){
   const airPitch=ce*e.wing.dot(f.n)-1.25*e.wing.dot(nose)+sweepPitch;
   const towNormal=.24*e.towForce.dot(f.n),towAxial=.89*e.towForce.dot(nose);
   e.pitchMoment+=airPitch+towNormal-towAxial;
-  if(e.pitchBudget)Object.assign(e.pitchBudget,{waterMoment:foilPitch,airMoment:airPitch,towMoment:towNormal-towAxial});
+  let waterWingMoment=0;
+  if(e.wingWater){
+    const moment=e.wingWater.moment;
+    e.force.add(e.wingWaterAccel);
+    e.moment+=moment.dot(f.n)/kg;
+    e.roll+=moment.dot(nose)/kg;
+    waterWingMoment=-moment.dot(across)/kg;
+    e.pitchMoment+=waterWingMoment;
+  }
+  if(e.pitchBudget)Object.assign(e.pitchBudget,{waterMoment:foilPitch,airMoment:airPitch,
+    towMoment:towNormal-towAxial,...e.wingWater&&{waterWingMoment}});
   if(gripProbe){
     e.gripProbe={kg:s.board?.kg||mass,ce,arm:gripArm,
       reportedRoll:e.roll-foilRoll,reportedPitch:e.pitchMoment-foilPitch,...spanYaw&&{spanYaw},

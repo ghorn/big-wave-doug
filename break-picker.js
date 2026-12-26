@@ -1,4 +1,5 @@
 import {climate} from './season.js';
+import {highFlight,catchesTips,freeDeck,feetOverride,flightOverride,tipOverride} from './conditions.js';
 import {showWorkshop} from './workshop.js';
 import {hasSets,outerStart} from './arrival.js';
 import {designKey,activeDesign} from './design.js';
@@ -125,6 +126,10 @@ function update(site){
 export function makeBreakPicker({current,audition,onChange,temporaryRider=false,swellOverride=null}){
   const dialog=$('breaks'),confirm=$('confirmBreak'),close=$('cancelBreak');
   const conditions=$('weatherPresets');
+  const flight=$('flightLevel'),tips=$('tipDrag'),deckSwitch=$('freeDeck');
+  flight.onchange=()=>{draft.deepFlight=flight.value==='deep';refresh()};
+  deckSwitch.onchange=()=>{draft.freeDeck=deckSwitch.checked;refresh()};
+  tips.onchange=()=>{draft.tipDrag=tips.checked;refresh()};
   const rippleStatus=document.createElement('span');
   rippleStatus.className='rippleStatus';
   rippleStatus.setAttribute('role','status');
@@ -170,7 +175,9 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false,
   function changes(fixed){
     const site=activeBreak(),live=getSetup(site),rider=current()!==lineup.index;
     const base=getSetup(site,true);
-    const options=selected!==site.index||live.time!==draft.time||
+    const flightChanged=!fixed&&site.open&&(draft.gear==='wing'||draft.gear==='foil')&&
+      (highFlight(base)!==highFlight(draft)||freeDeck(base)!==freeDeck(draft)||draft.gear==='wing'&&catchesTips(base)!==catchesTips(draft));
+    const options=flightChanged||selected!==site.index||live.time!==draft.time||
       (canVarySwell(site)&&!!live.varySwell!==!!draft.varySwell)||
       (!fixed&&(base.gear!==draft.gear||base.launch!==draft.launch||base.neighbors!==draft.neighbors||base.sets!==draft.sets||(draft.sets&&base.varied!==draft.varied)||base.startOutside!==draft.startOutside||!!base.startApproach!==!!draft.startApproach||designKey(base.design)!==designKey(draft.design)))||
       (site.open&&(!sameWeather(live.weather,draft.weather)||!!live.weather[extra()]!==!!draft.weather[extra()]||
@@ -366,6 +373,14 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false,
     swell.disabled=!swellRow.hidden&&swellOverride!==null;
     swell.checked=!swellRow.hidden&&(swell.disabled||!!draft.varySwell);
     swellRow.title=swell.disabled?'A swell code in the link fixes the crest for this visit.':'Choose a different swell on each launch.';
+    $('flightOptions').hidden=!site.open||!!fixed||(!wing&&gear!=='foil');
+    $('tipDragLabel').hidden=!wing;
+    flight.disabled=flightOverride!==null;
+    flight.value=highFlight(draft)?'high':'deep';
+    deckSwitch.disabled=feetOverride;
+    deckSwitch.checked=freeDeck(draft);
+    tips.disabled=tipOverride!==null;
+    tips.checked=catchesTips(draft);
     stations.hidden=!hasStations;
     approach.disabled=stations.hidden||draft.sets;
     $('approachChoice').hidden=approach.disabled;
@@ -503,7 +518,8 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false,
     const target=e.target;
     if(!(target instanceof HTMLElement))return;
     if(target===$('shapeBoard')||target===$('resetShape')||target.closest('#finLayout'))return;
-    if(target===gusts||target===field||target===neighbor||target===member||target===varied||target===swell||target.closest('#startStations')){
+    if(target===flight)return;
+    if(target===tips||target===deckSwitch||target===gusts||target===field||target===neighbor||target===member||target===varied||target===swell||target.closest('#startStations')){
       if(enter){e.preventDefault();if(!e.repeat)target.click()}
       return;
     }

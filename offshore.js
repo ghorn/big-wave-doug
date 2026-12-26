@@ -1,3 +1,4 @@
+import {dropLife,tipCapacity} from './wing-splash.js';
 import {capHistory,capSpan} from './cap-history.js';
 import {clamp as sat} from './math.js';
 import {sceneryRandom} from './random.js';
@@ -275,10 +276,10 @@ function trail(scene,uniforms) {
   const marks=[],drops=[],air=new T.Vector3();
   let prev=null,mist=0;
   const rnd=sceneryRandom(2731);
-  const g=new T.BufferGeometry(),n=348;
-  const pos=new T.BufferAttribute(new Float32Array(3*n),3).setUsage(T.DynamicDrawUsage);
-  const energy=new T.BufferAttribute(new Float32Array(2*n),2).setUsage(T.DynamicDrawUsage);
-  const motion=new T.BufferAttribute(new Float32Array(3*n),3).setUsage(T.DynamicDrawUsage);
+  const g=new T.BufferGeometry(),n=348,capacity=n+tipCapacity;
+  const pos=new T.BufferAttribute(new Float32Array(3*capacity),3).setUsage(T.DynamicDrawUsage);
+  const energy=new T.BufferAttribute(new Float32Array(2*capacity),2).setUsage(T.DynamicDrawUsage);
+  const motion=new T.BufferAttribute(new Float32Array(3*capacity),3).setUsage(T.DynamicDrawUsage);
   g.setAttribute('position',pos);g.setAttribute('energy',energy);g.setAttribute('motion',motion);
   const pts=new T.Points(g,new T.ShaderMaterial({
     transparent:true,depthWrite:false,uniforms:{hour:uniforms.hour},
@@ -393,21 +394,25 @@ function trail(scene,uniforms) {
     }
     c.globalAlpha=1;tex.needsUpdate=true;
     let count=0;
-    for(const d of drops){
+    function write(d){
       // Analytic linear air drag and gravity in the world frame. Only
       // airborne particles drift with wind. The surface wake drifts with water.
       const age=t-d.t,flight=(1-exp(-age*d.drag))/d.drag,drift=age-flight;
       const X=d.x+d.u*flight+d.windX*drift,Z=d.z+d.v*flight+d.windZ*drift;
       const Y=d.y+d.h*flight-9.81*drift/d.drag;
-      if(age>.73||Y<seaHeight(X,Z,t,weather)-.042)continue;
+      if(age>dropLife||Y<seaHeight(X,Z,t,weather)-.042)return false;
       pos.setXYZ(count,X-position.x,Y,Z-position.z);
       const memory=1-flight*d.drag;
       motion.setXYZ(count,d.windX+(d.u-d.windX)*memory-velocity.x,d.h*memory-9.81*flight-velocity.y,
         d.windZ+(d.v-d.windZ)*memory-velocity.z);
-      energy.setXY(count,(1-age/.73)*d.alpha,d.size*(1+1.35*age));
-      drops[count++]=d;
+      energy.setXY(count,(1-age/dropLife)*d.alpha,d.size*(1+1.35*age));
+      count++;
+      return true;
     }
+    for(const d of drops)if(write(d))drops[count-1]=d;
     drops.length=count;
+    const tip=s.wake?.tip;
+    if(tip&&t-tip.at(-1).t<=dropLife)for(const d of tip)write(d);
     pos.needsUpdate=energy.needsUpdate=motion.needsUpdate=true;g.setDrawRange(0,count);
   };
 }
