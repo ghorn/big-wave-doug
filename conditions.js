@@ -1,3 +1,4 @@
+import {canSurge,selectSurge,surgeActive} from './surge-option.js';
 // Scenario data. Wind and tide are expressed in the rider's launch frame.
 // Positive X is left. A positive angle turns the wind toward the start line (+Z).
 import {hasSets,outerStart,longSetLane} from './arrival.js';
@@ -42,6 +43,7 @@ export function presets(site){
 // tapes. A new player's first session uses the offshore lineup below.
 export function defaultSetup(site=activeBreak()){
   return {sets:false,startOutside:false,varied:false,neighbors:false,...(canVarySwell(site)?{varySwell:false}:{}),
+    ...canSurge(site)&&{highSplash:false},
     ...site.open&&{deepFlight:false,tipDrag:false,freeDeck:false},
     time:'sunset',gear:site.open?'wing':'surf',launch:site.open?'sail':(site.id==='jaws'||site.shoreward)?'tow':'paddle',
     weather:site.open?presets(site)[0].weather:day('',site.id==='jaws'?24:20,site.meters,0,10,-15).weather};
@@ -89,6 +91,7 @@ function clean(site,entry){
   config.varied=config.sets&&entry.varied===true;
   config.neighbors=!site.open&&entry.neighbors===true;
   if(canVarySwell(site))config.varySwell=entry.varySwell===true;
+  if(canSurge(site))config.highSplash=entry.highSplash===true;
   const design=cleanDesign(entry.design);
   const startApproach=entry.startApproach===true&&gear==='surf'&&launch==='paddle'&&
     !config.sets&&!config.startOutside&&!!outerStart(site);
@@ -116,7 +119,9 @@ export function getSetup(site=activeBreak(),preferBoard=false){
         ['wind','waves','current','period','angle'].every((k,i)=>saved.weather[k]===row[i])):-1;
       if(match>=0)saved.weather=presets(site)[[0,2,4][match]].weather;
     }
-    settings.set(site.id,savedSetup(site,saved));
+    const config=savedSetup(site,saved);
+    settings.set(site.id,config);
+    selectSurge(site,config);
   }
   const preview=previews.get(site.id);
   if(preview&&(!preferBoard||!fixedLaunch(preview.gear)))return structuredClone(preview);
@@ -125,13 +130,15 @@ export function getSetup(site=activeBreak(),preferBoard=false){
     const prior=readJSON('doug.rig.'+site.id);
     const board=savedSetup(site,prior);
     return {...board,time:saved.time,weather:structuredClone(saved.weather),
-      ...(canVarySwell(site)?{varySwell:saved.varySwell}:{})};
+      ...canVarySwell(site)&&{varySwell:saved.varySwell},
+      ...canSurge(site)&&{highSplash:saved.highSplash}};
   }
   return structuredClone(saved);
 }
 export function setSetup(entry,temporary=false){
   const site=activeBreak(),config=clean(site,{time:getSetup(site).time,...entry});
   prepareBed(site,config.weather);
+  selectSurge(site,config);
   if(temporary){previews.set(site.id,config);return}
   previews.delete(site.id);
   const prior=getSetup(site);
@@ -162,7 +169,7 @@ export function recordSuffix(variedSwell=false){
   const paddle=gear==='surf'&&launch==='paddle';
   const setTags=[];
   if(variedSwell&&canVarySwell(activeBreak()))setTags.push('swell-varied');
-  if(trials.get('surge')==='1'&&activeBreak().id==='mavericks')setTags.push('surge');
+  if(surgeActive(activeBreak()))setTags.push('surge');
   if(trials.has('bulk')&&!activeBreak().open&&!activeBreak().shoreward)setTags.push('bulk');
   if(!activeBreak().open&&!activeBreak().shoreward&&trials.has('carryJet')){
     setTags.push('carry');

@@ -5,11 +5,12 @@ import {activeBreak, waveSpeed} from './breaks.js';
 import {getSetup, prepareBed, primarySwell} from './conditions.js';
 import {crissyLaunch} from './strait.js';
 import {swell} from './swell.js';
+import {surgeActive} from './surge-option.js';
 import {newWake} from './wake.js';
 import {watchOrbit} from './watch-orbit.js';
 import {$,focusGame} from './dom.js';
 
-export function waveTrack(site,weather){
+export function waveTrack(site,weather,frameImpact=false){
   if(site.open){
     const [x,z]=site.id==='crissy'?crissyLaunch:[0,0];
     const p=primarySwell(weather,x,z),speed=p.w/Math.hypot(p.kx,p.kz);
@@ -22,8 +23,11 @@ export function waveTrack(site,weather){
   let duration=site.shoreward?30:14;
   if(!site.shoreward)while(duration<42&&peel(duration)<site.length+50)duration++;
   const height=site.meters*.47,distance=site.meters*2.7+10;
+  // The late plume remains behind the peeling corner. In a narrow
+  // Follow view keep part of both in frame without following particles.
+  const offset=frameImpact&&site.id==='mavericks'?.35*distance:0;
   return {duration,height,distance,yaw:site.shoreward?.35:.70,at(t,v){
-    const x=(peel(t-1.25)+2*peel(t)+peel(t+1.25))*.25;
+    const x=(peel(t-1.25)+2*peel(t)+peel(t+1.25))*.25-offset;
     return v.set(x,0,site.rz*.8+waveSpeed(site)*t);
   }};
 }
@@ -63,7 +67,9 @@ export function watchWaves(canvas,view,enabled,exit,debug){
   function start(locked,code){
     const site=activeBreak(),{weather,time}=getSetup(site);
     prepareBed(site,weather);
-    track=waveTrack(site,weather);
+    // Set framing only at launch. Rotating a window or changing
+    // between Follow and Fixed must never snap an existing anchor.
+    track=waveTrack(site,weather,!locked&&view.camera.aspect<1&&surgeActive(site));
     s={watch:true,stage:'watch',position:new Vector3(),velocity:new Vector3(),
       weather,timeOfDay:time,open:!!site.open,handedness:site.hand,shoreward:!!site.shoreward,
       wake:newWake(),board:{},wash:0,a:0,turn:0,stand:0,speed:0,lead:0,elapsed:0};

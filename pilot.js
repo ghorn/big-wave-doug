@@ -1,3 +1,4 @@
+import {surgeActive} from './surge-option.js';
 import {clamp} from './math.js';
 import {fixedStep,simulationHz} from './clock.js';
 // Title demo. The pilot can pull a rail, trim, paddle, pop up or
@@ -83,7 +84,7 @@ function ready(s){
 }
 export function makePilotRide(rider){
   let s=makeRide(false,rider);
-  const key=JSON.stringify([activeBreak().id,s.board,s.gear,s.launchMode,s.weather,s.timeOfDay]);
+  const key=JSON.stringify([activeBreak().id,s.board,s.gear,s.launchMode,s.weather,s.timeOfDay,surgeActive(activeBreak())]);
   if(last?.key===key)return copy(last.frame);
   for(let i=0;i<10*simulationHz&&!s.end&&!ready(s);i++)autopilot(s,fixedStep);
   // In hostile conditions a demo can fail before the camera cuts in.

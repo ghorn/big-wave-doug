@@ -12,7 +12,7 @@ import {selectedCrest} from './approach.js';
 import {activeBreak,waveSpeed} from './breaks.js';
 import {beds} from './bathymetry.js';
 import {swell} from './swell.js';
-import {surgeTrial} from './surge-option.js';
+import {surgeActive} from './surge-option.js';
 import {section,runAt,runout,smooth,flatWater,stepSlope,jetRun,jetPacket} from './shape.js';
 
 const {PI,sqrt,cos,sin,exp,min,max,floor,abs}=Math;
@@ -253,7 +253,7 @@ function visibleFrames(a,b,nx,f){
 const eject=[.68,.85,1.00];
 const meanSquare=eject.reduce((sum,v)=>sum+v*v,0)/eject.length;
 export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trackGas=bulkWater,gasSupply=1){
-  const site=activeBreak(),highFan=site.id==='mavericks'&&surgeTrial;
+  const site=activeBreak(),highFan=surgeActive(site);
   // The fastest return takes about 3.5 s. Extend the trailing bank
   // by 32 columns so these parcels can land before it retires.
   const extra=highFan?32:0,nx=site.id==='wedge'?112:64+extra;
@@ -498,7 +498,33 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
       loose.step(frame,station,surface,deposit,pulses,(t,x,z)=>fractionalSurface(prev,t,x,z,profiles),
         (t,x,y)=>safelyAbove(prev,t,x,y,profiles));
     }else loose?.step(frame,station,surface,deposit);
-    let count=0;
+    // Solve a ballistic intersection over one liquid step. The primary
+    // pass holds the previous displacement while the parent moves. For
+    // secondary capture we have both the old and predicted displacements.
+    function land(parcel,i,start,top,vertical,h,old,r,predicted){
+      const {x,rate,w}=parcel;
+      let lo=0,hi=h;
+      for(let n=0;n<8;n++){
+        const m=(lo+hi)*.5,z=start+w*m;
+        let water;
+        if(predicted){
+          water=blend(surface(x,z,old),baseY(z,r)+read(frame,x,z,0),m/h);
+        }else{
+          const base=old?blend(baseY(z,old),baseY(z,r),m/h):baseY(z,r);
+          water=base+read(prev,x,z,0);
+        }
+        if(top+m*(vertical-.5*g*m)>water)lo=m;
+        else hi=m;
+      }
+      // The receiver evolves no vertical momentum. Return all water
+      // and shoreward momentum. An ascending capture must not supply
+      // downward impact pressure or an artificial mixing source.
+      const down=max(0,g*hi-vertical);
+      if(deposit(i,start+w*hi,rate,down,w,.5*rate*down*down)){
+        frame.returned+=rate;frame.gridZ+=rate*w;
+      }else{frame.out+=rate;frame.outZ+=rate*w}
+    }
+    let count=0,previous=0;
     for(let index=0;index<airborne.length;index++){
       const parcel=airborne[index],i=Math.round(parcel.x/dx)-left;
       if(i<1||i>=nx-1){frame.out+=parcel.rate;frame.outZ+=parcel.w*parcel.rate;continue}
@@ -507,70 +533,91 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
       parcel.z+=parcel.w*h;
       parcel.y+=(parcel.v-.5*g*h)*h;parcel.v-=g*h;
       const r=parcel.v<0?station(i):null;
-      if(r&&parcel.y<=baseY(parcel.z,r)+read(prev,parcel.x,parcel.z,0)){
-        const {rate,w}=parcel;
-        // Intersect the ballistic return against the same displaced
-        // receiving surface before handing it back to the grid.
-        // Carried parcels with an air-to-water bracket meet a moving
-        // surface. A newborn or already immersed parcel has no such
-        // bracket and retains the endpoint deposition convention.
+      if(r&&parcel.y<=surface(parcel.x,parcel.z,r)){
         const old=index<carried?earlier(i):null;
-        const crossing=old&&top>baseY(start,old)+read(prev,parcel.x,start,0);
-        let lo=0,hi=h;
-        for(let n=0;n<8;n++){
-          const m=(lo+hi)*.5,z=start+w*m;
-          const water=crossing?blend(baseY(z,old),baseY(z,r),m/h):baseY(z,r);
-          if(top+m*(vertical-.5*g*m)>water+read(prev,parcel.x,z,0))lo=m;
-          else hi=m;
-        }
-        const z=start+w*hi,v=vertical-g*hi;
-        if(deposit(i,z,rate,max(0,-v),w,.5*rate*v*v)){
-          frame.returned+=rate;frame.gridZ+=rate*w;
-        }else{frame.out+=rate;frame.outZ+=rate*w}
+        const crossing=old&&top>surface(parcel.x,start,old);
+        land(parcel,i,start,top,vertical,h,crossing?old:null,r,false);
       }else{
-        frame.aloft+=parcel.rate;frame.airZ+=parcel.rate*parcel.w;
         airborne[count++]=parcel;
-        if(parcel.born!==undefined)risers.push(parcel.x,parcel.y,parcel.z,
-          parcel.rate*dt*dx,time-parcel.born,parcel.v,parcel.w);
-        // Cross section of the airborne stream at this instant, for
-        // sampling a finite-sized obstacle in the barrel.
-        (fans[i]??=[]).push(parcel.z,parcel.y,parcel.rate*dt,parcel.v,parcel.w);
+        if(index<carried)previous++;
       }
     }
     airborne.length=count;
-    if(risers)frame.risers=new Float32Array(risers);
     frame.pressure=P.slice();
-    // Rust advances the HLL carrier or the HLLC mixture
-    // in the translating trough. Fast bores subcycle within the tick.
-    const t0=begin();
     bedLayer(s,left,time);
-    waterBuffer.set(prev.grid,8*cells);
-    waterBuffer.set(J,12*cells);waterBuffer.set(P,13*cells);
-    waterBuffer.set(D,14*cells);waterBuffer.set(E,15*cells);
-    if(mixed){
-      for(let k=0;k<n;k++){
-        if(!(J[k]>0))G[k]=0;
-        waterBuffer[8*cells+4*k]=liquidAnomaly[k];
-      }
-      gasBuffer.set(prev.mixed.gas,0);
-      gasBuffer.set(G,cells);
-      const observe=coupled?globalThis[Symbol.for('detached-receiver.audit')]:null;
-      observe?.input?.({time,left,nx,diff,dt,dx,dz,depth,g,flow:returnFlow,frame,X});
-      if(nativeX&&journal){
-        nativeX.set(X);
-        wasm.water_step_air_deposit(nx,diff,dt,dx,dz,depth,g,returnFlow,true);
-      }else wasm.water_step_air(nx,diff,dt,dx,dz,depth,g,returnFlow,true);
-      observe?.output?.({time,left,nx});
-      mixed.gas.set(gasBuffer.subarray(2*cells,2*cells+n));
-      mixed.audit={budget:Array.from(gasAudit),gasPower,mixingPower};
-    }else wasm.water_step(nx,diff,dt,dx,dz,depth,g,returnFlow,true);
-    grid.set(waterBuffer.subarray(16*cells,16*cells+grid.length));
-    if(mixed)for(let k=0;k<n;k++){
-      liquidAnomaly[k]=grid[4*k];
-      mixed.liquid[k]=max(0,layer[k]+grid[4*k]);
-      grid[4*k]+=mixed.gas[k];
+    const observe=coupled?globalThis[Symbol.for('detached-receiver.audit')]:null;
+    // Rising spray can meet a steeper, faster-rising surface. Predict
+    // the liquid height with the ordinary discharges before returning
+    // those packets. Recompute from the original water state only on
+    // capture. Never feed back this correction into its own collision.
+    function advance(observer){
+      const t0=begin();
+      waterBuffer.set(prev.grid,8*cells);
+      waterBuffer.set(J,12*cells);waterBuffer.set(P,13*cells);
+      waterBuffer.set(D,14*cells);waterBuffer.set(E,15*cells);
+      if(mixed){
+        for(let k=0;k<n;k++){
+          if(!(J[k]>0))G[k]=0;
+          waterBuffer[8*cells+4*k]=liquidAnomaly[k];
+        }
+        gasBuffer.set(prev.mixed.gas,0);
+        gasBuffer.set(G,cells);
+        observer?.input?.({time,left,nx,diff,dt,dx,dz,depth,g,flow:returnFlow,frame,X});
+        if(nativeX&&journal){
+          nativeX.set(X);
+          wasm.water_step_air_deposit(nx,diff,dt,dx,dz,depth,g,returnFlow,true);
+        }else wasm.water_step_air(nx,diff,dt,dx,dz,depth,g,returnFlow,true);
+        observer?.output?.({time,left,nx});
+        mixed.gas.set(gasBuffer.subarray(2*cells,2*cells+n));
+        mixed.audit={budget:Array.from(gasAudit),gasPower,mixingPower};
+      }else wasm.water_step(nx,diff,dt,dx,dz,depth,g,returnFlow,true);
+      grid.set(waterBuffer.subarray(16*cells,16*cells+grid.length));
+      if(mixed)for(let k=0;k<n;k++)grid[4*k]+=mixed.gas[k];
+      end('water.flux',t0);
     }
-    end('water.flux',t0);
+    function overtaken(parcel){
+      const {x,y,z,v,w}=parcel;
+      if(v<0)return false;
+      const i=Math.round(x/dx)-left,r=station(i);
+      if(y>baseY(z,r)+read(frame,x,z,0))return false;
+      // Backtrace the flight to the last accepted frame. Exclude
+      // newborns and sheets still immersed at the start of the step.
+      const old=earlier(i),start=z-w*dt,top=y-(v+.5*g*dt)*dt;
+      if(top<=surface(x,start,old))return false;
+      land(parcel,i,start,top,v+g*dt,dt,old,r,true);
+      return true;
+    }
+    // Each return displaces the surface once. Resolve any further
+    // interceptions from the same saved initial conditions. The number
+    // of carried parcels decreases strictly with each additional solve.
+    for(;;){
+      advance(null);
+      let kept=0;
+      for(let index=0;index<previous;index++){
+        const parcel=airborne[index];
+        if(!overtaken(parcel))airborne[kept++]=parcel;
+      }
+      if(kept===previous)break;
+      airborne.copyWithin(kept,previous);
+      airborne.length-=previous-kept;
+      previous=kept;
+    }
+    for(const parcel of airborne){
+      const i=Math.round(parcel.x/dx)-left;
+      frame.aloft+=parcel.rate;frame.airZ+=parcel.rate*parcel.w;
+      if(parcel.born!==undefined)risers.push(parcel.x,parcel.y,parcel.z,
+        parcel.rate*dt*dx,time-parcel.born,parcel.v,parcel.w);
+      // Cross section of the airborne stream at this instant, for
+      // sampling a finite-sized obstacle in the barrel.
+      (fans[i]??=[]).push(parcel.z,parcel.y,parcel.rate*dt,parcel.v,parcel.w);
+    }
+    if(risers)frame.risers=new Float32Array(risers);
+    // An external budget witness sees the accepted inputs only.
+    if(observe)advance(observe);
+    if(mixed)for(let k=0;k<n;k++){
+      liquidAnomaly[k]=waterBuffer[16*cells+4*k];
+      mixed.liquid[k]=max(0,layer[k]+liquidAnomaly[k]);
+    }
     return save(frame);
   }
   // Retain recent frames for delayed spray launches, restarts and the
@@ -799,13 +846,13 @@ export function makePlunge(preview=false,feed=1,detach=carryJet,interval=dt,trac
   }
   return {at};
 }
-let site,model,previewModel,recent,incident;
+let site,model,previewModel,recent,incident,highSplash;
 export function plunge(s,physics=false){
   const selected=activeBreak();
   if(selected.open||selected.shoreward)return null;
-  const draw=selectedCrest(selected);
-  if(site!==selected||incident!==draw){
-    site=selected;incident=draw;
+  const draw=selectedCrest(selected),splash=surgeActive(selected);
+  if(site!==selected||incident!==draw||highSplash!==splash){
+    site=selected;incident=draw;highSplash=splash;
     model=previewModel=recent=null;
   }
   const preview=s.stage==='preview',time=s.t-1;

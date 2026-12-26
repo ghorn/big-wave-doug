@@ -51,7 +51,7 @@ async function run(browser,spot,rider,touch,gear='wing'){
       await page.click('#rideSetup');
       await page.click('[data-menu="gear"]');
       await page.click('[data-gear="'+rig+'"]');
-      await page.click('#setupBack');
+      assert(await page.isVisible('#breaks[data-page=setup] #setupHome'));
       assert.equal(await page.innerText('#rideName'),'Launch');
       assert(!await page.isVisible('#cancelBreak'));
       await page.click('#confirmBreak');

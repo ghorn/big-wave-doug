@@ -39,6 +39,8 @@ import {activeBreak,courseLength} from './breaks.js';
 import {makeBreakPicker} from './break-picker.js';
 import {selectCrest} from './approach.js';
 import {fixedSwellId,swellDraw} from './swell-selection.js';
+import {surgeActive} from './surge-option.js';
+import {preloadSurge} from './whitewater.js';
 const traceOptions=new URLSearchParams(location.search);
 const swellOverride=fixedSwellId(traceOptions),drawSwell=swellDraw(swellOverride);
 const trace=traceOptions.has('trace')?(window.dougTrace=[]):null;
@@ -240,12 +242,17 @@ function openWatch(locked=false){
   title.reset();screenView.play();
   const site=activeBreak(),code=drawSwell(site,getSetup(site).varySwell);
   selectCrest(site,code);
+  warmSplash(site);
   set('watch');
   watch.start(locked,code);
 }
 $('watchStart').onclick=()=>openWatch();
 const title=titleCamera(canvas,()=>mode==='ready'&&!sheet.open&&!destinations.open);
 let fall,dialog='',returnTo='',notice=0,dirty=true;
+function warmSplash(site){
+  if(surgeActive(site))void preloadSurge().then(()=>{dirty=true});
+}
+warmSplash(activeBreak());
 // A diagnostic view only. Keep it for the session, without saving it as
 // a ride preference or touching the simulation clock when paused.
 const polars=polarPanel($('forcePolars'),$('polarToggle'),link.searchParams);
@@ -374,6 +381,7 @@ function reset(home=false){
   gps.reset();
   const site=activeBreak(),swellId=drawSwell(site,getSetup(site).varySwell,home);
   selectCrest(site,swellId);
+  warmSplash(site);
   fall=null;s=home?makePilotRide(locals[surfer]):makeRide(false,locals[surfer]);
   if(swellId!==null)s.swellId=swellId;
   loadRecords();fitBoard();clock=0;

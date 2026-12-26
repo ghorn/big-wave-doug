@@ -128,7 +128,8 @@ async function check(browser,width,height,touch){
     const selector='[data-'+attr+'="'+value+'"]';
     await tap(selector);
     assert.equal(await page.getAttribute(selector,'aria-pressed'),'true');
-    await tap('#setupBack');
+    if(key==='gear')assert(!await page.isVisible('#setupBack'));
+    else await tap('#setupBack');
     assert(await page.isVisible('#setupHome'));
   }
   async function title(site,rider,gear,launch){

@@ -58,30 +58,30 @@ export function makeSurge(scene,uniforms){
         vec3 p0=(corner-cameraPosition)*inv,p1=(corner+extent-cameraPosition)*inv;
         vec3 lo=min(p0,p1);
         float start=max(.10,max(lo.x,max(lo.y,lo.z)));
-        float farM=distance(cameraPosition,boundary);
+        float endBox=distance(cameraPosition,boundary),farM=endBox;
         float eyeDir=max(.0001,-(mat3(viewMatrix)*ray).z);
         if(seaPixel.x>0.)farM=min(farM,depthAt(texture2D(seaDepth,gl_FragCoord.xy*seaPixel.xy).r)/eyeDir+.12);
         if(farM<=start)discard;
         float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-        float stride=max(.38,(farM-start)/52.);
-        // The unwarped sample gates every density lookup. Clip only
-        // empty space, preserving the original step size and phase.
-        float first=start,last=farM;
+        // Only the occupied chord sets the sampling interval. Moving
+        // sea depth clips the integral without shifting the whole cloud.
+        float span=endBox;
         if(all(greaterThan(abs(ray),vec3(.00001)))){
           vec3 entry=(low-cameraPosition)*inv,exitPlane=(high-cameraPosition)*inv;
           vec3 a=min(entry,exitPlane),b=max(entry,exitPlane);
-          first=max(start,max(a.x,max(a.y,a.z)));
-          last=min(farM,min(b.x,min(b.y,b.z)));
+          start=max(start,max(a.x,max(a.y,a.z)));
+          span=min(span,min(b.x,min(b.y,b.z)));
         }
-        if(first>last)discard;
-        int offset=int(floor((first-start)/stride));
+        float last=min(farM,span);
+        if(start>=last)discard;
+        float stride=max(.38,(span-start)/52.);
         float t,opacity=0.,depth=farM;
         vec3 rgb=vec3(0.);
         float moment=0.;
         vec3 rig=sprayFocus-cameraPosition;
         float along=dot(rig,ray);
         float clear=smoothstep(.48,1.8,length(rig-ray*along));
-        for(int i=offset;i<54;i++){
+        for(int i=0;i<54;i++){
           float left=start+float(i)*stride;
           if(left>=last||opacity>.992)break;
           float ds=min(stride,farM-left);

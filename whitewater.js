@@ -1,4 +1,3 @@
-import {surgeTrial} from './surge-option.js';
 import {visiblePlume} from './roller-depth.js';
 import {carryJet} from './detached.js';
 import {makeVeil} from './veil.js';
@@ -7,8 +6,14 @@ import {sprayAir,publish,prepareSources} from './spray-state.js';
 import {droplets} from './daylight.js';
 import {surfaceLight,movingSkin} from './surface-light.js';
 import {transmission} from './transmission.js';
-const surge=surgeTrial?await import('./surge.js'):null;
 import * as T from './vendor/three.module.min.js';
+
+let makeCloud,loading;
+export function preloadSurge(){
+  return loading??=import('./surge.js').then(module=>{makeCloud=module.makeSurge},error=>{
+    console.warn('High splash rendering unavailable',error);
+  });
+}
 
 // Match the lateral mixing kernel in spray.rs, then query the same
 // return-plume section used for the skin and shedding droplets.
@@ -20,7 +25,7 @@ export function rollerTop(r,water,z){
 }
 
 export function makeWhitewater(scene,uniforms){
-  const cloud=surge?.makeSurge(scene,uniforms);
+  let cloud;
   const veil=carryJet?makeVeil(scene,uniforms):null;
   const geometry=new T.PlaneGeometry(1,1,136,52);
   const p=geometry.attributes.position;
@@ -139,7 +144,12 @@ export function makeWhitewater(scene,uniforms){
   const mesh=new T.Mesh(geometry,mat);
   mesh.frustumCulled=false;mesh.renderOrder=-1;scene.add(mesh);
   return (s,water)=>{
-    cloud?.(s,water);
+    // The pressure model only provides risers for High splash. Wait for
+    // them before allocating the cloud textures and turbulence.
+    if(makeCloud&&(water?.risersA?.length||water?.risersB?.length)){
+      cloud??=makeCloud(scene,uniforms);
+      cloud(s,water);
+    }else cloud?.(s,null);
     veil?.(s,water);
     mesh.visible=!!water&&s.developed>.46&&Math.abs(s.pocket+21)<112;
     if(!mesh.visible)return false;

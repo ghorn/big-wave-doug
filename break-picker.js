@@ -1,3 +1,4 @@
+import {canSurge,surgeChoice,surgeOverride} from './surge-option.js';
 import {climate} from './season.js';
 import {highFlight,catchesTips,freeDeck,feetOverride,flightOverride,tipOverride} from './conditions.js';
 import {showWorkshop} from './workshop.js';
@@ -145,6 +146,11 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false,
   const member=$('waveSets'),varied=$('variedSets');
   const swell=$('varySwell'),swellRow=$('swellRow');
   swell.onchange=()=>{draft.varySwell=swell.checked;refresh()};
+  const splash=$('highSplash'),splashRow=$('splashRow');
+  splash.onchange=()=>{
+    if(splash.disabled||splashRow.hidden)return;
+    draft.highSplash=splash.checked;refresh();
+  };
   const stations=$('startStations'),quick=$('startQuick'),approach=$('startApproach'),outside=$('startOutside');
   for(const station of [quick,approach,outside])station.onchange=()=>{
     draft.startOutside=outside.checked;
@@ -179,6 +185,7 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false,
       (highFlight(base)!==highFlight(draft)||freeDeck(base)!==freeDeck(draft)||draft.gear==='wing'&&catchesTips(base)!==catchesTips(draft));
     const options=flightChanged||selected!==site.index||live.time!==draft.time||
       (canVarySwell(site)&&!!live.varySwell!==!!draft.varySwell)||
+      surgeChoice(site,live)!==surgeChoice(site,draft)||
       (!fixed&&(base.gear!==draft.gear||base.launch!==draft.launch||base.neighbors!==draft.neighbors||base.sets!==draft.sets||(draft.sets&&base.varied!==draft.varied)||base.startOutside!==draft.startOutside||!!base.startApproach!==!!draft.startApproach||designKey(base.design)!==designKey(draft.design)))||
       (site.open&&(!sameWeather(live.weather,draft.weather)||!!live.weather[extra()]!==!!draft.weather[extra()]||
         !!live.weather.gateField!==!!draft.weather.gateField));
@@ -373,6 +380,10 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false,
     swell.disabled=!swellRow.hidden&&swellOverride!==null;
     swell.checked=!swellRow.hidden&&(swell.disabled||!!draft.varySwell);
     swellRow.title=swell.disabled?'A swell code in the link fixes the crest for this visit.':'Choose a different swell on each launch.';
+    splashRow.hidden=!canSurge(site);
+    splash.disabled=splashRow.hidden||surgeOverride!==null;
+    splash.checked=surgeChoice(site,draft);
+    splashRow.title=surgeOverride!==null?'Set by the link for this visit.':'Taller impact spray and separate ride records.';
     $('flightOptions').hidden=!site.open||!!fixed||(!wing&&gear!=='foil');
     $('tipDragLabel').hidden=!wing;
     flight.disabled=flightOverride!==null;
@@ -458,14 +469,19 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false,
     slider.oninput=()=>{draft.weather[key]=slider.valueAsNumber;refresh()};
     $('weatherControls').append(row);
   }
-  for(const b of gears)b.onclick=()=>{
-    if(fixedRig(locals[lineup.index])||draft.gear===b.dataset.gear)return;
-    draft.gear=b.dataset.gear;
-    if(draft.gear==='wing')draft.launch='sail';
-    else if(breaks[selected].open)draft.launch='tow';
-    else if(draft.launch==='sail')draft.launch=defaultSetup(breaks[selected]).launch;
-    refresh();
-  };
+  function selectGear(button,activate){
+    if(fixedRig(locals[lineup.index]))return;
+    const gear=button.dataset.gear;
+    // Reselecting a card confirms it without resetting a custom launch.
+    if(draft.gear!==gear){
+      draft.gear=gear;
+      if(gear==='wing')draft.launch='sail';
+      else if(breaks[selected].open)draft.launch='tow';
+      else if(draft.launch==='sail')draft.launch=defaultSetup(breaks[selected]).launch;
+    }
+    picked(activate);
+  }
+  for(const b of gears)b.onclick=()=>selectGear(b,true);
   for(const b of launches)b.onclick=()=>{if(!fixedRig(locals[lineup.index])){draft.launch=b.dataset.launch;refresh()}};
   for(const b of times)b.onclick=()=>{draft.time=b.dataset.time;refresh()};
   function show(duringRide=false,focus='setup'){
@@ -553,7 +569,9 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false,
       if(group){
         const choices=[...group.querySelectorAll('button:not([hidden])')];
         const next=adjacent(choices);
-        next.focus();next.click();
+        next.focus();
+        if(group.id==='gearSet')selectGear(next,false);
+        else next.click();
       }else if(rider){
         lineup.move(dir);lineup.card.focus();
       }else{
@@ -561,6 +579,11 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false,
         select(cards.indexOf(next));next.focus();
       }
     }else if(enter){
+      if(group?.id==='gearSet'){
+        e.preventDefault();
+        if(!e.repeat)selectGear(target,true);
+        return;
+      }
       if(group&&!target.matches('[aria-pressed=true]'))return;
       e.preventDefault();
       if(e.repeat)return;

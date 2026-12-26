@@ -25,7 +25,10 @@ runBrowser(async browser=>{
   await shot(touch?'compact':'wide');
   assert(await page.isChecked('#startOutside'));
   assert(await page.locator('#swellRow').isHidden(),'Mavericks swell picker must stay out of these breaks');
-  const fits=await page.locator('#sessionChoices label:not(#swellRow)').evaluateAll(nodes=>nodes.every(e=>{
+  assert(await page.locator('#splashRow').isHidden(),'High splash is also Mavericks only');
+  const choices=page.locator('#sessionChoices label:not(#swellRow):not(#splashRow)');
+  assert.equal(await choices.count(),3);
+  const fits=await choices.evaluateAll(nodes=>nodes.every(e=>{
     const r=e.getBoundingClientRect(),p=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
     return e.contains(p)&&r.height>=30&&r.top>=0&&r.bottom<=innerHeight&&e.scrollWidth<=r.width+1;
   }));
