@@ -131,7 +131,10 @@ async function run(browser){
  assert(!a.pitchStick&&!a.back&&!a.power&&!a.steer);
  await page.tap('#pause');await page.tap('#twoThumbs');await page.tap('#continue');a=await tick(5);
  assert(!await page.isVisible('#wingPad')&&a.pitchStick===undefined);
- await event('touchStart',right(.56));a=await tick(36);assert(a.back>.55&&!a.power);await event('touchEnd');
+ // The single stick returns to its own footprint after the two pads disappear.
+ const single=await page.locator('#stick').boundingBox();
+ assert(single.x>screens[0][0]/2);
+ await event('touchStart',point(2,single,.56));a=await tick(36);assert(a.back>.55&&!a.power);await event('touchEnd');
  assert.deepEqual(errors,[]);
  await page.close();
 }

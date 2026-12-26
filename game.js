@@ -13,7 +13,8 @@ import {polarPanel} from './polar-panel.js';
 import {feedback} from './power.js';
 import {begin,end as finishTiming,nextFrame} from './native.js';
 import {cpuPhase,fpsMeter} from './fps-meter.js';
-import {makeStick,screenMode,multiTouchButtons} from './touch.js';
+import {makeStanceTouch} from './stance-touch.js';
+import {makeStick,exchangeStickOwners,screenMode,multiTouchButtons} from './touch.js';
 import {makeGPS} from './gps.js';
 import {knot,getSetup,recordSuffix,fixedLaunch} from './conditions.js';
 import {releaseTow} from './equipment.js';
@@ -27,6 +28,7 @@ import {makePilotRide,autopilot,shouldReset} from './pilot.js';
 import {makeRide,ride,onFoil,catchProgress,airborne as inFlight} from './ride.js';
 import {bail,holdTicks} from './bail.js';
 import {wipeout} from './fall.js';
+import {bailHeading} from './bail-mark.js';
 import {verdictOverlay} from './verdict.js';
 import {sample} from './trace.js';
 import {explain} from './cause.js';
@@ -78,6 +80,7 @@ glassButton.onclick=()=>{
   writeSetting('doug.hudOpacity',String(glassLevels[glassIndex]));
   applyGlass();
 };
+const stanceTouch=makeStanceTouch();
 const splitButton=$('twoThumbs');
 let twoThumbs=readSetting('doug.twoThumbs')==='1';
 splitButton.setAttribute('aria-pressed',String(twoThumbs));
@@ -98,6 +101,21 @@ const stick=makeStick($('stick'),{press,release,
   kick(){if(handOnWing()&&s.flagged)pendingKick=true},
   pump(){if(!separatePitch()&&handOnWing()&&!inputs.has('ArrowDown'))queuePump()},
   enabled:stickEnabled});
+// Moving the wing and actually changing feet are separate actions.
+// Switch pad roles at foot plant, rebasing held touches on their new pads.
+function placeThumbs(dual){
+  const body=document.body;
+  const side=stanceTouch.update(dual,s,stick,wingPad);
+  body.toggleAttribute('data-board-thumb-pending',!!stanceTouch.pending);
+  if(!side){
+    if(body.dataset.boardThumb){stick.clear();wingPad.clear();delete body.dataset.boardThumb}
+    return;
+  }
+  if(side===body.dataset.boardThumb)return;
+  const place=()=>{body.dataset.boardThumb=side};
+  if(stanceTouch.exchanged)exchangeStickOwners(stick,wingPad,place);
+  else place();
+}
 function clearInputs(){
   title.cancel();
   stick.clear();wingPad.clear();
@@ -388,6 +406,7 @@ function show(type){
   const wipe=end&&!settled()&&s.end!=='bail',clean=end&&s.end==='rest';
   $('heading').textContent=info?'How to play':!end?'Paused':wipe?'Wipeout':
     clean?kicked?'Clean kickout!':'Nice ride!':cause?.heading||'Ride over';
+  if(end&&s.end==='bail')bailHeading($('heading'));
   $('reading').hidden=!cause?.metric;
   $('reading').textContent=cause?((wipe||clean&&!kicked)?cause.heading+' · ':'')+cause.metric:'';
   const achievement=end&&s.win?'You beat The Wedge!':'';
@@ -651,7 +670,7 @@ function hud(){
   if(showLocal)labelFields();
   const paddle=s.stage==='paddle',free=s.stage==='ride';
   const up=s.wantStand,dual=separatePitch();
-  if(!dual)wingPad.clear();
+  placeThumbs(dual&&mode==='play');
   $('wingPad').hidden=!dual||mode!=='play';
   if(dual)write('wingPull',s.flagged?'Grab ↓':'Sheet in ↓');
   for(const b of controls)b.classList.toggle('active',held(b.dataset.ride)||
@@ -845,7 +864,7 @@ function frame(now){
         const dual=separatePitch(),axis=dual?wingPad.sheet:stick.sheet;
         const power=trim?(loose?pendingKick:axis<0&&-axis):pendingKick||held('forward');
         const back=trim?axis>0&&axis:pendingBrake||held('back');
-        // Right thumb down loads the tail. The left axis keeps the
+        // Front thumb down loads the tail. The rear thumb keeps the
         // original hand-pump and regrip edges. Keyboard remains independent.
         if(s.wing)s.pitchStick=dual?-stick.sheet:undefined;
         pendingKick=pendingBrake=false;

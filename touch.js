@@ -12,9 +12,10 @@ export function sheetAxis(y){
   const pressure=smooth(travel);
   return Math.sign(y)*Math.round(64*pressure)/64;
 }
-export function makeStick(pad, {press,release,enabled,pump,kick},sheetOnly=false){
+export function makeStick(pad, {press,release,enabled,pump,kick,horizontal=()=>false},sheetOnly=false){
   const knob=pad.querySelector('.stickGrip');
   let owner=null, box, steer=0, fore=0, sheet=0, pumped=false, pushed=false;
+  let clientX=0,clientY=0,rawX=0,rawY=0,origin=null;
   function vertical(next){
     if(next===fore)return;
     if(fore)release('stickY');
@@ -24,7 +25,10 @@ export function makeStick(pad, {press,release,enabled,pump,kick},sheetOnly=false
   function move(e){
     if(e.pointerId!==owner)return;
     const radius=box.height/2;
-    const dx=sheetOnly?0:(e.clientX-box.left-radius)/radius,dy=(e.clientY-box.top-radius)/radius;
+    clientX=e.clientX;clientY=e.clientY;
+    const dx=sheetOnly&&!horizontal()?0:origin?origin.x+(clientX-origin.clientX)/radius:(clientX-box.left-box.width/2)/radius;
+    const dy=origin?origin.y+(clientY-origin.clientY)/radius:(clientY-box.top-radius)/radius;
+    rawX=dx;rawY=dy;
     const norm=Math.max(1,Math.hypot(dx,dy));
     const x=dx/norm,y=dy/norm;
     // Forgive sideways wobble while paddling. A diagonal can still reach
@@ -44,20 +48,45 @@ export function makeStick(pad, {press,release,enabled,pump,kick},sheetOnly=false
     const upThreshold=fore===1 ? .23 : .38;
     const downThreshold=fore===-1 ? .23 : .38;
     if(!sheetOnly)vertical(y < -upThreshold ? 1 : y > downThreshold ? -1 : 0);
-    knob.style.transform=sheetOnly?'translateY('+y*box.height*.31+'px)':'translate('+x*85+'%,'+y*85+'%)';
+    knob.style.transform=sheetOnly?'translate('+x*box.width*.23+'px,'+y*box.height*.31+'px)':'translate('+x*85+'%,'+y*85+'%)';
+  }
+  function reset(){
+    origin=null;rawX=rawY=steer=sheet=0;pumped=pushed=false;vertical(0);
+    pad.classList.remove('tracking');
+    knob.style.transform='';
   }
   function clear(){
     if(owner===null)return;
     const id=owner;
-    owner=null;steer=0;sheet=0;pumped=pushed=false;vertical(0);
-    pad.classList.remove('tracking');
-    knob.style.transform='';
+    owner=null;
+    reset();
     if(pad.hasPointerCapture(id))pad.releasePointerCapture(id);
+  }
+  function takePointer(){
+    if(owner===null)return null;
+    const pointer={id:owner,clientX,clientY};
+    // Ignore the old target's later lostpointercapture. The other pad
+    // claims this captured, still-down pointer in the same event turn.
+    owner=null;
+    return pointer;
+  }
+  function receivePointer(pointer){
+    if(!pointer){reset();return;}
+    box=pad.getBoundingClientRect();
+    // Preserve this role's value throughout transfer. Live motion starts
+    // from the new thumb position and a fresh touch recenters normally.
+    origin={...pointer,x:rawX,y:rawY};
+    clientX=pointer.clientX;clientY=pointer.clientY;
+    pad.setPointerCapture(pointer.id);
+    if(!pad.hasPointerCapture(pointer.id)){reset();return;}
+    owner=pointer.id;
+    pad.classList.add('tracking');
   }
   pad.addEventListener('pointerdown',e=>{
     if(!enabled()||e.button!==0||owner!==null)return;
     e.preventDefault();
     box=pad.getBoundingClientRect();
+    origin=null;
     pad.setPointerCapture(e.pointerId);
     owner=e.pointerId;
     pad.classList.add('tracking');
@@ -68,7 +97,16 @@ export function makeStick(pad, {press,release,enabled,pump,kick},sheetOnly=false
     pad.addEventListener(event,e=>{if(e.pointerId===owner)clear()});
   }
   pad.addEventListener('contextmenu',e=>e.preventDefault());
-  return {clear,get steer(){return steer},get sheet(){return sheet}};
+  return {clear,takePointer,receivePointer,get active(){return owner!==null},
+    get neutral(){return steer===0&&fore===0&&sheet===0},
+    get steer(){return steer},get sheet(){return sheet},get lean(){return -steer||0}};
+}
+
+export function exchangeStickOwners(board,wing,place){
+  const boardThumb=board.takePointer(),wingThumb=wing.takePointer();
+  place();
+  board.receivePointer(wingThumb);
+  wing.receivePointer(boardThumb);
 }
 
 // Fullscreen and orientation lock are requests. Only a wide viewport

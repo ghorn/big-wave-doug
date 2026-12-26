@@ -1,0 +1,81 @@
+.thumbRole,.thumbLean{display:none}
+@media(pointer:coarse) and (orientation:landscape){
+  body[data-mode=play]:has(.controls > #wingPad:not([hidden])){
+    --thumb-size:clamp(104px,38dvh,158px);
+    --thumb-left:max(var(--ls),4vw);
+    --thumb-right:max(var(--rs),4vw);
+    --thumb-actions:calc(var(--thumb-left) + var(--thumb-size) + 8px);
+    --thumb-flag:78px;
+    --thumb-action-height:44px;
+  }
+  body[data-mode=play] .controls:has(> #wingPad:not([hidden])) > :is(#wingPad,#stick){
+    width:var(--thumb-size);height:var(--thumb-size);bottom:var(--bs);
+  }
+  body[data-mode=play] .controls > #wingPad:not([hidden]){
+    left:var(--thumb-left);right:auto;
+    border-radius:50%;
+    padding-block:calc(var(--thumb-size)*.115);
+    background:radial-gradient(circle,#07464bc9 21%,#0a424bad 24%,#042d3ca3 69%);
+  }
+  body[data-mode=play] .controls:has(> #wingPad:not([hidden])) > #stick{
+    left:auto;right:var(--thumb-right);
+  }
+  body[data-mode=play][data-board-thumb=left] .controls:has(> #wingPad:not([hidden])) > #stick{
+    left:var(--thumb-left);right:auto;
+  }
+  body[data-mode=play][data-board-thumb=left] .controls > #wingPad:not([hidden]){
+    left:auto;right:var(--thumb-right);
+  }
+  body[data-mode=play] .controls:has(> #wingPad:not([hidden])) > #stance{
+    inset:auto auto var(--bs) var(--thumb-actions);
+    width:var(--thumb-flag);height:var(--thumb-action-height);
+    min-height:var(--thumb-action-height);border-radius:15px;font-size:13px;
+  }
+  body[data-mode=play]:has(.controls > #wingPad:not([hidden])) .ridePanel:has(> .stats.playing #rideSetup):has(> #trimPanel){
+    #foilAltitude{
+      height:min(216px,calc(100dvh - var(--ts) - var(--bs) - var(--thumb-size) - 25px));
+    }
+    #powerGauge:not([hidden]){
+      inset:auto auto calc(var(--bs) + var(--thumb-action-height) + 4px) var(--thumb-actions);
+      width:120px;
+    }
+    #lieDown:not([hidden]){
+      inset:auto auto var(--bs) calc(var(--thumb-actions) + var(--thumb-flag) + 6px);
+      min-width:64px;min-height:var(--thumb-action-height);
+    }
+    #trimPanel:not([hidden]){
+      inset:auto auto calc(var(--bs) + var(--thumb-action-height) + 52px)
+        max(var(--thumb-actions),calc(var(--edge-stats-left) + var(--edge-stats-width) + 3px));
+      width:var(--edge-stats-width);
+    }
+  }
+  body[data-mode=play] .controls:has(> #wingPad:not([hidden])) .thumbRole{
+    display:block;position:absolute;left:50%;bottom:calc(100% + 3px);transform:translateX(-50%);
+    pointer-events:none;background:var(--hud-bg,#05263dcc);border:1px solid #80cecf86;
+    border-radius:10px;padding:2px 8px;color:#e4ffff;
+    font-size:10px;font-weight:800;line-height:1.1;white-space:nowrap;
+  }
+  body[data-mode=play][data-balance] .controls > #wingPad:not([hidden]) .thumbLean{
+    display:block;position:absolute;top:50%;transform:translateY(-50%);
+    pointer-events:none;color:#c9fffb;font-size:13px;
+  }
+  #wingPad .thumbLean:nth-last-child(2){left:8px}
+  #wingPad .thumbLean:last-child{right:8px}
+  body[data-mode=play][data-board-thumb-pending] .controls #stick .thumbRole::after{
+    content:" · Center to switch";
+    color:#ffdc86;
+  }
+}
+@media(pointer:coarse) and (orientation:landscape) and (max-height:275px){
+  body[data-mode=play] .controls:has(> #wingPad:not([hidden])) .thumbRole{bottom:calc(100% - 1px)}
+}
+@media(pointer:coarse) and (orientation:landscape) and (max-height:540px){
+  /* Keep the flow key between the action buttons and the far pad,
+     even if the board thumb switches and the device has safe insets. */
+  body[data-mode=play]:has(.controls > #wingPad:not([hidden])) #flowKey{
+    --gap-right:calc(var(--thumb-right) + var(--thumb-size) + 6px);
+    left:auto;right:var(--gap-right);top:auto;bottom:var(--bs);
+    width:min(165px,100vw - var(--gap-right) - var(--thumb-actions) - var(--thumb-flag) - 76px);
+    transform:none;
+  }
+}

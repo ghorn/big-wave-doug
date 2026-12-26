@@ -461,5 +461,15 @@ body[data-mode=end] #sheet .secondary{margin-top:7px}
   transform:translate(-50%,-50%) rotate(-3deg) skewX(-10deg) scale(var(--punch));
   filter:drop-shadow(0 .55vh 0 #160f15) drop-shadow(0 .75vh 1vh #0108118c)
 }
-#verdict[data-kind=bail] svg{color:#ffbb40}
+#verdict[data-kind=bail]{
+  background:radial-gradient(ellipse at 50% 36%,#4ad4f619 12%,#00639736 58%,#00163d9e 90%),linear-gradient(#0919301c,#02367244);
+}
+#verdict[data-kind=bail] svg{
+  overflow:visible;top:71%;height:min(26vh,14.6vw,260px);
+  transform:translate(-50%,-50%) scale(var(--punch));
+  filter:drop-shadow(0 .9vh 1.1vh #010d20aa);
+}
+#heading:has(.bailStamp)>span{position:absolute;clip-path:inset(50%);white-space:nowrap}
+#heading .bailStamp{display:block;width:auto;height:1.08em;max-width:100%;overflow:visible}
+
 body:has(#verdict:not([hidden])) :is(#immersion,#readout){visibility:hidden}

@@ -1,5 +1,6 @@
 // Only the live director spends extra wall time. A fixed step still has
 // the same duration, input, force samples and replay index.
+import {bailMark} from './bail-mark.js';
 import {smooth} from './math.js';
 
 export function verdictText(cause){
@@ -84,7 +85,8 @@ export function verdictOverlay(scene,layer){
     beat=endingBeat(reduced.matches);
     const title=verdictText(cause);
     word.textContent=title;
-    mark(svg,title);
+    if(cause==='bail')bailMark(svg);
+    else mark(svg,title);
     layer.dataset.kind=cause;
   }
   function draw(){
