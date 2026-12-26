@@ -36,6 +36,20 @@ function transfer(s,dt){
   s.footWait=loadBuffer[6];s.gripPower=loadBuffer[7];
 }
 
+// Rear hand sweeps the wing longitudinally, in board metres. This is
+// a user-controlled reach, independent of sending the rail down with the
+// feet. Travel and response time are estimates. The hand's realized motion
+// drives incidence and its signed work, never a direct heading correction.
+function sweep(s,dt){
+  if(s.sweepStick===undefined&&!s.rigShift&&!s.rigRate)return;
+  const goal=s.wantStand&&!s.driver&&!s.flagged?.24*(s.sweepStick||0)*s.gripPower:0;
+  const x=s.rigShift||0,v=s.rigRate||0;
+  const k=9,u=x-goal,j=v+k*u,delay=exp(-k*dt);
+  s.rigShift=goal+(u+j*dt)*delay;
+  s.rigRate=(v-k*j*dt)*delay;
+  if(!goal&&abs(s.rigShift)+abs(s.rigRate)<1e-7)s.rigShift=s.rigRate=0;
+}
+
 export function controls(s,dt,power,back){
   if(!s.wing)return;
   // A tap commands one loaded pull. A hold leaves the wing sheeted
@@ -47,6 +61,15 @@ export function controls(s,dt,power,back){
   const available=s.wantStand&&!s.driver;
   if(fresh&&available&&s.flagged)s.flagged=false;
   transfer(s,dt);
+  sweep(s,dt);
+  // Assumed range relative to the neutral carry angle. Keep the fore/aft
+  // reach and cant mutually independent, with a smooth return on release.
+  if(s.cantStick!==undefined||s.cant){
+    const command=s.wantStand&&!s.driver&&!s.flagged?(s.cantStick||0)*s.gripPower:0;
+    const target=command*(command<0?.18:.30);
+    s.cant=target+((s.cant||0)-target)*exp(-dt/.16);
+    if(!target&&abs(s.cant)<1e-7)s.cant=0;
+  }
   // Buffer one tap through the reach for the rear handle. Holding ↓
   // while flagging is not a fresh stroke. Ease, flag or sit to cancel.
   if(!available||power||s.flagged)s.grabPump=0;
@@ -169,7 +192,11 @@ function airForce(s,velocity,nose,across,up,{angle,speed},yaw=0,fore=0,lateral=0
   const kg=s.board?.kg||mass;
   const wingArea=s.board?.design?designValue(s.board.design,'wing'):stockDesign.wing;
   if(inspect)wasm.foil_budget_enable(true);
-  if(wingArea===stockDesign.wing)
+  if(s.rigShift||s.rigRate||s.cant)
+    wasm.foil_aero_control(angle,speed,kg,s.stand,
+      !!s.flagged,s.pullRate||0,s.sheeting,s.wingSide,s.gripPower,
+      gripTravel.x,gripTravel.side,gripTravel.up,s.legRate||0,yaw,fore,lateral,wingArea,s.rigShift||0,s.rigRate||0,s.cant||0);
+  else if(wingArea===stockDesign.wing)
     wasm.foil_aero(angle,speed,kg,s.stand,
       !!s.flagged,s.pullRate||0,s.sheeting,s.wingSide,s.gripPower,
       gripTravel.x,gripTravel.side,gripTravel.up,s.legRate||0,yaw,fore,lateral);
@@ -279,9 +306,10 @@ export function equipment(s,q,b,f,pos,velocity,keel,drift=null){
   const kg=s.board?.kg||mass;
   // Frame positions relative to the contact reference. Freeze the
   // predicted arms for both inflow and force moments within this sample.
-  const foreArm=center=>clamp(center??-.299,-.35,.28)+.15*s.edge*(s.wingTravel??1);
+  const manual=s.sweepStick!==undefined;
+  const foreArm=center=>clamp(center??-.299,-.35,.28)+(manual?0:.15*s.edge*(s.wingTravel??1));
   const reachArm=forward=>{
-    if(!e.wingNewtons||s.flagged)return 0;
+    if(manual||!e.wingNewtons||s.flagged)return 0;
     const axial=e.wingNewtons.dot(nose)/kg;
     const hull=(1-smooth((keel+.02)/.16))*(1-smooth(max(0,forward)/4));
     return -.62*s.edge*hull*Math.tanh(axial/.12);
@@ -308,6 +336,11 @@ export function equipment(s,q,b,f,pos,velocity,keel,drift=null){
   e.moment=e.foilMoment+.24*e.towForce.dot(across)+ce*e.wing.dot(across);
   const spanYaw=e.wingSpanMoment?.dot(f.n)??0;
   if(e.wingSpanMoment)e.moment+=spanYaw;
+  // Shift only the sail force. The rider's separate drag does not move.
+  const shift=s.rigShift||0;
+  const sweepYaw=shift&&e.wingNewtons?shift*e.wingNewtons.dot(across)/kg:0;
+  const sweepPitch=shift&&e.wingNewtons?shift*e.wingNewtons.dot(f.n)/kg:0;
+  e.moment+=sweepYaw;
   let reachYaw=0;
   if(e.wingNewtons&&!s.flagged){
     const axial=e.wingNewtons.dot(nose)/kg;
@@ -319,13 +352,13 @@ export function equipment(s,q,b,f,pos,velocity,keel,drift=null){
     // Inspect the applied moment separately from the air-station work.
     // It is already included in the native yaw work ledger.
     const sailSide=(e.wingNewtons?.dot(across)??0)/(s.board?.kg||mass);
-    const sailYaw=ce*sailSide+reachYaw+spanYaw;
+    const sailYaw=ce*sailSide+reachYaw+spanYaw+sweepYaw;
     const bodyYaw=ce*(e.wing.dot(across)-sailSide);
     Object.assign(e.airBudget,{sailYawNmKg:sailYaw,bodyYawNmKg:bodyYaw,
       sailAppliedYawWkg:sailYaw*yaw,bodyAppliedYawWkg:bodyYaw*yaw});
   }
   e.roll-=1.25*e.wing.dot(across)+.89*e.towForce.dot(across);
-  const airPitch=ce*e.wing.dot(f.n)-1.25*e.wing.dot(nose);
+  const airPitch=ce*e.wing.dot(f.n)-1.25*e.wing.dot(nose)+sweepPitch;
   const towNormal=.24*e.towForce.dot(f.n),towAxial=.89*e.towForce.dot(nose);
   e.pitchMoment+=airPitch+towNormal-towAxial;
   if(e.pitchBudget)Object.assign(e.pitchBudget,{waterMoment:foilPitch,airMoment:airPitch,towMoment:towNormal-towAxial});

@@ -29,7 +29,8 @@ function checkpoint(s){
 function advance(s,key){
   if(!key.towed&&s.rope)releaseTow(s);
   // These can change outside the simulation on an input edge or on pause.
-  if(s.wing)s.pitchStick=key.pitchStick;
+  if(s.surfStance||key.surfStance)s.surfStance=key.surfStance;
+  if(s.wing){s.pitchStick=key.pitchStick;s.cantStick=key.cantStick;s.bodyStick=key.bodyStick;s.sweepStick=key.sweepStick}
   s.flagged=key.flag;s.pullTime=key.pull;s.grabPump=key.grab;
   s.strokeTime=key.stroke;s.backHeld=key.held;s.bailHold=key.hold;
   const {steer,power,toggle,back}=key;
@@ -48,8 +49,8 @@ export function rideTape(seconds=30){
     if(s)starts[0]=checkpoint(s);
   }
   function record(s,steer,power,toggle,back,release){
-    keys[count%keys.length]={steer,power,toggle,back,release,
-      pitchStick:s.pitchStick,towed:!!s.rope,flag:s.flagged,pull:s.pullTime,grab:s.grabPump,
+    keys[count%keys.length]={surfStance:s.surfStance,steer,power,toggle,back,release,
+      pitchStick:s.pitchStick,sweepStick:s.sweepStick,cantStick:s.cantStick,bodyStick:s.bodyStick,towed:!!s.rope,flag:s.flagged,pull:s.pullTime,grab:s.grabPump,
       stroke:s.strokeTime,held:s.backHeld,hold:s.bailHold};
     count++;
   }

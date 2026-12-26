@@ -1,3 +1,4 @@
+import {leanPilot} from './rider-balance.js';
 import {footStart,freeStep} from './sole.js';
 // Finite footprint. Integrate the actual world point and yaw.
 // The nearest wave point supplies the water frame, never a position reset.
@@ -400,6 +401,7 @@ function integrate(s,start,dt,sampleFeet,pump,press,monitor=true){
   // demands a standing stance. The actual water force stays unchanged.
   sampleImpact(s,w,dt);
   if(!press)deckContact(s,w,across,dt);
+  if(s.wing&&s.foil&&e)leanPilot(s,e,f.n,gravity,dt);
   const legLoad=s.load*s.stand;
   if(legLoad>loadLimit*g&&!s.end){
     s.cause=overload(false,q.t+(s.lead||0),legLoad);

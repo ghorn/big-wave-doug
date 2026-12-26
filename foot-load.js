@@ -99,7 +99,7 @@ export function measureFootLoad(s,{q,f,e,force,jet,air},across,gravity,yawAccel,
   specific.y-=(s.legY||0)*deckMass/kg;
 
   const axis=limitDeckLean(inDeck(s.balance));
-  const height=clamp(balanceHeight-.29*s.stand*(s.kneeBend||0)+(s.legExtension||0),.4,.95);
+  const height=clamp(balanceHeight-.29*s.stand*(s.kneeBend||0)+(s.legExtension||0)+(s.surfHip||0),.4,.95);
   const com=axis.multiplyScalar(height);
   com.x+=-.075+.13*s.trim;
   const hand=new V();

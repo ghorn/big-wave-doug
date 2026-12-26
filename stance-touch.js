@@ -1,6 +1,8 @@
 // The rig labels anatomical +1 as the rider's right foot. It places that
 // ankle forward for positive footSide only after applying handedness.
 export function plantedBoardThumb(state){
+  // Non-wing rigs always put the +1 ankle forward.
+  if(state.footSide==null)return 'right';
   const feet=state.footSide*state.handedness;
   return Math.abs(feet)>=1-1e-6?(feet>0?'right':'left'):null;
 }

@@ -44,6 +44,8 @@ for(const [i,id] of sequence.entries()){
 
 setBreak(mav.index);
 assert.equal(getSetup().varySwell,false);
+assert.equal(recordSuffix(),'.surf_paddle_outer','the longer default has independent records');
+setSetup({...defaultSetup(mav),startOutside:false});
 assert.equal(recordSuffix(),'');
 setSetup({...defaultSetup(mav),varySwell:true});
 assert.equal(getSetup().varySwell,true);

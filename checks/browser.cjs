@@ -25,7 +25,7 @@ function ridePage(browser,touch,viewport=touch?{width:844,height:390}:{width:118
 function initialSetup(page,{spot,gear,launch,disableFullscreen=false}){
   return page.addInitScript(({spot,gear,launch,disableFullscreen})=>{
     if(disableFullscreen)Object.defineProperty(document,'fullscreenEnabled',{value:false});
-    if(gear)localStorage.setItem('doug.setup.'+spot,JSON.stringify({gear,launch}));
+    if(gear)localStorage.setItem('doug.setup.'+spot,JSON.stringify({gear,launch,startOutside:false}));
   },{spot,gear,launch,disableFullscreen});
 }
 

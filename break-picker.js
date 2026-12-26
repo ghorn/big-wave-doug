@@ -372,11 +372,11 @@ export function makeBreakPicker({current,audition,onChange,temporaryRider=false,
     approach.checked=middle;
     outside.checked=!!draft.startOutside;
     quick.checked=!outside.checked&&!approach.checked;
-    $('outsideText').textContent=site.id==='wedge'?'Farther out · Trial':'Start farther out';
+    $('outsideText').textContent='Start farther out';
     $('setupGuide').textContent=gear==='foil'?'Build speed for lift. Ease into turns to keep flying.':
       approach.checked?(site.id==='wedge'?'Paddle from launch. Short exit window.':'Paddle from launch.'):
       !stations.hidden&&outside.checked?
-        (draft.sets?'Paddle for the first wave or wait for the next.':site.id==='wedge'?'Experimental offshore start. A short exit window.':'Start offshore with more time to paddle.'):
+        (draft.sets?'Paddle for the first wave or wait for the next.':site.id==='wedge'?'Long paddle in. A short exit window.':'Start offshore with more time to paddle.'):
       site.shoreward?'Your split is measured toward shore.':'';
     if(site.open){
       field.checked=!!weather.gateField;

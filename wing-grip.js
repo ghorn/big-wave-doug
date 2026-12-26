@@ -16,7 +16,7 @@ export const gripTravel={
 
 export function carryCant(s,low,sheet,pull){
   const clearance=s.open?(.052+.144*smooth(Math.abs(s.edge||0)/.48))*pull:0;
-  return .53-.11*low+.095*sheet-clearance;
+  return .53-.11*low+.095*sheet-clearance-(s.cant||0);
 }
 
 // The rendered loaded-handle axis starts from the canopy pose and

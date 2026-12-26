@@ -38,6 +38,8 @@ export function presets(site){
     ...(site.id==='crissy'?[{...day('Downwind lines',23,1.65,-1.6,4,6),id:'downwind'}]:[])
   ];
 }
+// Base setup for explicit launches, including the original quick-start
+// tapes. A new player's first session uses the offshore lineup below.
 export function defaultSetup(site=activeBreak()){
   return {sets:false,startOutside:false,varied:false,neighbors:false,...(canVarySwell(site)?{varySwell:false}:{}),
     time:'sunset',gear:site.open?'wing':'surf',launch:site.open?'sail':(site.id==='jaws'||site.shoreward)?'tow':'paddle',
@@ -90,6 +92,14 @@ function clean(site,entry){
     !config.sets&&!config.startOutside&&!!outerStart(site);
   return {...config,gear,launch,...(startApproach?{startApproach}:{}),...(design?{design}:{})};
 }
+function savedSetup(site,saved){
+  const config=clean(site,saved);
+  // Preserve an explicit saved station, including Quick. Start offshore
+  // for fresh profiles and profiles that predate the station selector.
+  if(typeof saved?.startOutside!=='boolean'&&!("startApproach" in config)&&outerStart(site))
+    config.startOutside=true;
+  return config;
+}
 export function getSetup(site=activeBreak(),preferBoard=false){
   if(!settings.has(site.id)){
     const saved=readJSON('doug.setup.'+site.id);
@@ -104,14 +114,14 @@ export function getSetup(site=activeBreak(),preferBoard=false){
         ['wind','waves','current','period','angle'].every((k,i)=>saved.weather[k]===row[i])):-1;
       if(match>=0)saved.weather=presets(site)[[0,2,4][match]].weather;
     }
-    settings.set(site.id,clean(site,saved));
+    settings.set(site.id,savedSetup(site,saved));
   }
   const preview=previews.get(site.id);
   if(preview&&(!preferBoard||!fixedLaunch(preview.gear)))return structuredClone(preview);
   const saved=settings.get(site.id);
   if(preferBoard&&fixedLaunch(saved.gear)){
     const prior=readJSON('doug.rig.'+site.id);
-    const board=clean(site,prior);
+    const board=savedSetup(site,prior);
     return {...board,time:saved.time,weather:structuredClone(saved.weather),
       ...(canVarySwell(site)?{varySwell:saved.varySwell}:{})};
   }

@@ -21,7 +21,7 @@ async function trial(browser,spot,mode){
     let random=43;
     Math.random=()=>((random=(Math.imul(1664525,random)+1013904223)>>>0)/2**32);
   });
-  await initialSetup(page,{disableFullscreen:true,spot});await page.addInitScript(({spot,mode})=>localStorage.setItem('doug.setup.'+spot,JSON.stringify({gear:'surf',launch:'paddle',neighbors:mode==='setup'||mode==='forcedOff'})),{spot,mode});
+  await initialSetup(page,{disableFullscreen:true,spot});await page.addInitScript(({spot,mode})=>localStorage.setItem('doug.setup.'+spot,JSON.stringify({gear:'surf',launch:'paddle',startOutside:false,neighbors:mode==='setup'||mode==='forcedOff'})),{spot,mode});
   const tick=await manualClock(page,{maxTicks:18,epsilonMs:.00001});
   const override=mode==='enabled'?'&lineupRides=always':mode==='forcedOff'?'&lineupRides=off':'';
   await page.goto(site+'?trace&spot='+spot+override);

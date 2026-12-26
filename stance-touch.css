@@ -59,8 +59,9 @@
     display:block;position:absolute;top:50%;transform:translateY(-50%);
     pointer-events:none;color:#c9fffb;font-size:13px;
   }
-  #wingPad .thumbLean:nth-last-child(2){left:8px}
-  #wingPad .thumbLean:last-child{right:8px}
+  #wingPad .stickGrip{width:28%}
+  #wingPad .thumbLean:nth-last-child(2){left:4%}
+  #wingPad .thumbLean:last-child{right:4%}
   body[data-mode=play][data-board-thumb-pending] .controls #stick .thumbRole::after{
     content:" · Center to switch";
     color:#ffdc86;
@@ -78,4 +79,17 @@
     width:min(165px,100vw - var(--gap-right) - var(--thumb-actions) - var(--thumb-flag) - 76px);
     transform:none;
   }
+}
+#flowOptions .hudOptions #thumbMode{
+  min-width:0;min-height:36px;font-size:12px;width:80px;
+  color:#b0fff6; font-weight:800;text-align:center;padding-inline:3px;
+  border:1px solid #76e2dc94;
+}
+body[data-mode=play]:is([data-thumbs=sweep],[data-thumbs=assist]) .controls > #wingPad:not([hidden]) .thumbLean{
+  color:white;font-size:clamp(9px,2.85dvh,13px);font-weight:800;
+  text-shadow:0 1px 4px #032233;
+}
+@media(max-height:360px),(max-width:734px){
+  #flowOptions .hudOptions:has(#thumbMode) #twoThumbs:after{content:'2 pads'}
+  #flowOptions .hudOptions #thumbMode{width:66px;font-size:11px}
 }

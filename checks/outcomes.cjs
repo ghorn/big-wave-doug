@@ -1,11 +1,13 @@
 // Additional keyboard paths. Run separately from the original, unchanged timing fixtures.
-const {site,runBrowser,manualClock,waitForTrace}=require('./browser.cjs');
+const {initialSetup,site,runBrowser,manualClock,waitForTrace}=require('./browser.cjs');
 const assert=require('node:assert/strict');
 runBrowser(async browser=>{
  for(const mode of ['bail','clear','closeout']){
  const page=await browser.newPage({viewport:{width:960,height:552}}),key=page.keyboard;
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const tick=await manualClock(page,{maxTicks:24,leadMs:250});
+ // This fixed-tick path starts at the original Quick station.
+ await initialSetup(page,{spot:'wedge',gear:'surf',launch:'paddle'});
  await page.goto(site+'?trace&spot=wedge&surfer=Uncle%20Doug');
  await waitForTrace(page,40);
  await tick(48);await key.press('Enter');await key.down('ArrowUp');await tick(618);await key.press('Space');await tick(863-618);

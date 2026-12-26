@@ -7,7 +7,7 @@ export function verdictText(cause){
   if(cause==='bail')return 'Bailed';
   if(cause==='impact')return 'Slammed';
   if(cause==='closeout'||cause==='lip')return 'Crushed';
-  return 'Wiped out';
+  return 'Wipeout';
 }
 
 export function endingBeat(reduced=false){

@@ -749,7 +749,7 @@ pub extern "C" fn foil_aero(
     fore: f64,
     lateral: f64,
 ) {
-    aero_loads(angle, wind, kg, stand, flagged, rate, sheet, side, grip, grip_x, grip_side, grip_up, leg_rate, yaw, fore, lateral, 5.4, 0.17);
+    aero_loads(angle, wind, kg, stand, flagged, rate, sheet, side, grip, grip_x, grip_side, grip_up, leg_rate, yaw, fore, lateral, 5.4, 0.17, 0., 0., 0.);
 }
 #[no_mangle]
 pub extern "C" fn foil_aero_custom(
@@ -771,7 +771,32 @@ pub extern "C" fn foil_aero_custom(
     lateral: f64,
     wing_area: f64,
 ) {
-    aero_loads(angle, wind, kg, stand, flagged, rate, sheet, side, grip, grip_x, grip_side, grip_up, leg_rate, yaw, fore, lateral, wing_area, 0.17 * (wing_area / 5.4));
+    aero_loads(angle, wind, kg, stand, flagged, rate, sheet, side, grip, grip_x, grip_side, grip_up, leg_rate, yaw, fore, lateral, wing_area, 0.17 * (wing_area / 5.4), 0., 0., 0.);
+}
+#[no_mangle]
+pub extern "C" fn foil_aero_control(
+    angle: f64,
+    wind: f64,
+    kg: f64,
+    stand: f64,
+    flagged: bool,
+    rate: f64,
+    sheet: f64,
+    side: f64,
+    grip: f64,
+    grip_x: f64,
+    grip_side: f64,
+    grip_up: f64,
+    leg_rate: f64,
+    yaw: f64,
+    fore: f64,
+    lateral: f64,
+    wing_area: f64,
+    shift: f64,
+    slide: f64,
+    cant: f64,
+) {
+    aero_loads(angle, wind, kg, stand, flagged, rate, sheet, side, grip, grip_x, grip_side, grip_up, leg_rate, yaw, fore, lateral, wing_area, 0.17 * (wing_area / 5.4), shift, slide, cant);
 }
 #[inline(always)]
 fn aero_loads(
@@ -793,6 +818,9 @@ fn aero_loads(
     lateral: f64,
     wing_area: f64,
     flag_area: f64,
+    shift: f64,
+    slide: f64,
+    cant: f64,
 ) {
     let out = unsafe { &mut *core::ptr::addr_of_mut!(OUT) };
     let vector = |i| V::load(out, i);
@@ -803,29 +831,48 @@ fn aero_loads(
     // (-yaw*lateral, yaw*fore). Use the same arms as the moments.
     // Rider windage uses the stock fore arm with no lateral offset.
     let body_air = air.plus(across, -yaw * fore);
-    let sail_air = body_air.plus(nose, yaw * lateral);
+    // Shift the rig alone. The torso and its aerodynamic resistance
+    // retain their own arm. The same extra arm appears in roll-up yaw work.
+    let sail_air = body_air.plus(nose, yaw * lateral).plus(across, -yaw * shift);
     // Keep the signed grip slide and vertical leg stroke in sail flow.
     let hand_air = sail_air.plus(v(0., 1., 0.), -leg_rate * stand);
     let pull = nose
         .scale(grip_x)
         .plus(across, side * grip_side)
         .plus(up, grip_up)
-        .scale(if flagged { 0. } else { rate * grip });
+        .scale(if flagged { 0. } else { rate * grip })
+        // Pull is minus handle velocity. Advancing the wing therefore
+        // increases headwind. Its signed work belongs in hand power.
+        .plus(nose, -slide);
+    let relative = hand_air.plus(pull, 1.);
     let (wing, tack, speed) = if flagged {
-        let speed = hand_air.len();
+        let speed = relative.len();
         (
-            hand_air.scale(0.5 * 1.225 * flag_area * stand * speed / kg),
+            relative.scale(0.5 * 1.225 * flag_area * stand * speed / kg),
             side,
             speed,
         )
     } else {
-        let air = hand_air.plus(pull, 1.);
+        let air = relative;
         let speed = air.len();
         let flow = air.scale(1. / speed.max(0.01));
         let transverse = (flow.dot(across) * side).max(0.);
         let drive = nose.plus(flow, -nose.dot(flow));
         let lift = drive.plus(up, 0.21 * transverse).unit();
         let lift = lift.plus(flow, -lift.dot(flow)).unit();
+        // Tip the lift in the plane normal to apparent flow. This changes
+        // support and drive without changing total lift or doing work in
+        // the flow frame. Angle is relative to the assisted carry position.
+        let lift = if cant != 0. && speed > 0.01 {
+            let vertical = up.plus(flow, -up.dot(flow)).plus(lift, -up.dot(lift));
+            if vertical.len() > 1e-6 && lift.len() > 0.99 {
+                lift.scale(cos(cant)).plus(vertical.unit(), sin(cant))
+            } else {
+                lift
+            }
+        } else {
+            lift
+        };
         // Tuned extra camber on the loaded arc and feathered recovery.
         let incidence = smooth((transverse - 0.035) / 0.38)
             * (sheet + 0.5 * grip * smooth(rate * grip / 2.25))

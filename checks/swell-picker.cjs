@@ -24,7 +24,7 @@ async function fixture(browser,{touch=false,viewport={width:1180,height:720},url
   const page=await context.newPage(),errors=browserErrors(page);
   await page.addInitScript(({key,saved,standard,varied})=>{
     Object.defineProperty(document,'fullscreenEnabled',{value:false});
-    if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({gear:'surf',launch:'paddle',varySwell:saved}));
+    if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({gear:'surf',launch:'paddle',startOutside:false,varySwell:saved}));
     if(!localStorage.getItem(standard))localStorage.setItem(standard,'223');
     if(!localStorage.getItem(varied))localStorage.setItem(varied,'113');
     window.scoreWrites=[];

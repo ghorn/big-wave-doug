@@ -518,6 +518,7 @@ function flyWing(s,rig,cloth,tack,flag,hand,vane,size){
     reach.lerp(V(-.218,.536,.34*tack),held);
     reach.lerp(V(0,.014,0).addScaledVector(axis,-.57*size),feather);
     reach.y+=.32*sin(PI*feather);
+    reach.x+=(s.rigShift||0)/rig.body.scale.x;
     // The base torso already has about .53 rad of yaw. Bring the
     // sternum and shoulder line around with the handles, then let the
     // free arm relax when flagging instead of twisting behind the back.

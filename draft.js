@@ -57,9 +57,11 @@ export function balanceRoll(s,dt,b){
   const deficit=max(0,1-(s.plane+max(0,s.foilLift||0)/g)/.8);
   const flex=s.kneeBend||0,target=shift*deficit;
   s.kneeBend=target+(flex-target)*Math.exp(-(target>flex?9:2.4)*dt);
-  const height=balanceHeight-.48*(1-s.stand)-.29*s.stand*s.kneeBend;
+  const height=balanceHeight-.48*(1-s.stand)-.29*s.stand*s.kneeBend+(s.surfHip||0);
   wasm.physics_roll(dt,s.rollRate,s.rollError,s.reserve||0,s.freeboard,b.righting,
     shift*(1-.76*deficit),s.load,b.planing,s.wet,s.slip||0,s.foam,s.sheet||0,s.plane,
     s.foilLift||0,s.side,b.line.radius,height,rollInertia);
   s.rollRate=physics[67];s.rollError=physics[68];s.stability=physics[69];
+  if(s.leanMode&&s.stability>0&&s.deckG>0&&!s.footGap)
+    s.stability=Math.max(0,s.stability-Math.abs(s.leanError)/b.line.radius);
 }

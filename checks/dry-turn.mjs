@@ -60,6 +60,7 @@ for(const key of ['angle','slip']){
 
 // Exercise the original Wedge case independently of the historical gate.
 pick('wedge');
+setSetup({gear:'surf',launch:'paddle',startOutside:false},true);
 function launch(side){
   const s=makeRide(false,locals[3]),dry=[];
   function tick(dir=0,up=false,tap=false,down=false){

@@ -1,5 +1,7 @@
 // The finite jet is sampled in the physical frame. Test actual mesh
 // thicknesses plus limiting cases where the overlap integral is known.
+// The launch/impact tape uses the original Quick station.
+import {setSetup} from '../conditions.js';
 import assert from 'node:assert/strict';
 import {breaks,setBreak} from '../breaks.js';
 import {swell} from '../swell.js';
@@ -64,6 +66,7 @@ assert(worst<1e-5);
 // One real collision, one clear exit on the same start. No target
 // velocity or crash reason. Mechanical work must include the moving jet.
 setBreak(breaks.find(b=>b.id==='wedge').index);
+setSetup({gear:'surf',launch:'paddle',startOutside:false},true);
 // --prior-turn runs the old collision attempt with the same assertions.
 // That line now clears the reflected lip before the hard landing.
 const oldTurn=process.argv.includes('--prior-turn');

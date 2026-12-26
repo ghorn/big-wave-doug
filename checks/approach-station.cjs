@@ -38,7 +38,7 @@ runBrowser(async browser=>{
       await page.addInitScript(()=>{
         Object.defineProperty(document,'fullscreenEnabled',{value:false});
         if(!localStorage.getItem('doug.setup.pipeline')){
-          localStorage.setItem('doug.setup.pipeline',JSON.stringify({gear:'surf',launch:'paddle'}));
+          localStorage.setItem('doug.setup.pipeline',JSON.stringify({gear:'surf',launch:'paddle',startOutside:false}));
         }
       });
       await page.goto(site+'?trace&spot=pipeline&surfer=Fabriel');

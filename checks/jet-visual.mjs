@@ -1,3 +1,5 @@
+// The launch/impact tape uses the original Quick station.
+import {setSetup} from '../conditions.js';
 import assert from 'node:assert/strict';
 import {breaks,setBreak,waveSpeed} from '../breaks.js';
 import {locals} from '../lineup.js';
@@ -80,6 +82,7 @@ console.log('Temporal interpolation, causal activation and epoch staging',JSON.s
 }));
 
 setBreak(breaks.find(b=>b.id==='wedge').index);
+setSetup({gear:'surf',launch:'paddle',startOutside:false},true);
 const dt=1/120,rider=locals.find(r=>r.name==='Uncle Doug');
 const control=makeRide(false,rider),visual=makeRide(false,rider);
 for(const s of [control,visual])s.jetFeedbackEnabled=true;

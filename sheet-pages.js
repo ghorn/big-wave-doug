@@ -60,8 +60,18 @@ function controls(touch){
   const right=site.hand<0;
   $('summary').textContent=summary(site,gear,launch);
   $('thumbHelp').hidden=!touch;
-  const split=wing&&touch&&$('twoThumbs').getAttribute('aria-pressed')==='true';
-  $('thumbHelp').textContent=split?'Front foot’s side steers. Push to lower, pull to rise. Other thumb sheets.':fixed?'Use the right stick. Slide sideways to steer.':'Steer on the right. Tap or hold on the left.';
+  const mode=touch&&!fixed&&!foil?$('twoThumbs').dataset.style:'';
+  const split=wing&&['assist','lean','sweep'].includes(mode);
+  const feet=gear==='surf'&&mode==='feet',twist=gear==='surf'&&mode==='twist';
+  $('thumbHelp').textContent=split?'Front foot side trims height. Pads swap with feet.':
+    feet?'Once standing, work one foot with each thumb.':
+    twist?'Once standing, steer with the board and shoulders.':
+    fixed?'Use the right stick. Slide sideways to steer.':'Steer on the right. Tap or hold on the left.';
+  $('wingTurnHint').textContent=split?{
+    assist:'Board turns. Tilt Wing left for drive, right for lift.',
+    lean:'Turn on Board. Lean with the turn on Wing.',
+    sweep:'Slide Wing to Nose or Tail. Lean on Balance.'
+  }[mode]:'Carve across the wind to build speed.';
   $('bodyHelp').hidden=gear!=='body';
   $('boogieHelp').hidden=gear!=='boogie';
   $('floatHelp').hidden=gear!=='float';
@@ -76,7 +86,7 @@ function controls(touch){
   $('sheetKey').textContent=touch?'Sheet in':'↓';
   $('easeKey').textContent=touch?'Ease':'↑';
   $('flagKey').textContent=touch?'Flag':'Space';
-  $('flagHint').textContent=split?'Flag or grab. Full ↑ on Board pumps legs when flagged.':'Flag or grab. While flagged, ↑ pumps legs.';
+  $('flagHint').textContent=split?'Flag or grab. Full ↑ on front pad pumps legs.':'Flag or grab. While flagged, ↑ pumps legs.';
   $('draftHint').hidden=$('splitHint').hidden=fixed||!!site.open;
   $('stanceInfo').parentElement.hidden=$('railHint').hidden=$('guideStance').parentElement.hidden=fixed;
   $('stanceInfo').textContent=stance(site,wing);
@@ -93,6 +103,18 @@ function controls(touch){
   $('guideFirst').textContent=site.shoreward?'Hold either rail':'Weight the '+(right?'right':'left')+' rail';
   $('guideOther').textContent=site.shoreward?'Lean forward':'Weight the '+(right?'left':'right')+' rail';
   $('cueHint').textContent=site.open?' to carve.':' near the bottom of the drop.';
+  if(feet||twist){
+    $('powerHint').textContent=paddle?'Paddle until you catch the wave.':'Push up on the front pad to load the nose.';
+    $('guideCarve').textContent='Front';
+    $('guideFirst').textContent='Press up';
+    $('cueHint').textContent=' for nose weight. Move sideways to carve.';
+    $('guideDrop').textContent=feet?'Back':'Twist';
+    $('guideOther').textContent=feet?'Roll both feet':'Wind your shoulders';
+    $('guideTip').textContent=feet?' onto the same rail to turn harder.':' sideways, then unwind into the turn.';
+    $('guideBack').textContent='↑ ↓';
+    $('guideBack').nextElementSibling.textContent=feet?'Push up on Back to load the tail. Pull down to flex.':'Pull down on Shoulders to crouch. Push up to extend.';
+    return;
+  }
   $('guideTip').textContent=site.open?' to carve right.':site.shoreward?' toward either open shoulder. Distance counts toward shore.':' to drop for speed or correct the turn.';
 }
 

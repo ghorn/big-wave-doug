@@ -1,3 +1,4 @@
+import {surfStanceActive,updateSurfHip} from './surf-stance.js';
 import {cadence,hasSets,outerStart} from './arrival.js';
 import {nextInSet} from './wave-set.js';
 import {maxBank} from './contact.js';
@@ -5,7 +6,7 @@ import {clearFootLoad} from './foot-load.js';
 import {clamp,damp} from './math.js';
 export {clamp,damp,mix} from './math.js';
 import {legDrive} from './leg-drive.js';
-import {airTurn} from './air-turn.js';
+import {airTurn,startWindup,endWindup} from './air-turn.js';
 import {stepContact} from './contact.js';
 import {landAt,crissyLaunch} from './strait.js';
 const modelOptions=new URLSearchParams(globalThis.location?.search);
@@ -222,7 +223,9 @@ export function transferWeight(s,steer,dt){
   s.railTrim=s.gap||!s.stand?0:clamp(trim,-bound,bound);
   const drive=spring*maxBank*(steer*s.stand-s.edge)+s.railTrim*s.stand;
   const reaction=s.gap ? 0 : .07*s.stand*s.grip*(s.riderMoment||0);
-  s.edgeRate+=dt*((drive+reaction-moment)/maxBank-damping*s.edgeRate)/rollInertia;
+  const manual=(s.bodyStick!==undefined||s.sweepStick!==undefined)&&s.deckG>0&&!s.footGap;
+  const leanMoment=manual?(s.leanMoment||0):0;
+  s.edgeRate+=dt*((drive+reaction-moment+leanMoment)/maxBank-damping*s.edgeRate)/rollInertia;
   s.edge=clamp(s.edge+dt*s.edgeRate,-1,1);
   if(Math.abs(s.edge)===1&&s.edgeRate*s.edge>0)s.edgeRate=0;
 }
@@ -239,7 +242,7 @@ function changeStance(s,up){
     s.stage='down';
   }
 }
-function posture(s,dt,steer,power,toggle,back){
+function posture(s,dt,steer,power,toggle,back,feet){
   if(s.body||s.bodyboard||s.float)return swimPosture(s,dt,steer,power,back);
   if(toggle)changeStance(s,!s.wantStand);
   if(s.stage==='down'){
@@ -260,6 +263,7 @@ function posture(s,dt,steer,power,toggle,back){
   }else{
     s.hand=0;s.effort=damp(s.effort,0,6,dt);
   }
+  updateSurfHip(s,dt,feet?.hip);
   if(s.stage==='paddle')return;
   transferWeight(s,s.wantStand&&!s.kick?steer:0,dt);
   // Fore-aft weight shift, a critically damped response. Back takes
@@ -278,6 +282,7 @@ function posture(s,dt,steer,power,toggle,back){
     s.trimBias=ready?bias+(axis-bias)*response:0;
     pressure=.58*axis+.42*s.trimBias;
   }else if(s.trimBias)s.trimBias=0;
+  if(feet)pressure=feet.trim;
   const target=s.wantStand&&!s.kick?pressure*s.stand:0;
   const rate=22,u=s.trim-target,j=s.trimRate+rate*u,decay=exp(-rate*dt);
   s.trim=target+(u+j*dt)*decay;
@@ -492,7 +497,7 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
   if(s.end)return;
   steer*=s.handedness;
   const oldBank=maxBank*s.edge*s.stand;
-  posture(s,dt,steer,power,toggle,back);
+  posture(s,dt,steer,power,toggle,back,surfStanceActive(s)?s.surfStance:null);
   if(s.railRate)s.bankRate=(maxBank*s.edge*s.stand-oldBank)/dt;
   controls(s,dt,power,back);
   const pumpRate=s.foil&&s.inspectPumpWork&&!s.forecast?s.legRate||0:null;
@@ -505,14 +510,17 @@ export function ride(s,dt,steer,power,toggle=false,back=false){
   const previousV=s.float&&!s.forecast?s.velocity.clone():null;
   s.jetImpulse=s.jetWet=s.jetLoss=0;
   if(rising&&s.foil)s.foilTipCover=null;
+  const windup=s.surfStance?.twist?startWindup(s,dt):null;
   const q=rising?riseFree(s,dt):heaveMove(s,dt,pumpRate);
+  if(windup)endWindup(s,windup);
+  else if(s.waistYaw)s.waistYaw=0;
   if(previousV)steadyDrink(s,dt,previousV);
   if(s.wing){updateWind(s,s.elapsed+dt);featherWing(s,dt)}
   s.elapsed+=dt;Object.assign(s,swell(s.elapsed-s.lead,q.x));
   queueSpray(s);
   s.a=q.a;s.va=q.va;s.vx=q.vx;
   s.airTime=s.gap?s.airTime+dt:0;
-  airTurn(s,steer,dt);
+  if(!windup)airTurn(s,steer,dt);
   s.speed=s.velocity.length();s.maxSpeed=max(s.maxSpeed,s.speed);
   const r=section(0,s,true);
   if(s.open){

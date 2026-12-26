@@ -7,7 +7,10 @@ import {energy} from '../dynamics.js';
 import {locals} from '../lineup.js';
 import {bail} from '../bail.js';
 
+import {setSetup} from '../conditions.js';
 setBreak(3);
+// Original seven-second observation window begins at Quick start.
+setSetup({gear:'surf',launch:'paddle',startOutside:false},true);
 function pop(index,mph,channel='speed',lowerAfter=Infinity){
   const s=makeRide(false,locals[index]),e0=energy(s.position,s.velocity,s);
   let tap,work=0,deep=0,low=1,bent=0;

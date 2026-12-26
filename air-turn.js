@@ -2,7 +2,7 @@
 // Use the game's existing yaw inertia, split in proportion to estimates
 // for the outstretched upper body, lower body, and board. No steering
 // force, impulse or external yaw moment is added. SI units, radians.
-import {mass,boardMass} from './draft.js';
+import {g,mass,boardMass} from './draft.js';
 import {inertia} from './dynamics.js';
 
 // Fractions of the common yaw inertia. Keep the original standing rider
@@ -61,4 +61,49 @@ export function airTurn(s,steer,dt){
   const energy=.5*inertia(s.board)*(deck*boardYaw**2+chest*chestYaw**2+arms*armYaw**2);
   s.work.twist=energy-(s.twistEnergy||0);
   s.twistEnergy=energy;
+}
+
+// In the optional Twist trial, the feet can transmit a yaw couple while
+// loaded. Internal motion changes the rotation seen by the hull and fins.
+// Keep the common angular momentum separate from those relative rates.
+export function startWindup(s,dt){
+  const stance=s.surfStance;
+  if(!stance?.twist||s.kick||s.gap||s.footGap||s.driver||s.rope||
+    !s.wantStand||s.stand<.9||!(s.deckG>0)||s.gear!=='surf')return null;
+  const {deck,chest,arms}=yawShares(s);
+  const upper=chest+arms,J=inertia(s.board);
+  const angle=s.airTwist||0,rate=s.twistRate||0;
+  // Upper body turns toward the rear thumb. Wind up in advance, then
+  // unwind into the carve. Holding a posture cannot sustain a yaw rate.
+  const target=-.68*stance.rearRail*s.handedness;
+  // Equal opposite shear forces at the planted soles, 85 cm apart.
+  // Assume mu=.6 and share lateral demand in proportion to foot load.
+  // The fractional shares are a pressure request, not measured forces.
+  const load=g*s.deckG;
+  const spare=Math.sqrt(Math.max(0,(.60*load)**2-(s.side||0)**2));
+  const limit=.85*Math.min(stance.front,stance.rear)*spare;
+  const d=limit/(J*deck*upper);
+  // Shear limits the active windup. Internal damping between torso and
+  // hips persists when there is no grip left to drive harder. Clipping
+  // the damping too would let a loaded rail spin the waist indefinitely.
+  const a=Math.max(-d,Math.min(d,100*(target-angle)))-20*rate;
+  const next=rate+a*dt;
+  // Midpoint velocity of the deck relative to the shared spin. Use it
+  // inside the contact solve, so the fins can oppose the rotation too.
+  const relative=upper*(rate+next)*.5;
+  s.twistRate=next;
+  s.airTwist=angle+relative*dt/upper;
+  s.armSweep=s.armSweepRate=0;
+  s.waistYaw=relative;
+  const shared=s.angular;
+  s.angular+=relative;
+  return {shared,relative,energy:.5*J*deck*upper*next*next};
+}
+export function endWindup(s,w){
+  // The applied impulse is already in s.angular. Undo only the internal
+  // velocity offset. The rider also works against the external torque
+  // through the relative angle. Account for that work once.
+  s.angular-=w.relative;
+  s.work.twist=w.energy-(s.twistEnergy||0)-inertia(s.board)*(s.angular-w.shared)*w.relative;
+  s.twistEnergy=w.energy;
 }

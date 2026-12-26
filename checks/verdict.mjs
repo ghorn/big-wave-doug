@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {endingBeat,verdictText} from '../verdict.js';
 
 assert.deepEqual(['bail','closeout','lip','impact','balance'].map(verdictText),
-  ['Bailed','Crushed','Crushed','Slammed','Wiped out']);
+  ['Bailed','Crushed','Crushed','Slammed','Wipeout']);
 for(const reduced of [false,true]){
   for(const contact of [0,1.5]){
     const beat=endingBeat(reduced);

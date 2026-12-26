@@ -1,7 +1,7 @@
 // Companion to outcomes.cjs. Keep the historical exact-timing assertion
 // there. Here sample several lines around it and require real coverage of
 // each physical outcome. The original launch and bail are also mandatory.
-const {site,runBrowser,manualClock,waitForTrace,browserErrors}=require('./browser.cjs');
+const {initialSetup,site,runBrowser,manualClock,waitForTrace,browserErrors}=require('./browser.cjs');
 const assert=require('node:assert/strict');
 runBrowser(async browser=>{
   const seen=new Set(),titles=new Set();
@@ -9,6 +9,8 @@ runBrowser(async browser=>{
     const page=await browser.newPage({viewport:{width:960,height:552}});
     const errors=browserErrors(page),key=page.keyboard;
     const tick=await manualClock(page,{maxTicks:24,leadMs:250});
+    // This fixed-tick path starts at the original Quick station.
+    await initialSetup(page,{spot:'wedge',gear:'surf',launch:'paddle'});
     await page.goto(site+'?trace&spot=wedge&surfer=Uncle%20Doug');
     await waitForTrace(page,40);
     await tick(48);await key.press('Enter');await key.down('ArrowUp');

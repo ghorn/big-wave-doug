@@ -1,5 +1,7 @@
 // Verify camera bearings against the wave and the rider's actual motion.
 // Run without a GPU. Reuse the rendered board position through the crest.
+// The launch/impact tape uses the original Quick station.
+import {setSetup} from '../conditions.js';
 import assert from 'node:assert/strict';
 import {PerspectiveCamera,Vector3,Group} from '../vendor/three.module.min.js';
 import {setBreak} from '../breaks.js';
@@ -10,6 +12,7 @@ import {locals} from '../lineup.js';
 import {assistedRail,softRail} from '../steering.js';
 
 setBreak(3);
+setSetup({gear:'surf',launch:'paddle',startOutside:false},true);
 const dt=1/120,stub={group:new Group(),update(){}};
 const camera=new PerspectiveCamera(65,1.8),direction=new Vector3();
 const follow=ridingCamera(camera),s=makeRide(false,locals[3]);

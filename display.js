@@ -124,7 +124,7 @@ export function poseRider(s,doug,stance){
   const flex=Math.min(.42,(s.replant||0)/.305)*s.stand;
   // Foil trim shifts pressure fore/aft. Vertical travel comes from the
   // same leg stroke that loads the board, including with the wing flagged.
-  const legExtension=s.foil&&s.stand?s.legExtension:0;
+  const legExtension=s.stand?(s.foil?s.legExtension:(s.surfHip||0)*s.stand):0;
   doug.update({t:s.t+(s.waveOffset||0),lean:s.lean,balance,airTuck:s.airTuck,brace:Math.max(brace,reach),trim,stance,legExtension,
     ...(s.tractionLimit!==undefined&&{footX:s.soleFore,footZ:s.soleLeft*s.handedness}),
     armSweep:(s.armSweep||0)*s.handedness*s.stand,

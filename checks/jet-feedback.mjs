@@ -1,3 +1,5 @@
+// The launch/impact tape uses the original Quick station.
+import {setSetup} from '../conditions.js';
 import assert from 'node:assert/strict';
 import {jetPatch,footprint,retireJet} from '../jet-feedback.js';
 import {breaks,setBreak} from '../breaks.js';
@@ -163,6 +165,7 @@ const oldTurn=process.argv.includes('--prior-turn');
 const frames=[];
 function ran(clear,enabled,grid){
   setBreak(breaks.find(b=>b.id==='wedge').index);
+  setSetup({gear:'surf',launch:'paddle',startOutside:false},true);
   const s=makeRide(false,locals[3]);
   s.jetFeedbackEnabled=enabled;
   if(grid)s.jetFeedbackGrid=grid;

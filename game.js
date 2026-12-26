@@ -1,3 +1,4 @@
+import {setSurfStance} from './surf-stance.js';
 /// <reference path="./globals.d.ts" />
 import {$,buttons,focusGame} from './dom.js';
 import {Vector3} from './vendor/three.module.min.js';
@@ -13,6 +14,7 @@ import {polarPanel} from './polar-panel.js';
 import {feedback} from './power.js';
 import {begin,end as finishTiming,nextFrame} from './native.js';
 import {cpuPhase,fpsMeter} from './fps-meter.js';
+import {makeThumbOptions} from './thumb-options.js';
 import {makeStanceTouch} from './stance-touch.js';
 import {makeStick,exchangeStickOwners,screenMode,multiTouchButtons} from './touch.js';
 import {makeGPS} from './gps.js';
@@ -81,21 +83,14 @@ glassButton.onclick=()=>{
   applyGlass();
 };
 const stanceTouch=makeStanceTouch();
-const splitButton=$('twoThumbs');
-let twoThumbs=readSetting('doug.twoThumbs')==='1';
-splitButton.setAttribute('aria-pressed',String(twoThumbs));
-splitButton.onclick=()=>{
-  clearInputs();
-  twoThumbs=!twoThumbs;
-  writeSetting('doug.twoThumbs',twoThumbs?'1':'0');
-  splitButton.setAttribute('aria-pressed',String(twoThumbs));
-  dirty=true;
-};
-const separatePitch=()=>twoThumbs&&touchControls.matches&&handOnWing();
+const thumbOptions=makeThumbOptions(()=>{clearInputs();dirty=true});
+const separatePitch=()=>!!thumbOptions.current&&touchControls.matches&&handOnWing();
+const separateSurf=()=>!!thumbOptions.current&&touchControls.matches&&!s.foil&&!fixedRider()&&s.wantStand&&!s.driver;
+const splitControls=()=>separatePitch()||separateSurf();
 const stickEnabled=()=>touchControls.matches&&!review.active&&mode==='play'&&!sheet.open&&!destinations.open;
 const wingPad=makeStick($('wingPad'),{
-  press,release,enabled:()=>separatePitch()&&stickEnabled(),
-  kick(){},pump(){if(!inputs.has('ArrowDown'))queuePump()}
+  press,release,enabled:()=>splitControls()&&stickEnabled(),
+  kick(){},pump(){if(handOnWing()&&!inputs.has('ArrowDown'))queuePump()}
 },true);
 const stick=makeStick($('stick'),{press,release,
   kick(){if(handOnWing()&&s.flagged)pendingKick=true},
@@ -103,6 +98,29 @@ const stick=makeStick($('stick'),{press,release,
   enabled:stickEnabled});
 // Moving the wing and actually changing feet are separate actions.
 // Switch pad roles at foot plant, rebasing held touches on their new pads.
+function thumbLabels(style,flagged){
+  const body=document.body;
+  if(style==='assist'||style==='sweep'||style==='lean')write('wingPull',flagged?'Grab ↓':'Sheet in ↓');
+  if((body.dataset.thumbs||'')===style)return;
+  body.dataset.thumbs=style;
+  body.toggleAttribute('data-balance',!!style);
+  if(!style)return;
+  const [front,rear,top,bottom,left,right]={
+    assist:['Board','Wing','↑ Ease','Sheet in ↓','Drive','Lift'],
+    sweep:['Balance','Wing','↑ Ease','Sheet in ↓','Tail','Nose'],
+    lean:['Board','Wing + lean','↑ Ease','Sheet in ↓','←','→'],
+    feet:['Front foot','Back foot','↑ Extend','Flex ↓','←','→'],
+    twist:['Board','Shoulders','↑ Extend','Tuck ↓','←','→']
+  }[style];
+  const pad=$('wingPad');
+  pad.setAttribute('aria-label',[rear,top,bottom,left,right].join(' '));
+  pad.querySelector('.thumbRole').textContent=rear;
+  $('stick').querySelector('.thumbRole').textContent=front;
+  pad.querySelector('span').textContent=top;
+  write('wingPull',s.wing&&flagged?'Grab ↓':bottom);
+  const arrows=pad.querySelectorAll('.thumbLean');
+  arrows[0].textContent=left;arrows[1].textContent=right;
+}
 function placeThumbs(dual){
   const body=document.body;
   const side=stanceTouch.update(dual,s,stick,wingPad);
@@ -326,6 +344,7 @@ const settled=()=>s.end==='late'||s.end==='land'||s.end==='rest';
 function set(m){
   verdict.clear();
   mode=m;document.body.dataset.mode=m;
+  thumbOptions.sync(s.wing,false);
   if(m!=='play')$('foilAltitude').hidden=true;
   polars.reset(m==='play'?s:null);
   // The arms can continue an airborne steering effort during release.
@@ -419,7 +438,7 @@ function show(type){
     kicked&&s.end!=='rest'?'You cleared the lip and landed out back. ':'';
   if(!info)$('summary').textContent=split+landing+(!end?(s.open?'Your ride is paused.':'The wave is paused.'):cause?.summary||'You’re clear of the wave.');
   $('guide').hidden=!info;
-  splitButton.hidden=type!=='pause'||!touchControls.matches||!s.wing||mode!=='play';
+  thumbOptions.sync(s.wing,type==='pause'&&touchControls.matches&&mode==='play'&&(s.wing||!s.foil&&!fixedRider()));
   $('polarToggle').hidden=$('flowOptions').hidden=type!=='pause';
   // Help has one way back. Pause and results already have explicit
   // Resume / Quit actions, so an extra close button would duplicate one.
@@ -670,9 +689,10 @@ function hud(){
   if(showLocal)labelFields();
   const paddle=s.stage==='paddle',free=s.stage==='ride';
   const up=s.wantStand,dual=separatePitch();
-  placeThumbs(dual&&mode==='play');
-  $('wingPad').hidden=!dual||mode!=='play';
-  if(dual)write('wingPull',s.flagged?'Grab ↓':'Sheet in ↓');
+  const two=mode==='play'&&(dual||separateSurf());
+  placeThumbs(two);
+  $('wingPad').hidden=!two;
+  thumbLabels(two?thumbOptions.current:'',s.flagged);
   for(const b of controls)b.classList.toggle('active',held(b.dataset.ride)||
     handOnWing()&&(b.id==='hard'&&stick.sheet>0||b.id==='pump'&&stick.sheet<0)||
     b.id==='left'&&stick.steer>0||b.id==='right'&&stick.steer<0);
@@ -681,8 +701,8 @@ function hud(){
   const touch=touchControls.matches;
   const boardTrim=touch&&!fixedRider()&&!s.wing;
   const paddling=paddle||s.stage==='prone'||s.stage==='down'||mode==='ready'&&!s.tow;
-  const upper=dual?'Lower':s.float||s.bodyboard?'Kick':s.body?'Swim':legPump?'Pump':sailing?'Ease':paddling?'Paddle':boardTrim?'Drive':'Forward';
-  const lower=dual?'Rise':s.float?'Brake':s.body?'Glide':sailing?(s.flagged?'Grab':'Sheet in'):legPump?'Back':boardTrim?'Dig':'Back';
+  const upper=dual?'Lower':separateSurf()?'Press':s.float||s.bodyboard?'Kick':s.body?'Swim':legPump?'Pump':sailing?'Ease':paddling?'Paddle':boardTrim?'Drive':'Forward';
+  const lower=dual?'Rise':separateSurf()?'Lighten':s.float?'Brake':s.body?'Glide':sailing?(s.flagged?'Grab':'Sheet in'):legPump?'Back':boardTrim?'Dig':'Back';
   const aft=$('hard'),fore=$('pump');
   aft.classList.toggle('playing',!sailing);
   write('action',upper);
@@ -862,11 +882,19 @@ function frame(now){
         const loose=handOnWing()&&s.flagged;
         const trim=touchControls.matches&&handOnWing()&&!inputs.has('ArrowUp')&&!inputs.has('KeyW')&&!inputs.has('ArrowDown');
         const dual=separatePitch(),axis=dual?wingPad.sheet:stick.sheet;
+        if(separateSurf()&&!keys&&!inputs.has('ArrowUp')&&!inputs.has('KeyW')&&!inputs.has('ArrowDown'))
+          setSurfStance(s,stick.steer,-stick.sheet,wingPad.steer,-wingPad.sheet,thumbOptions.current==='twist');
+        else if(s.surfStance)setSurfStance(s,null);
         const power=trim?(loose?pendingKick:axis<0&&-axis):pendingKick||held('forward');
         const back=trim?axis>0&&axis:pendingBrake||held('back');
         // Front thumb down loads the tail. The rear thumb keeps the
         // original hand-pump and regrip edges. Keyboard remains independent.
-        if(s.wing)s.pitchStick=dual?-stick.sheet:undefined;
+        if(s.wing){
+          s.pitchStick=dual?-stick.sheet:undefined;
+          s.cantStick=dual&&thumbOptions.current==='assist'?wingPad.lean:undefined;
+          s.sweepStick=dual&&thumbOptions.current==='sweep'?wingPad.lean:undefined;
+          s.bodyStick=dual&&thumbOptions.current==='lean'?-wingPad.lean*s.handedness:undefined;
+        }
         pendingKick=pendingBrake=false;
         if(held('stance'))stanceTicks++;
         s.bailHold=stanceTicks/holdTicks;

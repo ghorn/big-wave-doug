@@ -22,8 +22,9 @@ export function captureCause(s){
     return event('airborne',gap,paddle?paddleGap:rideGap,'m');
   }
   // Projected center of mass beyond the available stance.
-  return event('balance',balanceHeight*s.rollError,waterline(s.board,sink).radius,'m',
-    {sink,wet,freeboard,foam,inverted:s.inverted});
+  const overhang=s.leanMode&&s.deckG>0&&!s.footGap?Math.abs(s.leanError):0;
+  return event('balance',balanceHeight*s.rollError+overhang,waterline(s.board,sink).radius,'m',
+    {sink,wet,freeboard,foam,inverted:s.inverted,...(overhang?{overhang}:{})});
 }
 
 const mph=v=>(v*2.23694).toFixed(1)+' mph';
@@ -105,6 +106,9 @@ export function explain(s){
       'The board lifted too far off the water. Turn back down the face before you reach the lip.');
   }
   const metric=cm(c.sink)+' draft · '+mph(c.wet)+' through water';
+  if(end==='balance'&&c.overhang>c.limit/2){
+    return result('Lost balance',metric,'Your body moved too far across the board. Lean with the turn and ease back to center as you straighten out.');
+  }
   if(end==='caught'){
     return result('Lost balance',metric,'Your weight shifted past the rail in the whitewater. Drop for speed and trim forward to stay ahead of the break.');
   }

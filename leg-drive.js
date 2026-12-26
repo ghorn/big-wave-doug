@@ -33,12 +33,17 @@ export function legDrive(s,dt,power,back){
     s.legFlow=ratio+((s.legFlow??ratio)-ratio)*exp(-5*dt);
   }
   const gain=1/(1+((s.legFlow||0)/(wing?1.36:2.5))**6);
-  const command=wing?s.handPull:s.footPress||0;
+  // With independent thumbs the front leg sets the pumping phase. A
+  // downstroke extends, releasing or pushing forward retracts. Driving
+  // both handles and the knees does not grant a second copy of a pump.
+  const manual=wing&&(s.bodyStick!==undefined||s.sweepStick!==undefined);
+  const extension=manual?(planted?-(s.pitchStick??0):s.legBias??0):s.handPull;
+  const command=wing?extension:s.footPress||0;
   // Adapt to steady trim BEFORE scaling by speed, so crossing stall
   // while holding a key cannot manufacture a new stroke.
-  const old=!ready||s.legWing!==undefined&&s.legWing!==wing?command:s.legBias??0;
+  const old=!ready||s.manualPump!==undefined&&s.manualPump!==manual||s.legWing!==undefined&&s.legWing!==wing?command:s.legBias??0;
   const drive=(command-old)*gain;
-  s.legWing=wing;
+  s.manualPump=manual;s.legWing=wing;
   s.legBias=command+(old-command)*exp(-3*dt);
 
   // Tuned joint travel, rates and effort, in metres and seconds.

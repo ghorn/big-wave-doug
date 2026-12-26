@@ -13,6 +13,8 @@ runBrowser(async browser=>{
   await waitForTrace(page,25,20000);await tick(48);
   await hit('#openSetup');await hit('[data-menu=launch]');
   assert(!await page.isChecked('#waveSets'));
+  assert(await page.isChecked('#startOutside'));
+  await hit('#startQuick'); // original second-wave timing
   await hit('#waveSets');assert(await page.isChecked('#waveSets'));
   await shoot('setup');await hit('#setupBack');await hit('#confirmBreak');await tick(24);
   await hit('#start');

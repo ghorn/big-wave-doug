@@ -24,6 +24,7 @@ export type Ocean = {
   foam_ptr(): number;
   foam_step(dest: number, n: number, f: number, developed: number, offset: number, dx: number, dt: number, init: boolean, nx: number, left_a: number, left_b: number, t: number): void;
   foil_aero(angle: number, wind: number, kg: number, stand: number, flagged: boolean, rate: number, sheet: number, side: number, grip: number, grip_x: number, grip_side: number, grip_up: number, leg_rate: number, yaw: number, fore: number, lateral: number): void;
+  foil_aero_control(angle: number, wind: number, kg: number, stand: number, flagged: boolean, rate: number, sheet: number, side: number, grip: number, grip_x: number, grip_side: number, grip_up: number, leg_rate: number, yaw: number, fore: number, lateral: number, wing_area: number, shift: number, slide: number, cant: number): void;
   foil_aero_custom(angle: number, wind: number, kg: number, stand: number, flagged: boolean, rate: number, sheet: number, side: number, grip: number, grip_x: number, grip_side: number, grip_up: number, leg_rate: number, yaw: number, fore: number, lateral: number, wing_area: number): void;
   foil_air_rate(tip: number, forward: number, air: number): number;
   foil_air_step(tip: number, forward: number, air: number, dt: number): number;

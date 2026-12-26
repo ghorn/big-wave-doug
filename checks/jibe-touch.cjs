@@ -48,8 +48,8 @@ async function check(browser){
  const watch=()=>page.evaluate(()=>{
    const row=window.dougTrace.at(-1);
    if(!row)return null;
-   const {t,hand,footSide,wingSide,pitchStick,back,power,steer,turn,speed,end,wing}=row;
-   return {t,hand,footSide,wingSide,pitchStick,back,power,steer,turn,speed,end,wing,
+   const {t,hand,footSide,wingSide,pitchStick,cantStick,cant,back,power,steer,turn,speed,end,wing}=row;
+   return {t,hand,footSide,wingSide,pitchStick,cantStick,cant,back,power,steer,turn,speed,end,wing,
      assigned:document.body.dataset.boardThumb,
      mode:document.body.dataset.mode,pending:document.body.hasAttribute('data-board-thumb-pending'),
      active:['stick','wingPad'].map(id=>document.getElementById(id).classList.contains('tracking'))};
@@ -142,12 +142,13 @@ async function check(browser){
  assert(inputs.pitchStick>.15,'front physical thumb controls deck pitch after return');
  assert(inputs.back<back.back,'rear physical thumb eases sheet after return');
  const wingGripX=await page.locator('#wingPad .stickGrip').evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).m41);
- near(wingGripX,0,'assisted sheeting ignores horizontal wobble');
+ assert(wingGripX>3&&inputs.cantStick>.25&&inputs.cant>0,'rear X tips the rig toward lift after the second exchange');
  await touch('touchEnd');
  const released=await advance(2);
  assert.deepEqual(released.active,[false,false]);
  assert(released.back===false||released.back===0);
  assert.equal(released.steer,0);
+ near(released.cantStick,0,'released wing cant');
  near(released.pitchStick,0,'released board pitch');
  const captures=await page.evaluate(()=>window.jibeTouchEvents);
  const downs=captures.filter(r=>r.name==='pointerdown');
