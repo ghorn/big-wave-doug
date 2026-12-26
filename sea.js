@@ -737,7 +737,7 @@ export function makeSea(scene,land,renderer=null){
     sprayState(s);
     const layers=waterState?.mesh;
     const count=wasm.sea_build(time,s.developed,Boolean(spillFraction),region.meshPtr,region.offset,
-      layers?.a||0,layers?.b||0,layers?.leftA||0,layers?.leftB||0,layers?.nx||0,layers?.f||0,s.series||0,s.nextInterval||0,waveSpeed(),s.previousInterval||0,!!layers?.detached);
+      layers?.a||0,layers?.b||0,layers?.leftA||0,layers?.leftB||0,layers?.nx||0,layers?.f||0,s.series||0,s.nextInterval||0,waveSpeed(),s.previousInterval||0,!!layers?.detached,s.rearSpacing||0);
     columns.needsUpdate=true;
     for(const attribute of buffers)attribute.needsUpdate=true;
     end('water.mesh',start);

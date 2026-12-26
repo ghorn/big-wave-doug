@@ -110,7 +110,8 @@ export function jetLoad(s,t,p,v,n,dt,boardSupported,f=null,turn=s.turn,angular=s
     ?(detached=mayStrike?beginStrike(s,wave,p.x,p.y,z0):null):detached;
   const detachedCells=mayStrike?new Map():null;
   const detachedTaps=mayStrike?[]:null;
-  let rate=0,ax=0,ay=0,az=0,px=0,py=0,pz=0,wet=0,loss=0,body=0;
+  let rate=0,ax=0,ay=0,az=0,px=0,py=0,pz=0,wet=0,loss=0;
+  let mx=0,my=0,mz=0;
   // A detached parcel is a distinct material owner. Experiment on a
   // free board probe only where the existing attached sample is empty.
   function detachedPatch(x,y,z,radius,area,nose,arm,offsetY,offsetZ){
@@ -212,7 +213,13 @@ export function jetLoad(s,t,p,v,n,dt,boardSupported,f=null,turn=s.turn,angular=s
     if(lever){
       torque+=m*(lever.x*load.x+lever.y*load.y+lever.z*load.z);
       rotary+=m*lever.lengthSq()/I;
-    }else body+=m;
+    }else{
+      // Moment of direct rider pressure about the board reference point,
+      // for the two-foot inverse load estimate.
+      mx+=m*(offsetY*load.z-offsetZ*load.y);
+      my+=m*(offsetZ*load.x-x*load.z);
+      mz+=m*(x*load.y-offsetY*load.x);
+    }
     ax+=m*load.x;ay+=m*load.y;az+=m*load.z;
     px+=m*x;py+=m*offsetY;pz+=m*offsetZ;
     loss+=m*(load.x**2+load.y**2+load.z**2);
@@ -223,6 +230,9 @@ export function jetLoad(s,t,p,v,n,dt,boardSupported,f=null,turn=s.turn,angular=s
   patch(feet+scale*(.26+1.13*stand),.14*scale,.055*scale**2);
   patch(feet+scale*(.18+.77*stand),.23*scale,.20*scale**2);
   patch(feet+scale*(.12+.34*stand),.19*scale,.14*scale**2);
+  // Body and board can see different relative currents, even of
+  // opposite signs. Keep the vector sum before adding any deck loads.
+  const riderX=ax,riderY=ay,riderZ=az;
   // Pressure under the deck belongs to the hull solver on the upper
   // chart. Never apply a second load for that same supported contact.
   if(!s.body&&!boardSupported){
@@ -249,7 +259,10 @@ export function jetLoad(s,t,p,v,n,dt,boardSupported,f=null,turn=s.turn,angular=s
   if(feedback)feedback.gain=k*kg*dt;
   const detachedLoad=detachedTaps?.length?{t,gain:k*kg*dt,cells:detachedCells,taps:detachedTaps}:null;
   return {...feedback&&{feedback},...detachedLoad&&{detachedLoad},moment:k*torque,speed:Math.sqrt(loss/rate),force:new Vector3(ax*k,ay*k,az*k),point:new Vector3(px,py,pz).multiplyScalar(1/rate),
-    wet,rate,loss:k*loss,body:body/rate};
+    // Same impulse limiter and combined mass as force. bodyMoment
+    // is also per combined mass and only used for load diagnostics.
+    wet,rate,loss:k*loss,bodyForce:new Vector3(riderX*k,riderY*k,riderZ*k),
+    bodyMoment:new Vector3(mx*k,my*k,mz*k)};
 }
 export function recordJet(s,load,avg,dt,avgYaw=0){
   if(!load)return;

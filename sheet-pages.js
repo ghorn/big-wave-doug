@@ -60,7 +60,8 @@ function controls(touch){
   const right=site.hand<0;
   $('summary').textContent=summary(site,gear,launch);
   $('thumbHelp').hidden=!touch;
-  $('thumbHelp').textContent=fixed?'Use the right stick. Slide sideways to steer.':'Steer on the right. Tap or hold on the left.';
+  const split=wing&&touch&&$('twoThumbs').getAttribute('aria-pressed')==='true';
+  $('thumbHelp').textContent=split?'Left sheets. Right steers. Push to lower, pull to rise.':fixed?'Use the right stick. Slide sideways to steer.':'Steer on the right. Tap or hold on the left.';
   $('bodyHelp').hidden=gear!=='body';
   $('boogieHelp').hidden=gear!=='boogie';
   $('floatHelp').hidden=gear!=='float';
@@ -75,7 +76,7 @@ function controls(touch){
   $('sheetKey').textContent=touch?'Sheet in':'↓';
   $('easeKey').textContent=touch?'Ease':'↑';
   $('flagKey').textContent=touch?'Flag':'Space';
-  $('flagHint').textContent='Flag or grab. While flagged, ↑ pumps legs.';
+  $('flagHint').textContent=split?'Flag or grab. Full ↑ on right pumps legs when flagged.':'Flag or grab. While flagged, ↑ pumps legs.';
   $('draftHint').hidden=$('splitHint').hidden=fixed||!!site.open;
   $('stanceInfo').parentElement.hidden=$('railHint').hidden=$('guideStance').parentElement.hidden=fixed;
   $('stanceInfo').textContent=stance(site,wing);

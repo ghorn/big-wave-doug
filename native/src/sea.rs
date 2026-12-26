@@ -994,6 +994,7 @@ impl Mesh {
         count: &mut usize,
         x: f64,
         pair: Option<&Train>,
+        cuts: Option<&mut RearPair>,
     ) {
         let (mut r, age) = crate::shape::section(x, false);
         if let Some(bounds) = water.limits {
@@ -1169,7 +1170,7 @@ impl Mesh {
                 (r.broken * smooth((a + 1.62) / 1.48)) as f32,
             ];
         }
-        self.crest(i, &r, tip, time, developed, rim, clear, remaining, water, returns, pair);
+        self.crest(i, &r, tip, time, developed, rim, clear, remaining, water, returns, pair, cuts);
     }
 
     // Close the finite-thickness jet around a rounded nose and return down
@@ -1187,6 +1188,7 @@ impl Mesh {
         water: &Water,
         returns: &[f64; EXTRA],
         pair: Option<&Train>,
+        cuts: Option<&mut RearPair>,
     ) {
         let mut k = i + LAST * WIDTH;
         for j in 1..=EXTRA {
@@ -1338,6 +1340,8 @@ impl Mesh {
         let rear = crate::shape::section(r.x, true).0;
         let age = t - 1.;
         let next=pair.map(|w| (w.after.section(r.x,true).0,w.after.t-1.,w.spacing));
+        let align = cuts.is_some();
+        let pair = cuts.and_then(|c| c.sample(r));
         for j in 1..=BACK {
             let l = if let Some((_,_,spacing)) = next {
                 // Same nine z coordinates as the following front. Stretch
@@ -1362,20 +1366,30 @@ impl Mesh {
                 carrier+=rise;
             }
             let blend = smooth(l / (3.4 + 1.6 * r.shelf));
-            let y = mix(last_y, surface, blend);
             // Differentiate the carrier at the Z where it was sampled.
-            // Using last_z - l here extrudes the irregular, wind-blown
-            // rim across the whole back as long stripes in the reflection.
-            self.shoulder_yz[(j - 1) * WIDTH + i] = [
-                mix(last_y, carrier, blend) as f32,
-                mix(last_z - l, r.rz + r.shift + z, blend) as f32,
-            ];
+            // Otherwise an irregular jet rim extrudes across the whole back.
+            let mut y = mix(last_y, surface, blend);
+            let mut y_base = mix(last_y, carrier, blend);
+            let mut z_base = mix(last_z - l, r.rz + r.shift + z, blend);
+            if let Some((left, right, f, fade)) = pair {
+                if j <= CONTACT_ROWS {
+                    // Retain the shell seam and match the swimmer’s cuts
+                    // fully from the third row back.
+                    let w = fade * smooth(j as f64 / 3.);
+                    let at = |d: usize| mix(left[j - 1][d], right[j - 1][d], f);
+                    y = mix(y, at(0), w);
+                    z_base = mix(z_base, at(1), w);
+                    y_base = mix(y_base, at(2), w);
+                }
+            }
+            self.shoulder_yz[(j - 1) * WIDTH + i] = [y_base as f32, z_base as f32];
             k += WIDTH;
+            let position_z = if align { z_base } else { last_z - l };
             self.vertex(
                 k,
                 r,
                 y,
-                last_z - l,
+                position_z,
                 r.edge + b + l / 8.,
                 distance + l,
                 r.breaking,
@@ -1386,7 +1400,8 @@ impl Mesh {
             // Negative labels give metres behind the root. The rear
             // shoulder has no flight time or jet velocity.
             // Supply its exact wave-frame Z for the per-pixel chop gradient.
-            self.jet[k] = [-l as f32, z as f32];
+            let label_z = if align { position_z - r.rz - r.shift } else { z };
+            self.jet[k] = [-l as f32, label_z as f32];
         }
     }
 
@@ -1466,6 +1481,86 @@ struct Train {
     previous_spacing: f64,
 }
 
+// Reconstruct the same beach-fixed rear cuts as wash.js. The visible
+// triangular sheet interpolates between columns. A falling rider samples
+// between fixed cuts, so evaluating the short chop directly at each
+// display vertex can otherwise put air above a submerged face.
+const CONTACT_ROWS: usize = 24;
+type RearCut = [[f64; 3]; CONTACT_ROWS];
+
+#[no_mangle]
+pub extern "C" fn rear_rows() -> usize {
+    CONTACT_ROWS
+}
+
+#[no_mangle]
+pub extern "C" fn rear_station(j: f64) -> f64 {
+    j + j * j * 0.10
+}
+
+// Keep monotone spacing and the same distant horizon beyond the cut.
+fn release_station(j: usize) -> f64 {
+    if j <= CONTACT_ROWS {
+        return rear_station(j as f64);
+    }
+    let step = (j - CONTACT_ROWS) as f64;
+    let n = (BACK - CONTACT_ROWS) as f64;
+    let inner = rear_station(CONTACT_ROWS as f64);
+    let slope = 1. + 0.20 * CONTACT_ROWS as f64;
+    inner + slope * step + (393. - inner - slope * n) * (step / n) * (step / n)
+}
+
+fn shore_cut(world_x: f64) -> RearCut {
+    let frame = crate::shape::render_frame();
+    let x = world_x - frame.travel;
+    let r = frame.section(x, false).0;
+    let filtered = frame.section(x, true).0;
+    let crest = -r.run(PI, sin(PI), -1.);
+    let root = 2. * r.h + r.root_height(PI) + r.crown(frame.t);
+    core::array::from_fn(|i| {
+        let l = rear_station((i + 1) as f64);
+        let z = crest - l;
+        let (y, _, base) = filtered.shoulder_detail(z, frame.t - 1.);
+        let w = smooth(l / (3.4 + 1.6 * r.shelf));
+        [mix(root, y, w), r.rz + r.shift + z, mix(root, base, w)]
+    })
+}
+
+
+// At most two adjacent beach stations are live while the display sweeps X.
+struct RearPair {
+    spacing: f64,
+    index: i32,
+    left: RearCut,
+    right: RearCut,
+}
+
+impl RearPair {
+    fn new(spacing: f64) -> Self {
+        Self { spacing, index: i32::MIN, left: [[0.; 3]; CONTACT_ROWS], right: [[0.; 3]; CONTACT_ROWS] }
+    }
+
+    fn sample(&mut self, r: &Column) -> Option<(&RearCut, &RearCut, f64, f64)> {
+        // Leave distant water continuous and blend across a few metres
+        // outside the part of the mesh used to show the swimmer.
+        if r.x.abs() >= 9. { return None; }
+        let grid = r.u / self.spacing;
+        let index = crate::floor(grid) as i32;
+        if index != self.index {
+            self.left = if index == self.index + 1 {
+                self.right
+            } else {
+                shore_cut(index as f64 * self.spacing)
+            };
+            self.right = shore_cut((index + 1) as f64 * self.spacing);
+            self.index = index;
+        }
+        let f = grid - index as f64;
+        let fade = smooth((9. - r.x.abs()) / 5.);
+        Some((&self.left, &self.right, f, fade))
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn sea_build(
     t: f64,
@@ -1484,6 +1579,7 @@ pub unsafe extern "C" fn sea_build(
     speed: f64,
     previous: f64,
     detached: bool,
+    cut_spacing: f64,
 ) -> usize {
     let pair=(series>0 && !spill && period>0. && speed>0.).then(||{
         let wave=crate::shape::render_frame();
@@ -1495,6 +1591,7 @@ pub unsafe extern "C" fn sea_build(
             spacing:period*speed,
         }
     });
+    let release_rear = !spill && pair.is_none() && cut_spacing > 0. && cut_spacing.is_finite();
     let grids = Grids {
         detached,
         foam,
@@ -1525,6 +1622,8 @@ pub unsafe extern "C" fn sea_build(
         let v = (i + 1) as f64 / rows as f64;
         *distance = if spill {
             37. * v + 86. * v * v + 285. * pow(v, 9.)
+        } else if release_rear {
+            release_station(i + 1)
         } else {
             if pair.is_some(){
                 9.*v + 98.*v*v + 286.*pow(v,28.)
@@ -1547,6 +1646,7 @@ pub unsafe extern "C" fn sea_build(
         [theta, sin(theta), cos(theta)]
     });
     let sampling = Sampling::new(spill);
+    let mut cuts = release_rear.then(|| RearPair::new(cut_spacing));
     for i in 0..WIDTH {
         mesh.column(
             i,
@@ -1560,6 +1660,7 @@ pub unsafe extern "C" fn sea_build(
             &mut count,
             sampling.at(i),
             pair.as_ref(),
+            cuts.as_mut(),
         );
     }
     mesh.normals(series>1 && pair.is_some());

@@ -44,6 +44,6 @@ export function deckContact(s,w,across,dt){
   const x=-Math.sin(pitch),y=Math.sin(bank)*Math.cos(pitch),z=Math.cos(bank)*Math.cos(pitch);
   const dot=v=>z*f.n.dot(v)+y*across.dot(v)+(x?x*e.nose.dot(v):0);
   const up=z*f.n.y+y*across.y+(x?x*e.nose.y:0);
-  const onBody=(w.air?dot(w.air.load):0)+(e?dot(e.wing)+dot(e.towForce):0)+(w.jet?w.jet.body*dot(w.jet.force):0);
+  const onBody=(w.air?dot(w.air.load):0)+(e?dot(e.wing)+dot(e.towForce):0)+(w.jet?dot(w.jet.bodyForce):0);
   stepContact(s,dt,dot(force)+g*up,onBody,q.t+(s.lead||0)+dt*.5);
 }

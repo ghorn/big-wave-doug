@@ -24,9 +24,11 @@ async function controls(browser,touch,viewport){
   const before=await tick(1);
   await click('pause');await tick(12);
   assert(await page.isVisible('#flowOptions'));
+  assert.equal(await page.isVisible('#twoThumbs'),touch,'two-thumb mode is touch-only');
   assert.deepEqual(await page.evaluate(()=>{
     const bad=[];
     for(const el of document.querySelectorAll('#flowOptions button,#flowOptions select,#continue')){
+      if(el.id==='twoThumbs'&&el.hidden)continue;
       const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
       if(!el.contains(hit)||r.top<0||r.left<0||r.right>innerWidth+.5||r.bottom>innerHeight+.5)bad.push(el.id);
     }

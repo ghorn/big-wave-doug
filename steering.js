@@ -13,11 +13,11 @@ const interval=1/12,margin=.20,steps=Math.round(.6*simulationHz);
 // change of rig, posture, input or trajectory invalidates that prediction.
 const predictions=new WeakMap();
 const snapshot=s=>({time:s.elapsed,x:s.position.x,y:s.position.y,z:s.position.z,
-  yaw:s.turn,load:s.load,rope:!!s.rope,stand:s.wantStand,flag:s.flagged,pull:s.pullTime,
+  pitchStick:s.pitchStick,trimBias:s.trimBias,yaw:s.turn,load:s.load,rope:!!s.rope,stand:s.wantStand,flag:s.flagged,pull:s.pullTime,
   peak:s.peakDemand*s.stand/g,jetFeedback:s.jetFeedback,detachedState:s.detachedState,series:s.series});
 function matches(p,s){
   return p.time===s.elapsed&&p.x===s.position.x&&p.y===s.position.y&&p.z===s.position.z&&
-    p.yaw===s.turn&&p.load===s.load&&p.rope===!!s.rope&&p.stand===s.wantStand&&
+    p.pitchStick===s.pitchStick&&p.trimBias===s.trimBias&&p.yaw===s.turn&&p.load===s.load&&p.rope===!!s.rope&&p.stand===s.wantStand&&
     p.flag===s.flagged&&p.pull===s.pullTime&&p.jetFeedback===s.jetFeedback&&p.detachedState===s.detachedState&&p.series===s.series;
 }
 function copyRide(s){
@@ -50,8 +50,9 @@ export function assistedRail(s,command,forward,back=false){
     s.assist=1;s.request=0;s.forecastG=s.coastG=null;
     return command;
   }
-  const changed=command!==s.request||back!==s.lastBack||forward!==s.lastForward||
+  const changed=s.pitchStick!==s.lastPitchStick||command!==s.request||back!==s.lastBack||forward!==s.lastForward||
     s.flagged!==s.lastFlag||!!s.rope!==s.lastRope;
+  s.lastPitchStick=s.pitchStick;
   s.lastFlag=s.flagged;s.lastRope=!!s.rope;
   s.lastBack=back;s.lastForward=forward;
   if(!(command*s.request>0)){

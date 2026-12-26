@@ -1,3 +1,4 @@
+import {cpuPhase} from './fps-meter.js';
 import {contactSpray} from './entry-splash.js';
 import {bankAngle} from './contact.js';
 import {breeze} from './breeze.js';
@@ -194,8 +195,10 @@ export function display(canvas) {
   select(3);
   const light=sceneLight(scene),flock=makeFlock(bayGroup);
   const reef=makeReef(T);
-  function ocean(s,p,hull=null) {
+  function ocean(s,p,hull=null,cpu) {
+    cpu?.enter(cpuPhase.spray);
     impactSpray(hull||s.body&&!s.end?s:null);
+    cpu?.enter(cpuPhase.other);
     light(s);
     // Once the board separates during a wipeout it has no shared draft.
     const {submerged}=doug.rig, depth=s.sink||0;
@@ -204,20 +207,25 @@ export function display(canvas) {
     windTracers(s,p,hull);
     bayGroup.visible=s.open;surfGroup.visible=!s.open;
     if(s.open){
+      cpu?.enter(cpuPhase.water);
       bay??=offshore(bayGroup);
       const start=begin();
       bay.update(s,p);
       end('water.open',start);
+      cpu?.enter(cpuPhase.other);
       flock.update(s);
       if(!hull){gear.hide(s);updateFlow(s,p)}
       return;
     }
+    cpu?.enter(cpuPhase.water);
     const waves=begin();
     sea.update(s,p,s.body?null:hull);
     end('water.break',waves);
+    cpu?.enter(cpuPhase.spray);
     const sprayStart=begin();
     spray.update(s,canvas.height,canvas.width);
     end('spray.update',sprayStart);
+    cpu?.enter(cpuPhase.other);
     birds(s);
     if(!hull){gear.hide(s);lineup(s,p,camera,canvas.height);adjacent?.(s,p,camera);updateFlow(s,p)}
   }
@@ -225,16 +233,20 @@ export function display(canvas) {
   const deck=new T.Vector3();
   const clear=clearSight(camera,wasm.sea_boom);
   const follow=ridingCamera(camera,sea.waterAt);
-  function draw(s,mode,dt,title=null) {
+  function draw(s,mode,dt,title=null,cpu) {
     // Convert the wave-local view to shore coordinates once. This
     // also covers spray, the loose board and the underwater camera.
     const direction=s.handedness<0?'scaleX(-1)':'';
     if(canvas.style.transform!==direction)canvas.style.transform=direction;
     if(doug.group.parent!==scene)scene.add(doug.group);
-    if(!s.open)sea.prepare(s);
+    if(!s.open){
+      cpu?.enter(cpuPhase.water);
+      sea.prepare(s);
+      cpu?.enter(cpuPhase.other);
+    }
     const stance=gear.prepare(s);
     const p=poseRider(s,doug,stance);
-    ocean(s,p,doug.rig.hull);
+    ocean(s,p,doug.rig.hull,cpu);
     gear.update(s,doug,stance);
     if(title)title.frame(camera,s,mode,dt,doug,stance?.side);
     else{
@@ -250,7 +262,9 @@ export function display(canvas) {
     if(!s.open)lineup(s,p,camera,canvas.height);
     adjacent?.(s,p,camera);
     updateFlow(s,p);
+    cpu?.enter(cpuPhase.water);
     transmit(camera,doug.rig,s);
+    cpu?.enter(cpuPhase.other);
     const submit=begin();
     renderer.render(scene,camera);
     end('three.submit',submit);

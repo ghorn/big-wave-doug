@@ -12,7 +12,7 @@ export function sheetAxis(y){
   const pressure=smooth(travel);
   return Math.sign(y)*Math.round(64*pressure)/64;
 }
-export function makeStick(pad, {press,release,enabled,pump,kick}){
+export function makeStick(pad, {press,release,enabled,pump,kick},sheetOnly=false){
   const knob=pad.querySelector('.stickGrip');
   let owner=null, box, steer=0, fore=0, sheet=0, pumped=false, pushed=false;
   function vertical(next){
@@ -23,8 +23,8 @@ export function makeStick(pad, {press,release,enabled,pump,kick}){
   }
   function move(e){
     if(e.pointerId!==owner)return;
-    const radius=box.width/2;
-    const dx=(e.clientX-box.left-radius)/radius,dy=(e.clientY-box.top-radius)/radius;
+    const radius=box.height/2;
+    const dx=sheetOnly?0:(e.clientX-box.left-radius)/radius,dy=(e.clientY-box.top-radius)/radius;
     const norm=Math.max(1,Math.hypot(dx,dy));
     const x=dx/norm,y=dy/norm;
     // Forgive sideways wobble while paddling. A diagonal can still reach
@@ -43,8 +43,8 @@ export function makeStick(pad, {press,release,enabled,pump,kick}){
     // Digital paddling and fore/aft weight transfer keep their hysteresis.
     const upThreshold=fore===1 ? .23 : .38;
     const downThreshold=fore===-1 ? .23 : .38;
-    vertical(y < -upThreshold ? 1 : y > downThreshold ? -1 : 0);
-    knob.style.transform='translate('+x*85+'%,'+y*85+'%)';
+    if(!sheetOnly)vertical(y < -upThreshold ? 1 : y > downThreshold ? -1 : 0);
+    knob.style.transform=sheetOnly?'translateY('+y*box.height*.31+'px)':'translate('+x*85+'%,'+y*85+'%)';
   }
   function clear(){
     if(owner===null)return;

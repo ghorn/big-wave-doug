@@ -11,7 +11,7 @@ import {lbf} from './force-sample.js';
 import {polarPanel} from './polar-panel.js';
 import {feedback} from './power.js';
 import {begin,end as finishTiming,nextFrame} from './native.js';
-import {fpsMeter} from './fps-meter.js';
+import {cpuPhase,fpsMeter} from './fps-meter.js';
 import {makeStick,screenMode,multiTouchButtons} from './touch.js';
 import {makeGPS} from './gps.js';
 import {knot,getSetup,recordSuffix,fixedLaunch} from './conditions.js';
@@ -58,13 +58,29 @@ const gps=makeGPS(),inputs=new Map();
 let stanceTaps=0,stanceTicks=0,pendingKick=false,pendingBrake=false;
 const touchControls=matchMedia('(pointer: coarse)');
 const handOnWing=()=>s.wing&&s.wantStand&&!s.driver;
+const splitButton=$('twoThumbs');
+let twoThumbs=readSetting('doug.twoThumbs')==='1';
+splitButton.setAttribute('aria-pressed',String(twoThumbs));
+splitButton.onclick=()=>{
+  clearInputs();
+  twoThumbs=!twoThumbs;
+  writeSetting('doug.twoThumbs',twoThumbs?'1':'0');
+  splitButton.setAttribute('aria-pressed',String(twoThumbs));
+  dirty=true;
+};
+const separatePitch=()=>twoThumbs&&touchControls.matches&&handOnWing();
+const stickEnabled=()=>touchControls.matches&&!review.active&&mode==='play'&&!sheet.open&&!destinations.open;
+const wingPad=makeStick($('wingPad'),{
+  press,release,enabled:()=>separatePitch()&&stickEnabled(),
+  kick(){},pump(){if(!inputs.has('ArrowDown'))queuePump()}
+},true);
 const stick=makeStick($('stick'),{press,release,
   kick(){if(handOnWing()&&s.flagged)pendingKick=true},
-  pump(){if(handOnWing()&&!inputs.has('ArrowDown'))queuePump()},
-  enabled:()=>touchControls.matches&&!review.active&&mode==='play'&&!sheet.open&&!destinations.open});
+  pump(){if(!separatePitch()&&handOnWing()&&!inputs.has('ArrowDown'))queuePump()},
+  enabled:stickEnabled});
 function clearInputs(){
   title.cancel();
-  stick.clear();
+  stick.clear();wingPad.clear();
   inputs.clear();pendingKick=pendingBrake=false;stanceTaps=stanceTicks=0;
   s.bailHold=0;s.pullTime=0;s.grabPump=0;
 }
@@ -163,7 +179,7 @@ let fall,dialog='',returnTo='',notice=0,dirty=true;
 // A diagnostic view only. Keep it for the session, without saving it as
 // a ride preference or touching the simulation clock when paused.
 const polars=polarPanel($('forcePolars'),$('polarToggle'),link.searchParams);
-const fps=fpsMeter($('fpsMeter'),$('fpsToggle'),link.searchParams);
+const fps=fpsMeter($('fpsMeter'),$('fpsToggle'),link.searchParams,view.renderer);
 const fields=[
   {id:'flow',name:'Water',key:'KeyV',render:view.setFlowVisible},
   {id:'wind',name:'Wind',key:'KeyN',render:view.setWindVisible},
@@ -345,6 +361,7 @@ function show(type){
     kicked&&s.end!=='rest'?'You cleared the lip and landed out back. ':'';
   if(!info)$('summary').textContent=split+landing+(!end?(s.open?'Your ride is paused.':'The wave is paused.'):cause?.summary||'You’re clear of the wave.');
   $('guide').hidden=!info;
+  splitButton.hidden=type!=='pause'||!touchControls.matches||!s.wing||mode!=='play';
   $('polarToggle').hidden=$('flowOptions').hidden=type!=='pause';
   // Help has one way back. Pause and results already have explicit
   // Resume / Quit actions, so an extra close button would duplicate one.
@@ -585,7 +602,10 @@ function ridePhase(s,flying,airborne){
 function hud(){
   if(showLocal)labelFields();
   const paddle=s.stage==='paddle',free=s.stage==='ride';
-  const up=s.wantStand;
+  const up=s.wantStand,dual=separatePitch();
+  if(!dual)wingPad.clear();
+  $('wingPad').hidden=!dual||mode!=='play';
+  if(dual)write('wingPull',s.flagged?'Grab ↓':'Sheet in ↓');
   for(const b of controls)b.classList.toggle('active',held(b.dataset.ride)||
     handOnWing()&&(b.id==='hard'&&stick.sheet>0||b.id==='pump'&&stick.sheet<0)||
     b.id==='left'&&stick.steer>0||b.id==='right'&&stick.steer<0);
@@ -594,16 +614,16 @@ function hud(){
   const touch=touchControls.matches;
   const boardTrim=touch&&!fixedRider()&&!s.wing;
   const paddling=paddle||s.stage==='prone'||s.stage==='down'||mode==='ready'&&!s.tow;
-  const upper=s.float||s.bodyboard?'Kick':s.body?'Swim':legPump?'Pump':sailing?'Ease':paddling?'Paddle':boardTrim?'Drive':'Forward';
-  const lower=s.float?'Brake':s.body?'Glide':sailing?(s.flagged?'Grab':'Sheet in'):legPump?'Back':boardTrim?'Dig':'Back';
+  const upper=dual?'Lower':s.float||s.bodyboard?'Kick':s.body?'Swim':legPump?'Pump':sailing?'Ease':paddling?'Paddle':boardTrim?'Drive':'Forward';
+  const lower=dual?'Rise':s.float?'Brake':s.body?'Glide':sailing?(s.flagged?'Grab':'Sheet in'):legPump?'Back':boardTrim?'Dig':'Back';
   const aft=$('hard'),fore=$('pump');
   aft.classList.toggle('playing',!sailing);
   write('action',upper);
   if(aft.lastElementChild.textContent!==lower)aft.lastElementChild.textContent=lower;
-  aft.title=s.float?'Drag your feet to slow down':s.body?'Streamline and glide':sailing?(s.flagged?'Grab the wing and pump':'Pull in the wing · Tap repeatedly to pump'):'Shift weight onto the tail';
+  aft.title=dual?'Weight back to raise the nose':s.float?'Drag your feet to slow down':s.body?'Streamline and glide':sailing?(s.flagged?'Grab the wing and pump':'Pull in the wing · Tap repeatedly to pump'):'Shift weight onto the tail';
   aft.setAttribute('aria-label',lower+' · '+aft.title+' · ↓');
   fore.setAttribute('aria-keyshortcuts','ArrowUp W');
-  fore.setAttribute('aria-label',legPump?(s.wing?'Pump legs · Full ↑':'Shift forward and pump · ↑'):sailing?'Ease wing · ↑':
+  fore.setAttribute('aria-label',dual?'Weight forward to lower the nose':legPump?(s.wing?'Pump legs · Full ↑':'Shift forward and pump · ↑'):sailing?'Ease wing · ↑':
     upper+(s.body?' · Swim, release to glide':boardTrim&&!paddling?' · Shift weight forward':'')+' · ↑');
   $('trimPanel').hidden=mode!=='play'||!s.wing||!!s.rope;
   if(s.wing){
@@ -724,7 +744,7 @@ function hud(){
   $('speedTarget').classList.toggle('danger',low);
 }
 function frame(now){
-  if(fps.enabled)fps.frame(now,!document.hidden&&!sheet.open&&!destinations.open&&!screenView.blocked&&!review.active);
+  const cpu=fps.enabled?fps.frame(now,!document.hidden&&!sheet.open&&!destinations.open&&!screenView.blocked&&!review.active):undefined;
   const dt=clamp((now-last)/1000,0,.25);last=now;
   if(now>notice)$('status').hidden=true;
   if(review.active){
@@ -737,6 +757,7 @@ function frame(now){
     const tick=sheet.open||screenView.blocked?0:dt;
     let wet=false;
     if(mode==='ready'){
+      cpu?.enter(cpuPhase.simulation);
       const step=begin();
       clock+=tick;
       while(clock>=fixedStep){
@@ -745,8 +766,10 @@ function frame(now){
         clock-=fixedStep;
       }
       finishTiming('simulation.pilot',step);
+      cpu?.enter(cpuPhase.other);
     }
     if(mode==='play'){
+      cpu?.enter(cpuPhase.simulation);
       const physical=begin();
       clock+=tick;
       const previousSplit=s.completedAt;
@@ -757,8 +780,12 @@ function frame(now){
         // live step. The keyboard retains its original boolean controls.
         const loose=handOnWing()&&s.flagged;
         const trim=touchControls.matches&&handOnWing()&&!inputs.has('ArrowUp')&&!inputs.has('KeyW')&&!inputs.has('ArrowDown');
-        const power=trim?(loose?pendingKick:stick.sheet<0&&-stick.sheet):pendingKick||held('forward');
-        const back=trim?stick.sheet>0&&stick.sheet:pendingBrake||held('back');
+        const dual=separatePitch(),axis=dual?wingPad.sheet:stick.sheet;
+        const power=trim?(loose?pendingKick:axis<0&&-axis):pendingKick||held('forward');
+        const back=trim?axis>0&&axis:pendingBrake||held('back');
+        // Right thumb down loads the tail. The left axis keeps the
+        // original hand-pump and regrip edges. Keyboard remains independent.
+        if(s.wing)s.pitchStick=dual?-stick.sheet:undefined;
         pendingKick=pendingBrake=false;
         if(held('stance'))stanceTicks++;
         s.bailHold=stanceTicks/holdTicks;
@@ -788,13 +815,16 @@ function frame(now){
         clock-=fixedStep;
       }
       finishTiming('simulation.update',physical);
+      cpu?.enter(cpuPhase.other);
       if(!practice&&!previousSplit&&s.completedAt)bankSplit();
     }
     if(fall){
+      cpu?.enter(cpuPhase.simulation);
       const physical=begin();
-      fall.advance(tick,Number(held('left'))-Number(held('right')),noteTurn,verdict.clock);
+      fall.advance(tick,Number(held('left'))-Number(held('right')),noteTurn,verdict.clock,cpu);
       finishTiming('simulation.fall',physical);
-      const fx=fall.draw();
+      cpu?.enter(cpuPhase.other);
+      const fx=fall.draw(null,cpu);
       $('wash').style.opacity=fx.splash;
       $('immersion').hidden=!fx.under;
       if(fx.under)write('immersion',fx.label);
@@ -803,7 +833,7 @@ function frame(now){
       if(fx.done&&mode==='fall'){set('end');show('end')}
     }else{
       const drawStart=begin();
-      view.draw(s,mode==='ready'?options.preview:options.front,tick,mode==='ready'?title:null);
+      view.draw(s,mode==='ready'?options.preview:options.front,tick,mode==='ready'?title:null,cpu);
       finishTiming('scene.draw',drawStart);
       hud();
       meters.update(s,mode==='play');
@@ -814,7 +844,11 @@ function frame(now){
       if(s.end&&mode==='play'){
         award();
         if(settled()){set('end');show('end')}
-        else{set('fall');fall=wipeout(view,s,options.front,fallTrace)}
+        else{
+          cpu?.enter(cpuPhase.simulation);
+          set('fall');fall=wipeout(view,s,options.front,fallTrace);
+          cpu?.enter(cpuPhase.other);
+        }
       }
     }
     sound.update({underwater:wet,speed:s.speed/20,barrel:wet||s.covered?1:clamp(1-s.pocket/16)*s.developed*.55,
@@ -824,6 +858,7 @@ function frame(now){
     finishTiming('frame.cpu',frameStart);
     nextFrame();
   }
+  cpu?.finish();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

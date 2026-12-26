@@ -1,6 +1,7 @@
 // Thin-section approximation to the rolling water around a fallen rider.
 // World velocities are in the inertial frame. The drawing origin follows
 // the wave. Use the same unrolled eddies and large swell as the ride.
+import {wasm} from './native.js';
 import {columnWindow,span,spacing} from './water-window.js';
 import {seaSample} from './conditions.js';
 import {Vector3} from './vendor/three.module.min.js';
@@ -16,6 +17,8 @@ import {disturbance,current,ARC} from './eddies.js';
 import {releaseMixture} from './release-mixture.js';
 const {min,max,sin,cos,exp,PI,sqrt}=Math;
 const V=()=>new Vector3();
+// Reuse the display stations without a Wasm crossing per contact sample.
+const rearStations=Float64Array.from({length:wasm.rear_rows()+1},(_,j)=>wasm.rear_station(j));
 export function wash(s,sharedMixture=false){
   if(s.open){
     const wave={...s,rope:null,driver:null},velocity=V(),normal=V();
@@ -40,7 +43,7 @@ export function wash(s,sharedMixture=false){
   // Keep contact in beach coordinates. Only the drawing origin follows
   // the ragdoll. The loose board may be several metres away by now.
   let field,water;
-  const flats=s.shoreward?0:22,face=42+flats,lip=face+slices,round=6,back=lip+round+slices,count=back+24;
+  const flats=s.shoreward?0:22,face=42+flats,lip=face+slices,round=6,back=lip+round+slices,count=back+rearStations.length-1;
   function cut(){
     const points=Array.from({length:count+1},()=>({y:0,z:0,a:0,fill:1}));
     function build(x){
@@ -93,8 +96,8 @@ export function wash(s,sharedMixture=false){
         }
       }
       const rear=section(x,field,true);
-      for(let i=0;i<=24;i++){
-        const l=i+i*i*.10,z=-runAt(PI,r)-l;
+      for(let i=0;i<rearStations.length;i++){
+        const l=rearStations[i],z=-runAt(PI,r)-l;
         const blend=smooth(l/(3.4+1.6*r.shelf));
         const y=rearHeight(rear,z)+rearChop(r.u,z,time);
         write(back+i,PI,2*h+root+blend*(y-2*h-root),rz+z);

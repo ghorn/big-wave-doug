@@ -265,7 +265,18 @@ function posture(s,dt,steer,power,toggle,back){
   // priority when a paddler keeps Up held through a bottom turn.
   // With both hands on the wing, the hand force and its moment
   // determine the lean. Sheeting is independent of tail pressure.
-  const pressure=s.wing?(s.flagged&&!back?+power:0):back?-1:+power;
+  let pressure=s.wing?(s.flagged&&!back?+power:0):back?-1:+power;
+  if(s.wing&&s.pitchStick!==undefined){
+    // Experimental independent foot control. A fast shift initiates
+    // pitch. A slower, bounded bias remembers sustained pressure, then
+    // washes out toward normal flying trim. No position or lift override.
+    const axis=s.pitchStick;
+    const ready=s.wantStand&&!s.kick&&!s.driver&&!s.footGap;
+    const bias=ready?(s.trimBias||0):0;
+    const response=1-exp(-dt/(axis ? .85 : 3.5));
+    s.trimBias=ready?bias+(axis-bias)*response:0;
+    pressure=.58*axis+.42*s.trimBias;
+  }else if(s.trimBias)s.trimBias=0;
   const target=s.wantStand&&!s.kick?pressure*s.stand:0;
   const rate=22,u=s.trim-target,j=s.trimRate+rate*u,decay=exp(-rate*dt);
   s.trim=target+(u+j*dt)*decay;
@@ -354,7 +365,7 @@ function riseFree(s,dt){
     const a=wing?wing.clone():new Vector3();
     if(jet)a.add(jet.force);
     if(air)a.add(air.load);
-    stepContact(s,dt,a.y,(wing?.y||air?.load.y||0)+(jet?jet.body*jet.force.y:0),s.elapsed+dt);
+    stepContact(s,dt,a.y,(wing?.y||air?.load.y||0)+(jet?.bodyForce.y??0),s.elapsed+dt);
     a.y-=g;
     const avg=v.clone().addScaledVector(a,.5*dt);
     if(wing)s.work.wing=dt*avg.dot(wing);

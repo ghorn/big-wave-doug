@@ -110,9 +110,14 @@ export function measureFootLoad(s,{q,f,e,force,jet,air},across,gravity,yawAccel,
     hand.addScaledVector(e.towForce,total);
   }
   if(air)atCenter.addScaledVector(air.load,total);
-  if(jet)atCenter.addScaledVector(jet.force,jet.body*total);
   const grip=new V(.16,1.25,s.wing?-.38*(s.wingTravel||0):0);
   const wrench=riderWrench({kg,com,effective:inDeck(specific),omega,alpha,hand:inDeck(hand),grip,atCenter:inDeck(atCenter)});
+  // The water may load the shoulders, legs, or both at once. The
+  // equivalent force and moment are about the deck origin, not the COM.
+  if(jet){
+    wrench.force.addScaledVector(inDeck(jet.bodyForce),-total);
+    wrench.moment.addScaledVector(inDeck(jet.bodyMoment),-total);
+  }
   splitFootLoad(wrench.force,wrench.moment,s.wing?wingFeet:surfFeet,out);
   out.weight=out.normal/(kg*g);
   out.deckNormal=kg*g*Math.max(0,s.deckG);

@@ -1,3 +1,4 @@
+import {cpuPhase} from './fps-meter.js';
 import {boardMass,mass} from './draft.js';
 import {fixedStep} from './clock.js';
 import {frameResult} from './camera.js';
@@ -7,6 +8,7 @@ import {prepareBail} from './bail-brace.js';
 import {separate} from './bail.js';
 import {makeDoll} from './ragdoll.js';
 import {looseBoard} from './loose-board.js';
+import {spacing} from './water-window.js';
 import {wash} from './wash.js';
 import {releaseGasPath} from './release-mixture.js';
 import {observeAscent} from './airway-probe.js';
@@ -127,11 +129,13 @@ export function wipeout(view,s,front,trace=null,review=false) {
   }
   record();
   function loads(a,dt){hydro.load(a,flow.at(a.p),dt)}
-  function step(dt,steer){
+  function step(dt,steer,cpu){
     age+=dt;
     flow.update(age,doll.center);
+    const previous=cpu?.enter(cpuPhase.spray);
     spray.advance(dt);
     air.step(dt,flow.at,floor);
+    cpu?.enter(previous);
     free?.step(dt,flow.at,floor);
     const local=flow.at(doll.center);
     const eligible=softBalance?brace.guard:
@@ -163,7 +167,12 @@ export function wipeout(view,s,front,trace=null,review=false) {
     // Hold the surface camera through the initial spray and shallow skips.
     if(!under&&covered>.64&&doll.ribs.wet>.5&&soaked>(doll.center.y<3.5?.16:.38))under=true;
     if(under&&covered<.12&&doll.ribs.wet===0){under=false;wet=0}
-    if(under)wet+=dt;
+    if(under){
+      wet+=dt;
+      // Switch topology out of sight. Once the camera returns above
+      // water, the rear triangles follow the fixed release-contact cuts.
+      if(!s.open)wave.rearSpacing=spacing;
+    }
     if(doll.impact>.035&&!hit){hit=age;if(!review)globalThis.surfAudio?.cue('impact')}
     if(eligible&&outside&&!hit&&!brace.slammed&&!doll.lost.length&&(surfaceDeadline||finishDue())){
       const skullDepth=flow.at(doll.skull.p).depth;
@@ -193,13 +202,13 @@ export function wipeout(view,s,front,trace=null,review=false) {
     if(free)separation.lerp(free.position.clone().sub(torso),1-exp(-dt*5));
     record();
   }
-  function advance(dt,steer=0,onStep=null,beat=null){
+  function advance(dt,steer=0,onStep=null,beat=null,cpu){
     timer+=dt;
     while(!complete()){
       const cost=beat?fixedStep/beat.rate:fixedStep;
       if(timer+1e-10<cost)break;
       timer-=cost;
-      step(fixedStep,steer);
+      step(fixedStep,steer,cpu);
       // Cue only after actual entry. A surface skim, the airborne
       // portion and the separate extended-ascent study stay live.
       beat?.observe(age,wet,hit,doll.velocity.y,
@@ -207,7 +216,7 @@ export function wipeout(view,s,front,trace=null,review=false) {
       onStep?.(steer);
     }
   }
-  function draw(orbitCamera=null) {
+  function draw(orbitCamera=null,cpu) {
     const narrow=clamp((1.1-camera.aspect)*1.3);
     const f=smooth(age/.87);
     doll.draw();
@@ -257,11 +266,14 @@ export function wipeout(view,s,front,trace=null,review=false) {
       // Spray visibility follows the separated rider. The board
       // keeps its own waterline, shadow and independent trajectory.
       (wave.fallFocus??=V()).copy(doll.center).sub(shift);
-      view.ocean(wave,(free?.position||doll.center).clone().sub(shift));
+      view.ocean(wave,(free?.position||doll.center).clone().sub(shift),null,cpu);
       if(complete()&&!review)frameResult(camera,s.handedness);
       if(orbitCamera)orbitCamera(camera,aim.copy(doll.center).sub(shift),s.handedness);
+      cpu?.enter(cpuPhase.water);
       view.transmit?.(camera,rig,wave,aim.copy(doll.center).sub(shift));
+      cpu?.enter(cpuPhase.spray);
       spray.draw(shift);
+      cpu?.enter(cpuPhase.other);
       renderer.render(scene,camera);
       splash=.15*smooth((covered-.18)/.57);
     }else{
@@ -301,10 +313,14 @@ export function wipeout(view,s,front,trace=null,review=false) {
       camera.position.y=focus.y+cameraLift;
       camera.fov=61+narrow*13;camera.updateProjectionMatrix();
       camera.lookAt(aim);
+      cpu?.enter(cpuPhase.water);
       reef.update(wave.t,focus,doll.impact,max(focus.y+.18,doll.center.y+depth));
+      cpu?.enter(cpuPhase.other);
       if(complete()&&!review)frameResult(camera,s.handedness);
       if(orbitCamera)orbitCamera(camera,focus,s.handedness);
+      cpu?.enter(cpuPhase.water);
       reef.lightPath(flow,focus,bedOffset.z,wave);
+      cpu?.enter(cpuPhase.other);
       reef.updateFish(site.id,age,camera,focus,bedOffset.z,flow.at,wave);
       if(trace?.length&&shared){
         // Integrated gas over the actual visible sightline. The air
@@ -312,7 +328,9 @@ export function wipeout(view,s,front,trace=null,review=false) {
         const lens=camera.position.clone().add(shift),end=focus.clone().add(shift);
         trace[trace.length-1].gasPath=releaseGasPath(lens,end,flow.at,lensProbe);
       }
+      cpu?.enter(cpuPhase.spray);
       bubbles.draw(shift);
+      cpu?.enter(cpuPhase.other);
       renderer.render(reef.scene,camera);
       splash=.22*(1-smooth(wet/.19));
     }

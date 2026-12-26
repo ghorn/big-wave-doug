@@ -83,13 +83,15 @@ export type Ocean = {
   physics_ptr(): number;
   physics_roll(dt: number, rate: number, error: number, reserve: number, freeboard: number, restoring: number, transfer: number, load: number, planing: number, wet: number, slip: number, foam: number, sheet: number, plane: number, foil: number, side: number, radius: number, h: number, inertia: number): void;
   physics_step(finish: number, dt: number, mode: number, kg: number, len: number, foam: number, stand: number, deck: number, volume: number, patch: number, split: boolean, moment: number, water_g: number, contact: number, load: number, depth: number, keel: number, highest: number, vn: number, nx: number, ny: number, nz: number, fx: number, fy: number, fz: number, yaw_moment: number, px: number, py: number, pz: number, vx: number, vy: number, vz: number, turn: number, omega: number, rate: number, wet_area: number, arm: number, volume_arm: number, plane_arm: number, bank_rate: number, wet_port: number, waterplane: number): void;
+  rear_rows(): number;
+  rear_station(j: number): number;
   reef_bench(d: number, u: number, h: number, cap: number, datum: number): number;
   reef_run(): number;
   released_ptr(): number;
   roller_top(h: number, broken: number, d: number, mixed: number, z: number): number;
   sea_bed_rows(): number;
   sea_boom(x: number, y: number, z: number, dx: number, dy: number, dz: number): number;
-  sea_build(t: number, developed: number, spill: boolean, foam: number, offset: number, a: number, b: number, left_a: number, left_b: number, nx: number, f: number, series: number, period: number, speed: number, previous: number, detached: boolean): number;
+  sea_build(t: number, developed: number, spill: boolean, foam: number, offset: number, a: number, b: number, left_a: number, left_b: number, nx: number, f: number, series: number, period: number, speed: number, previous: number, detached: boolean, cut_spacing: number): number;
   sea_cap(): number;
   sea_contacts(): number;
   sea_field(): number;
